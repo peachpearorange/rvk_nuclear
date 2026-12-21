@@ -1,0 +1,327 @@
+//! Mesh building and collision: the two things every piece of world geometry needs.
+use crate::city::*;
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::prelude::*;
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub struct Geo {
+    pos: Vec<[f32; 3]>,
+    nor: Vec<[f32; 3]>,
+    uv: Vec<[f32; 2]>,
+    col: Vec<[f32; 4]>,
+    tan: Vec<[f32; 4]>,
+    idx: Vec<u32>,
+}
+
+impl Geo {
+    /// Quad a-b-c-d, counter-clockwise from the visible side; a-b is the texture's u direction.
+    pub fn quad(&mut self, q: [Vec3; 4], uv: [Vec2; 4], c: Vec3) {
+        self.fan(&q, &uv, c);
+    }
+    /// Convex polygon, counter-clockwise from the visible side.
+    pub fn fan(&mut self, q: &[Vec3], uv: &[Vec2], c: Vec3) {
+        let n = (1..q.len() - 1).map(|i| (q[i] - q[0]).cross(q[i + 1] - q[0])).sum::<Vec3>().normalize_or_zero();
+        let t = (q[1] - q[0]).normalize_or_zero();
+        let k = self.pos.len() as u32;
+        for (p, u) in q.iter().zip(uv) {
+            self.pos.push(p.to_array());
+            self.nor.push(n.to_array());
+            self.uv.push(u.to_array());
+            self.col.push([c.x, c.y, c.z, 1.0]);
+            self.tan.push([t.x, t.y, t.z, 1.0]);
+        }
+        for i in 1..q.len() as u32 - 1 {
+            self.idx.extend([k, k + i, k + i + 1]);
+        }
+    }
+    /// Quad textured in metres (2 m per repeat).
+    pub fn face(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, col: Vec3) {
+        let (u, w) = (a.distance(b) / 2.0, a.distance(d) / 2.0);
+        let o = (a.x + a.z) * 0.37 + a.y * 0.11;
+        self.quad([a, b, c, d], [Vec2::new(o, 0.0), Vec2::new(o + u, 0.0), Vec2::new(o + u, -w), Vec2::new(o, -w)], col);
+    }
+    /// Box from centre, half-size and rotation.
+    pub fn block(&mut self, c: Vec3, h: Vec3, r: Quat, col: Vec3) {
+        let p = |x: f32, y: f32, z: f32| c + r * (h * Vec3::new(x, y, z));
+        let (o, i) = (1.0, -1.0);
+        self.face(p(i, i, o), p(o, i, o), p(o, o, o), p(i, o, o), col);
+        self.face(p(o, i, i), p(i, i, i), p(i, o, i), p(o, o, i), col);
+        self.face(p(o, i, o), p(o, i, i), p(o, o, i), p(o, o, o), col);
+        self.face(p(i, i, i), p(i, i, o), p(i, o, o), p(i, o, i), col);
+        self.face(p(i, o, o), p(o, o, o), p(o, o, i), p(i, o, i), col);
+        self.face(p(i, i, i), p(o, i, i), p(o, i, o), p(i, i, o), col);
+    }
+    /// Square bar between two points.
+    pub fn bar(&mut self, a: Vec3, b: Vec3, r: f32, col: Vec3) {
+        let d = b - a;
+        self.block((a + b) / 2.0, Vec3::new(r, r, d.length() / 2.0), Quat::from_rotation_arc(Vec3::Z, d.normalize_or(Vec3::Z)), col);
+    }
+    /// Flat (or planar) polygon with a height function, facing up or down. Handles concave outlines.
+    pub fn poly(&mut self, p: &[Vec2], y: impl Fn(Vec2) -> f32, up: bool, col: Vec3) {
+        let flat: Vec<f32> = p.iter().flat_map(|v| [v.x, v.y]).collect();
+        let Ok(tri) = earcutr::earcut(&flat, &[], 2) else { return };
+        for t in tri.chunks_exact(3) {
+            let mut q = [p[t[0]], p[t[1]], p[t[2]]];
+            // Positive perp_dot in (x, z) is clockwise seen from above.
+            if ((q[1] - q[0]).perp_dot(q[2] - q[0]) > 0.0) == up {
+                q.swap(1, 2);
+            }
+            self.fan(&q.map(|v| Vec3::new(v.x, y(v), v.y)), &q.map(|v| v / 2.0), col);
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.idx.is_empty()
+    }
+    pub fn mesh(self) -> Mesh {
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.nor)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, self.tan)
+            .with_inserted_indices(Indices::U32(self.idx))
+    }
+}
+
+/// Clip a (possibly concave) polygon to the convex region where every (normal, offset) has n.p <= o.
+pub fn clip(poly: &[Vec2], planes: &[(Vec2, f32)]) -> Vec<Vec2> {
+    let mut p = poly.to_vec();
+    for &(n, o) in planes {
+        let mut q = Vec::with_capacity(p.len() + 4);
+        for i in 0..p.len() {
+            let (a, b) = (p[i], p[(i + 1) % p.len()]);
+            let (da, db) = (n.dot(a) - o, n.dot(b) - o);
+            if da <= 0.0 {
+                q.push(a);
+            }
+            if (da < 0.0) != (db < 0.0) && (da - db).abs() > 1e-6 {
+                q.push(a + (b - a) * (da / (da - db)));
+            }
+        }
+        p = q;
+        if p.len() < 3 {
+            return vec![];
+        }
+    }
+    p.dedup_by(|a, b| a.distance_squared(*b) < 1e-5);
+    if p.len() < 3 { vec![] } else { p }
+}
+
+// ------------------------------------------------------------------------------------ collision
+
+#[derive(Clone)]
+pub enum Shape {
+    /// Upright wall from a to b.
+    Wall { a: Vec2, b: Vec2, y0: f32, y1: f32 },
+    /// Walkable polygon on the plane y = c + g.p (floors, stairs, roofs, rubble).
+    Tile { p: Vec<Vec2>, c: f32, g: Vec2 },
+    /// Upright box, rotated by `rot` (cos, sin).
+    Box { at: Vec2, half: Vec2, rot: Vec2, y0: f32, y1: f32 },
+}
+
+const CELL: f32 = 4.0;
+const WALL_R: f32 = 0.13;
+
+#[derive(Resource, Default)]
+pub struct Solids {
+    grid: HashMap<IVec2, Vec<(u32, Shape)>>,
+    chunks: HashMap<u32, Vec<IVec2>>,
+}
+
+impl Solids {
+    pub fn add(&mut self, chunk: u32, s: Shape) {
+        let (lo, hi) = match &s {
+            Shape::Wall { a, b, .. } => (a.min(*b), a.max(*b)),
+            Shape::Tile { p, .. } => p.iter().fold((p[0], p[0]), |(l, h), v| (l.min(*v), h.max(*v))),
+            Shape::Box { at, half, .. } => (*at - half.length(), *at + half.length()),
+        };
+        let (lo, hi) = (((lo - 0.2) / CELL).floor().as_ivec2(), ((hi + 0.2) / CELL).floor().as_ivec2());
+        for x in lo.x..=hi.x {
+            for y in lo.y..=hi.y {
+                let c = IVec2::new(x, y);
+                self.grid.entry(c).or_default().push((chunk, s.clone()));
+                self.chunks.entry(chunk).or_default().push(c);
+            }
+        }
+    }
+    pub fn remove_chunk(&mut self, chunk: u32) {
+        for c in self.chunks.remove(&chunk).unwrap_or_default() {
+            if let Some(v) = self.grid.get_mut(&c) {
+                v.retain(|(k, _)| *k != chunk);
+                if v.is_empty() {
+                    self.grid.remove(&c);
+                }
+            }
+        }
+    }
+    fn at(&self, c: IVec2) -> impl Iterator<Item = &Shape> {
+        self.grid.get(&c).into_iter().flatten().map(|(_, s)| s)
+    }
+    /// Highest walkable surface at p that is not above `top`.
+    pub fn floor(&self, city: &City, p: Vec2, top: f32) -> f32 {
+        let mut y = city.ground(p);
+        for s in self.at((p / CELL).floor().as_ivec2()) {
+            let h = match s {
+                Shape::Tile { p: poly, c, g } if inside(poly, p) => c + g.dot(p),
+                Shape::Box { at, half, rot, y1, .. } => {
+                    let l = rot.conj_mul(p - *at);
+                    if l.x.abs() < half.x && l.y.abs() < half.y { *y1 } else { continue }
+                }
+                _ => continue,
+            };
+            if h <= top && h > y {
+                y = h;
+            }
+        }
+        y
+    }
+    /// Lowest ceiling above `y` at p.
+    pub fn ceiling(&self, p: Vec2, y: f32) -> f32 {
+        let mut r = f32::MAX;
+        for s in self.at((p / CELL).floor().as_ivec2()) {
+            if let Shape::Tile { p: poly, c, g } = s {
+                let h = c + g.dot(p) - 0.2;
+                if h > y && h < r && inside(poly, p) {
+                    r = h;
+                }
+            }
+        }
+        r
+    }
+    /// Push a standing cylinder out of walls and boxes. Things lower than `feet + step` are stepped over.
+    pub fn push_out(&self, mut p: Vec2, feet: f32, height: f32, radius: f32, step: f32) -> Vec2 {
+        for _ in 0..3 {
+            let mut moved = false;
+            let (lo, hi) = (((p - radius) / CELL).floor().as_ivec2(), ((p + radius) / CELL).floor().as_ivec2());
+            for x in lo.x..=hi.x {
+                for y in lo.y..=hi.y {
+                    for s in self.at(IVec2::new(x, y)) {
+                        match s {
+                            Shape::Wall { a, b, y0, y1 } if *y0 < feet + height && *y1 > feet + step => {
+                                let ab = *b - *a;
+                                let t = ((p - *a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                                let d = p - (*a + ab * t);
+                                let (l, r) = (d.length(), radius + WALL_R);
+                                if l < r {
+                                    p += if l > 1e-4 { d / l } else { ab.perp().normalize_or_zero() } * (r - l);
+                                    moved = true;
+                                }
+                            }
+                            Shape::Box { at, half, rot, y0, y1 } if *y0 < feet + height && *y1 > feet + step => {
+                                let l = rot.conj_mul(p - *at);
+                                let c = l.clamp(-*half, *half);
+                                let d = l - c;
+                                let len = d.length();
+                                let out = if len > 1e-4 && len < radius {
+                                    d / len * (radius - len)
+                                } else if len <= 1e-4 {
+                                    let e = *half - l.abs();
+                                    if e.x < e.y { Vec2::new((e.x + radius) * l.x.signum(), 0.0) } else { Vec2::new(0.0, (e.y + radius) * l.y.signum()) }
+                                } else {
+                                    continue;
+                                };
+                                p += rot.rotate(out);
+                                moved = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+        p
+    }
+    /// Distance to the first solid thing along a ray.
+    pub fn ray(&self, city: &City, o: Vec3, d: Vec3, max: f32) -> Option<f32> {
+        let mut best = max;
+        let (o2, d2) = (o.xz(), d.xz());
+        let test = |s: &Shape, best: &mut f32| match s {
+            Shape::Wall { a, b, y0, y1 } => {
+                let ab = *b - *a;
+                let den = d2.perp_dot(ab);
+                if den.abs() < 1e-6 {
+                    return;
+                }
+                let t = (*a - o2).perp_dot(ab) / den;
+                let u = (*a - o2).perp_dot(d2) / den;
+                let y = o.y + d.y * t;
+                if t > 0.0 && t < *best && (0.0..=1.0).contains(&u) && y > *y0 && y < *y1 {
+                    *best = t;
+                }
+            }
+            Shape::Tile { p, c, g } => {
+                let den = d.y - g.dot(d2);
+                if den.abs() < 1e-6 {
+                    return;
+                }
+                let t = (c + g.dot(o2) - o.y) / den;
+                if t > 0.0 && t < *best && inside(p, o2 + d2 * t) {
+                    *best = t;
+                }
+            }
+            Shape::Box { at, half, rot, y0, y1 } => {
+                let (lo, ld) = (rot.conj_mul(o2 - *at), rot.conj_mul(d2));
+                let (ro, rd) = (Vec3::new(lo.x, o.y - (y0 + y1) / 2.0, lo.y), Vec3::new(ld.x, d.y, ld.y));
+                let h = Vec3::new(half.x, (y1 - y0) / 2.0, half.y);
+                let (a, b) = ((-h - ro) / rd, (h - ro) / rd);
+                let (near, far) = (a.min(b).max_element(), a.max(b).min_element());
+                if near > 0.0 && near < far && near < *best {
+                    *best = near;
+                }
+            }
+        };
+        // Walk the grid cells the ray passes through.
+        let mut c = (o2 / CELL).floor().as_ivec2();
+        let step = IVec2::new(if d2.x < 0.0 { -1 } else { 1 }, if d2.y < 0.0 { -1 } else { 1 });
+        let next = |c: i32, s: i32, o: f32, d: f32| if d.abs() < 1e-6 { f32::MAX } else { ((c + (s > 0) as i32) as f32 * CELL - o) / d };
+        let mut t = Vec2::new(next(c.x, step.x, o2.x, d2.x), next(c.y, step.y, o2.y, d2.y));
+        let dt = Vec2::new(CELL / d2.x.abs().max(1e-6), CELL / d2.y.abs().max(1e-6));
+        loop {
+            for s in self.at(c) {
+                test(s, &mut best);
+            }
+            let m = t.min_element();
+            if m > best {
+                break;
+            }
+            if t.x < t.y {
+                c.x += step.x;
+                t.x += dt.x;
+            } else {
+                c.y += step.y;
+                t.y += dt.y;
+            }
+        }
+        let mut t = 0.0;
+        while t < best {
+            let p = o + d * t;
+            if p.y < city.ground(p.xz()) {
+                best = t;
+                break;
+            }
+            t += 0.75;
+        }
+        (best < max).then_some(best)
+    }
+    /// Is there a clear line between two points?
+    pub fn sees(&self, city: &City, a: Vec3, b: Vec3) -> bool {
+        let d = b - a;
+        let l = d.length();
+        l < 0.1 || self.ray(city, a, d / l, l - 0.3).is_none()
+    }
+}
+
+trait ConjMul {
+    fn conj_mul(self, v: Vec2) -> Vec2;
+}
+impl ConjMul for Vec2 {
+    /// Rotate v by the inverse of this rotation.
+    fn conj_mul(self, v: Vec2) -> Vec2 {
+        Vec2::new(self.x * v.x + self.y * v.y, self.x * v.y - self.y * v.x)
+    }
+}

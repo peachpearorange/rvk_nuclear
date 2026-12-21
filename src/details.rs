@@ -1,0 +1,1060 @@
+//! What thirty-one years of people left behind: who holds which streets, the small scenes that
+//! show how they lived and died, and the clutter that fills the ground between buildings.
+use crate::blast::*;
+use crate::buildings::*;
+use crate::city::*;
+use crate::geo::*;
+use crate::items::*;
+use crate::kit::*;
+use crate::notes;
+use crate::world::{CHUNK, Cover, chunk_id};
+use bevy::prelude::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Faction {
+    /// Raiders who tax every street around Austurvöllur and Hlemmur.
+    Tollmen,
+    /// People who moved to the crater to be near it.
+    Ember,
+    /// Sigrún's people, gardening on the church hill.
+    Hill,
+    /// Fishers in the beached trawler at Grandi.
+    Shore,
+}
+use Faction::*;
+impl Faction {
+    pub fn paint(f: Option<Faction>) -> Vec3 {
+        match f {
+            Some(Tollmen) => Vec3::new(0.36, 0.02, 0.01),
+            Some(Ember) => Vec3::new(0.35, 0.42, 0.04),
+            Some(Hill) => Vec3::new(0.6, 0.6, 0.55),
+            Some(Shore) => Vec3::new(0.05, 0.2, 0.4),
+            None => Vec3::splat(0.03),
+        }
+    }
+}
+/// Whose ground is this?
+pub fn faction(city: &City, blast: &Blast, p: Vec2) -> Option<Faction> {
+    let near = |n: &str, r: f32| city.place(n).distance(p) < r + 40.0 * (noise(p / 60.0, 8) - 0.5);
+    if near("Hallgrímskirkja", 230.0) {
+        Some(Hill)
+    } else if p.distance(blast.zero) < 430.0 {
+        Some(Ember)
+    } else if near("Austurvöllur", 260.0) || near("Hlemmur", 190.0) {
+        Some(Tollmen)
+    } else if near("Grandi", 330.0) {
+        Some(Shore)
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Spot {
+    // across a road
+    Barricade,
+    Pileup,
+    // anywhere open
+    Camp,
+    Graves,
+    Garden,
+    Shack,
+    Checkpoint,
+    Shrine,
+    Cairn,
+    FishRack,
+    Containers,
+    Wreck,
+    Heap,
+    LastStand,
+    Dump,
+    Tower,
+    Playground,
+    Rocks,
+    Laundry,
+    Boat,
+}
+use Spot::*;
+impl Spot {
+    fn radius(self) -> f32 {
+        match self {
+            Checkpoint | Containers => 7.0,
+            Garden | Shrine | Boat => 5.5,
+            Barricade | Pileup | Graves | Shack | FishRack | Heap | Tower | Playground | Laundry => 4.5,
+            Camp | Wreck | Dump | Rocks => 3.5,
+            Cairn | LastStand => 2.0,
+        }
+    }
+}
+#[derive(Clone)]
+pub struct Placed {
+    pub scene: Spot,
+    pub p: Vec2,
+    pub yaw: f32,
+    /// Road width, for things that block roads.
+    pub width: f32,
+    pub who: Option<Faction>,
+    pub id: u64,
+}
+
+/// Decide where every scene goes. Done once at startup.
+pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -> bool) -> Vec<Placed> {
+    let mut r = Rng::new(871);
+    let mut all: Vec<Placed> = vec![];
+    let mut grid: std::collections::HashMap<IVec2, Vec<usize>> = default();
+    let cell = |p: Vec2| (p / 24.0).floor().as_ivec2();
+    let mut add = |all: &mut Vec<Placed>, scene: Spot, p: Vec2, yaw: f32, width: f32| {
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for &i in grid.get(&(cell(p) + IVec2::new(x, y))).into_iter().flatten() {
+                    if all[i].p.distance(p) < all[i].scene.radius() + scene.radius() + 0.5 {
+                        return false;
+                    }
+                }
+            }
+        }
+        grid.entry(cell(p)).or_default().push(all.len());
+        all.push(Placed { scene, p, yaw, width, who: faction(city, blast, p), id: (1 << 43) | (all.len() as u64) << 8 });
+        true
+    };
+    let half = Vec2::from(city.half) - 25.0;
+    let clear = |p: Vec2, rad: f32| {
+        let h = city.ground(p);
+        p.abs().cmplt(half).all()
+            && !keep_off(p)
+            && (0..9).all(|i| {
+                let q = if i == 8 { p } else { p + Vec2::from_angle(i as f32 * 0.785) * rad };
+                city.building_at(q).is_none() && city.water(q).is_none() && (city.ground(q) - h).abs() < rad * 0.28
+            })
+    };
+
+    // ---- on the roads
+    for road in &city.roads {
+        let pts: Vec<Vec2> = road.pts.iter().map(v).collect();
+        let mut wait = r.range(15.0, 90.0);
+        for s in pts.windows(2) {
+            let (len, dir) = (s[0].distance(s[1]), (s[1] - s[0]).normalize_or_zero());
+            let mut t = 0.0;
+            while t < len {
+                t += 3.0;
+                wait -= 3.0;
+                let p = s[0] + dir * t;
+                if wait > 0.0 || road.w < 4.5 || city.water(p).is_some() || keep_off(p) || city.building_at(p).is_some() || p.distance(blast.zero) < blast.crater_r * 2.0 {
+                    continue;
+                }
+                let toll = faction(city, blast, p) == Some(Tollmen);
+                let yaw = dir.x.atan2(dir.y);
+                add(&mut all, if toll && r.chance(0.7) || r.chance(0.2) { Barricade } else { Pileup }, p, yaw, road.w);
+                wait = if toll { r.range(60.0, 110.0) } else { r.range(55.0, 190.0) };
+            }
+        }
+    }
+    // ---- a real graveyard fills up first
+    let yard = city.place("Hólavallagarður");
+    for _ in 0..220 {
+        let p = yard + Vec2::new(r.range(-75.0, 75.0), r.range(-75.0, 75.0));
+        if cover.at(p).z > 0.5 && clear(p, 3.5) {
+            add(&mut all, Graves, p, 0.3, 0.0);
+        }
+    }
+    // ---- everywhere else
+    let n = (Vec2::from(city.half) * 2.0 / CHUNK).ceil().as_ivec2();
+    for cx in 0..n.x {
+        for cz in 0..n.y {
+            let lo = Vec2::new(cx as f32, cz as f32) * CHUNK - Vec2::from(city.half);
+            let mut got = 0;
+            for _ in 0..40 {
+                if got >= 11 {
+                    break;
+                }
+                let p = lo + Vec2::new(r.f(), r.f()) * CHUNK;
+                let c = cover.at(p);
+                if c.x > 0.35 {
+                    continue;
+                }
+                let (green, near_sea) = (c.z > 0.5, city.ground(p) < 4.5 && (0..8).any(|i| city.water(p + Vec2::from_angle(i as f32 * 0.785) * 45.0) == Some(0.0)));
+                let ruin = cover.debris(p);
+                let list: &[Spot] = match faction(city, blast, p) {
+                    Some(Hill) => &[Garden, Garden, Laundry, Shack, Shack, Cairn, Tower, Graves, Camp, Dump, Rocks],
+                    Some(Ember) => &[Shrine, Shrine, Rocks, Rocks, Camp, LastStand, Heap, Wreck, Cairn, Graves],
+                    Some(Tollmen) => &[Camp, Shack, Tower, Dump, Dump, Wreck, LastStand, Containers, Heap],
+                    Some(Shore) => &[FishRack, FishRack, Boat, Boat, Containers, Containers, Containers, Shack, Dump, Laundry],
+                    None if ruin > 0.5 => &[Heap, Heap, Heap, Heap, Dump, LastStand, Camp, Wreck],
+                    None if near_sea => &[Boat, FishRack, Rocks, Rocks, Containers, Shack, Dump, Wreck],
+                    None if green => &[Graves, Rocks, Rocks, Camp, Playground, Checkpoint, Garden, Cairn, LastStand, Wreck],
+                    None => &[Wreck, Wreck, Dump, Dump, Heap, Camp, Shack, Garden, Graves, Laundry, LastStand, Containers, Cairn, Checkpoint, Playground, Rocks],
+                };
+                let s = *r.pick(list);
+                if clear(p, s.radius()) && add(&mut all, s, p, r.range(0.0, 6.28), 0.0) {
+                    got += 1;
+                }
+            }
+        }
+    }
+    all
+}
+
+/// Everything needed while building one scene.
+struct Kit<'a, 'b> {
+    at: At<'a>,
+    r: Rng,
+    out: &'b mut Built,
+    id: u64,
+    who: Option<Faction>,
+}
+impl Kit<'_, '_> {
+    /// Model at a local spot; `half` > 0 makes it solid.
+    fn prop(&mut self, model: &'static str, x: f32, z: f32, turn: f32, kind: PropKind, half: Vec2, h: f32) {
+        self.lift(model, x, 0.0, z, turn, kind, half, h, 1.0);
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn lift(&mut self, model: &'static str, x: f32, y: f32, z: f32, turn: f32, kind: PropKind, half: Vec2, h: f32, scale: f32) {
+        self.id += 1;
+        let pos = self.at.g(x, y, z);
+        let yaw = self.at.yaw + turn;
+        if half.x > 0.0 {
+            self.out.shapes.push(Shape::Box { at: pos.xz(), half, rot: yaw_rot(yaw), y0: pos.y - 0.4, y1: pos.y + h });
+        }
+        self.out.props.push(Prop { id: self.id, model, scale, pos, yaw, kind, usage: ["workshop", "food", "home", "medical"][(self.id % 4) as usize].into() });
+    }
+    fn deco(&mut self, model: &'static str, x: f32, z: f32, turn: f32) {
+        self.prop(model, x, z, turn, PropKind::Scenery, Vec2::ZERO, 0.0);
+    }
+    fn item(&mut self, i: Item, x: f32, y: f32, z: f32) {
+        self.id += 1;
+        let (pos, yaw) = (self.at.g(x, y + 0.02, z), self.r.range(0.0, 6.28));
+        self.out.props.push(item_prop(self.id, i, pos, yaw));
+    }
+    fn note(&mut self, x: f32, y: f32, z: f32) {
+        let k = notes::pick(self.who, &mut self.r);
+        self.id += 1;
+        let pos = self.at.g(x, y + 0.02, z);
+        self.out.props.push(Prop { id: self.id, model: "clipboard", scale: 1.0, pos, yaw: self.at.yaw + 0.4, kind: PropKind::Note(k), usage: String::new() });
+    }
+    fn junk(&mut self, n: u32, rad: f32) {
+        const J: [&str; 9] = ["trashbag", "cardboard_box_01", "plastic_crate_02", "plastic_jerrycan", "rusted_wheel_rim_01", "old_tyre", "cement_bag", "wooden_bucket_01", "trashbag"];
+        for _ in 0..n {
+            let q = Vec2::from_angle(self.r.range(0.0, 6.28)) * self.r.range(0.3, rad);
+            let m = *self.r.pick(&J);
+            let y = match m {
+                "cardboard_box_01" => 0.17,
+                "rusted_wheel_rim_01" => 0.2,
+                "old_tyre" => 0.3,
+                _ => 0.0,
+            };
+            let t = self.r.range(0.0, 6.28);
+            self.lift(m, q.x, y, q.y, t, PropKind::Scenery, Vec2::ZERO, 0.0, 1.0);
+        }
+    }
+    /// Box in the local frame, following the ground; solid.
+    fn solid(&mut self, m: Mat, c: [f32; 3], h: [f32; 3], turn: f32, col: Vec3) {
+        let p = self.at.g(c[0], c[1], c[2]);
+        self.out.solid(m, p, h.into(), self.at.yaw + turn, col);
+    }
+    fn bar(&mut self, m: Mat, a: [f32; 3], b: [f32; 3], r: f32, col: Vec3) {
+        let (a, b) = (self.at.g(a[0], a[1], a[2]), self.at.g(b[0], b[1], b[2]));
+        self.out.g(m).bar(a, b, r, col);
+    }
+    /// Loose cloth or tarpaulin between four local points.
+    fn sheet(&mut self, q: [[f32; 3]; 4], col: Vec3) {
+        let q = q.map(|a| self.at.g(a[0], a[1], a[2]));
+        self.out.g(Mat::Paint).face(q[0], q[1], q[2], q[3], col);
+    }
+    /// Fire ring; lit ones glow and light their surroundings.
+    fn fire(&mut self, x: f32, z: f32, lit: bool) {
+        self.lift("stone_fire_pit", x, 0.12, z, 0.3, PropKind::Scenery, Vec2::ZERO, 0.0, 0.8);
+        let c = self.at.g(x, 0.1, z);
+        for _ in 0..5 {
+            let a = self.r.range(0.0, 6.28);
+            let d = up(Vec2::from_angle(a) * 0.3, 0.0);
+            self.out.g(Mat::Planks).bar(c + d, c - d * 0.3 + Vec3::Y * self.r.range(0.1, 0.3), 0.035, Vec3::splat(0.05));
+        }
+        if lit {
+            for i in 0..9 {
+                let a = i as f32 * 2.4;
+                let d = up(Vec2::from_angle(a) * self.r.range(0.0, 0.26), self.r.range(0.0, 0.08));
+                chunk(self.out.g(Mat::Glow), &mut self.r, c + d, Vec3::splat(0.06), Vec3::new(1.0, 0.22, 0.03));
+            }
+            self.out.lights.push((c + Vec3::Y * 0.7, Color::srgb(1.0, 0.55, 0.22), 60_000.0));
+        }
+    }
+    fn candle(&mut self, x: f32, z: f32) {
+        let h = self.r.range(0.05, 0.2);
+        let c = self.at.g(x, h / 2.0, z);
+        self.out.g(Mat::Paint).block(c, Vec3::new(0.03, h / 2.0, 0.03), Quat::IDENTITY, Vec3::new(0.6, 0.55, 0.4));
+        self.out.g(Mat::Glow).block(c + Vec3::Y * (h / 2.0 + 0.03), Vec3::new(0.01, 0.03, 0.01), Quat::IDENTITY, Vec3::new(1.0, 0.7, 0.2));
+    }
+    /// Sheet of scrap standing on edge, with paint on it when somebody owns this street.
+    fn scrap(&mut self, x: f32, z: f32, w: f32, h: f32, turn: f32, words: Option<&str>) {
+        let col = *self.r.pick(&[Vec3::new(0.3, 0.16, 0.1), Vec3::new(0.32, 0.32, 0.3), Vec3::new(0.12, 0.2, 0.22), Vec3::new(0.35, 0.27, 0.14)]);
+        let m = *self.r.pick(&[Mat::Iron, Mat::Rust, Mat::Iron, Mat::Planks]);
+        self.solid(m, [x, h / 2.0 - 0.15, z], [w / 2.0, h / 2.0 + 0.15, 0.04], turn, col);
+        if let Some(t) = words {
+            let q = Quat::from_rotation_y(self.at.yaw + turn);
+            for s in [1.0, -1.0] {
+                let (u, n) = (q * Vec3::X * s, q * Vec3::Z * s);
+                let o = self.at.g(x, h - 0.1, z) - u * (w / 2.0 - 0.15) + n * 0.055;
+                write(self.out.g(Mat::Paint), &mut self.r, t, o, u, Vec3::Y, 0.24, w - 0.2, Faction::paint(self.who));
+            }
+        }
+    }
+    fn sandbags(&mut self, x: f32, z: f32, n: i32, rows: i32, turn: f32) {
+        let q = Quat::from_rotation_y(turn);
+        for j in 0..rows {
+            for i in 0..n - (j & 1) {
+                let o = q * Vec3::new((i as f32 - (n - 1 - (j & 1)) as f32 / 2.0) * 0.56, 0.0, 0.0);
+                let c = self.at.g(x + o.x, 0.1 + j as f32 * 0.19, z + o.z);
+                let rot = Quat::from_rotation_y(self.at.yaw + turn + self.r.range(-0.15, 0.15));
+                let k = self.r.range(0.8, 1.1);
+                let g = self.out.g(Mat::Paint);
+                let col = Vec3::new(0.2, 0.17, 0.11) * k;
+                g.block(c, Vec3::new(0.26, 0.075, 0.17), rot, col);
+                g.block(c, Vec3::new(0.21, 0.105, 0.13), rot, col * 1.05);
+            }
+        }
+        let p = self.at.g(x, 0.0, z);
+        self.out.shapes.push(Shape::Box { at: p.xz(), half: Vec2::new(n as f32 * 0.28, 0.2), rot: yaw_rot(self.at.yaw + turn), y0: p.y - 0.4, y1: p.y + rows as f32 * 0.19 });
+    }
+    fn barrier(&mut self, x: f32, z: f32, turn: f32) {
+        let a = At { p: self.at.xz(x, z), yaw: self.at.yaw + turn + 1.5708, ..self.at };
+        let prof = [(-0.3, -0.2), (0.3, -0.2), (0.3, 0.08), (0.14, 0.3), (0.09, 0.8), (-0.09, 0.8), (-0.14, 0.3), (-0.3, 0.08)].map(|(a, b)| Vec2::new(a, b));
+        a.lie(Vec2::new(1.0, 0.3)).turned(Quat::IDENTITY).prism(self.out.g(Mat::Concrete), &prof, 1.0, Vec3::splat(0.5));
+        let y = self.at.city.ground(a.p);
+        self.out.shapes.push(Shape::Box { at: a.p, half: Vec2::new(1.0, 0.25), rot: yaw_rot(a.yaw), y0: y - 0.5, y1: y + 0.8 });
+    }
+    fn bones(&mut self, x: f32, z: f32, turn: f32, pose: Pose) {
+        let a = At { p: self.at.xz(x, z), yaw: self.at.yaw + turn, ..self.at };
+        let xf = if pose == Pose::Lying { a.lie(Vec2::new(0.3, 0.8)) } else { a.flat(0.0) };
+        skeleton(xf, self.out, &mut self.r, pose);
+    }
+    fn vehicle(&mut self, x: f32, z: f32, turn: f32, kind: Auto) {
+        let a = At { p: self.at.xz(x, z), yaw: self.at.yaw + turn, ..self.at };
+        if self.at.city.building_at(a.p).is_none() {
+            vehicle(a, self.out, &mut self.r, kind);
+        }
+    }
+    fn auto(&mut self) -> Auto {
+        *self.r.pick(&[Auto::Car, Auto::Car, Auto::Car, Auto::Jeep, Auto::Jeep, Auto::Van])
+    }
+}
+
+const NONE: Vec2 = Vec2::ZERO;
+use PropKind::{Container, Scenery};
+
+pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
+    let mut k = Kit { at: At { city, p: s.p, yaw: s.yaw, level: None }, r: Rng::new(s.id), out, id: s.id, who: s.who };
+    let k = &mut k;
+    let lived_in = s.who.is_some();
+    let cloth = |r: &mut Rng| *r.pick(&[Vec3::new(0.2, 0.05, 0.04), Vec3::new(0.05, 0.1, 0.17), Vec3::new(0.35, 0.33, 0.27), Vec3::new(0.14, 0.15, 0.08), Vec3::new(0.3, 0.2, 0.06)]);
+    match s.scene {
+        Barricade => {
+            // A wall of whatever was lying about, with one gap to be charged at.
+            let w = s.width / 2.0 + 2.2;
+            let gap = k.r.range(-w * 0.4, w * 0.4);
+            let toll = s.who == Some(Tollmen);
+            let mut x = -w;
+            let mut signs = 0;
+            while x < w {
+                let pw = k.r.range(1.3, 2.2);
+                let m = x + pw / 2.0;
+                x += pw * 0.95;
+                if (m - gap).abs() < 1.5 || city.building_at(k.at.xz(m, 0.0)).is_some() {
+                    continue;
+                }
+                let words = (signs < 1 && pw > 1.6).then(|| if toll { *k.r.pick(&["TOLL AHEAD", "PAY OR BLEED", "3 CANS A HEAD", "OUR STREET", "TURN BACK", "HANDS WHERE WE SEE EM"]) } else { *k.r.pick(&["CLOSED", "SICK INSIDE", "GO AROUND", "NO WATER", "KEEP OUT"]) });
+                signs += words.is_some() as i32;
+                let (z, h, t) = (k.r.range(-0.3, 0.3), k.r.range(1.2, 2.3), k.r.range(-0.2, 0.2));
+                k.scrap(m, z, pw, h, t, words);
+                // props and spikes
+                k.bar(Mat::Planks, [m, 0.0, z - 1.1], [m, h * 0.8, z - 0.05], 0.05, Vec3::splat(0.4));
+                if toll {
+                    for _ in 0..2 {
+                        let a = k.r.range(-0.6, 0.6);
+                        k.bar(Mat::Rust, [m + a, 0.3, z], [m + a * 1.4, 1.2, z + 1.2], 0.02, Vec3::splat(0.35));
+                    }
+                }
+            }
+            let (t, z) = (k.auto(), k.r.range(-3.6, -3.0));
+            let side = if gap > 0.0 { -1.0 } else { 1.0 };
+            if s.width > 6.0 {
+                k.vehicle(side * w * 0.45, z, 1.4, t);
+            }
+            for i in 0..5 {
+                k.lift("old_tyre", gap + side * 1.9, 0.1 + 0.0 * i as f32, 1.0 + i as f32 * 0.55, i as f32, Scenery, NONE, 0.0, 1.0);
+            }
+            k.prop("barrel_01", gap - side * 1.8, -1.4, 0.4, Scenery, Vec2::splat(0.28), 0.87);
+            if toll {
+                // something to remember them by
+                let gx = gap + side * 1.7;
+                k.bar(Mat::Rust, [gx, 0.0, 0.4], [gx, 3.4, 0.4], 0.05, Vec3::splat(0.4));
+                k.sheet([[gx, 2.3, 0.4], [gx + side * 1.1, 2.2, 0.5], [gx + side * 1.0, 3.2, 0.3], [gx, 3.3, 0.4]], Faction::paint(s.who));
+                k.bones(gap - side * 1.6, 1.2, 2.0, Pose::Sitting);
+                k.prop("plastic_monobloc_chair_01", gap - side * 2.6, -2.2, 2.6, Scenery, NONE, 0.0);
+                k.fire(gap - side * 1.6, -3.2, true);
+            }
+        }
+        Pileup => {
+            for i in 0..2 + k.r.u() % 3 {
+                let kind = if s.width > 6.5 && k.r.chance(0.2) { *k.r.pick(&[Auto::Bus, Auto::Truck]) } else { k.auto() };
+                let (x, z, t) = (k.r.range(-0.5, 0.5) * (s.width - 1.5), i as f32 * 5.6 - 5.0 + k.r.range(-0.8, 0.8), if k.r.chance(0.5) { 0.0 } else { 3.14 } + k.r.range(-0.5, 0.5));
+                k.vehicle(x, z, t, kind);
+                if k.r.chance(0.4) {
+                    k.deco("vintage_suitcase", x + 1.6, z + 0.5, t);
+                }
+            }
+            if k.r.chance(0.35) {
+                let x = s.width / 2.0 + 0.6;
+                k.bones(x, 1.0, 0.5, Pose::Lying);
+                k.bones(x + 0.6, 1.3, 0.2, Pose::Curled);
+            }
+            k.junk(3, 5.0);
+        }
+        Camp => {
+            let lit = lived_in || k.r.chance(0.25);
+            k.fire(0.0, 0.0, lit);
+            let c = cloth(&mut k.r);
+            // ridge tent
+            for z in [1.7, 3.7] {
+                k.bar(Mat::Planks, [-1.05, 0.0, z], [0.0, 1.45, z], 0.03, Vec3::splat(0.4));
+                k.bar(Mat::Planks, [1.05, 0.0, z], [0.0, 1.45, z], 0.03, Vec3::splat(0.4));
+            }
+            k.sheet([[-1.1, 0.02, 1.6], [-1.1, 0.02, 3.8], [0.0, 1.46, 3.8], [0.0, 1.46, 1.6]], c);
+            if k.r.chance(0.7) {
+                k.sheet([[1.1, 0.02, 3.8], [1.1, 0.02, 1.6], [0.0, 1.46, 1.6], [0.0, 1.46, 3.8]], c * 0.9);
+            }
+            let bed = cloth(&mut k.r);
+            let p = k.at.g(0.0, 0.07, 2.7);
+            k.out.g(Mat::Paint).block(p, Vec3::new(0.38, 0.07, 0.95), yaw(s.yaw), bed);
+            k.prop("plastic_monobloc_chair_01", -1.5, -0.6, 1.1, Scenery, NONE, 0.0);
+            k.prop("wooden_crate_01", 1.6, 0.3, 0.7, Container, Vec2::new(0.41, 0.21), 0.34);
+            k.item(Item::TinCan, 0.8, 0.0, -0.7);
+            if k.r.chance(0.5) {
+                k.item(Item::CannedFish, 0.9, 0.0, 0.8);
+            }
+            if k.r.chance(0.35) {
+                k.note(-0.9, 0.0, 0.9);
+            }
+            if !lit && k.r.chance(0.5) {
+                k.bones(0.0, 2.6, 3.14, Pose::Curled);
+            }
+            k.junk(3, 3.4);
+        }
+        Graves => {
+            let old = city.place("Hólavallagarður").distance(s.p) < 110.0;
+            for i in 0..3 {
+                for j in 0..2 {
+                    if k.r.chance(0.2) {
+                        continue;
+                    }
+                    let (x, z) = (i as f32 * 1.7 - 1.7, j as f32 * 3.0 - 1.5);
+                    let c = k.at.g(x, 0.02, z);
+                    boulder(k.out.g(Mat::Paint), &mut k.r, c, Vec3::new(0.5, 0.26, 1.1), Vec3::new(0.085, 0.07, 0.05));
+                    let t = k.r.range(-0.12, 0.12);
+                    if old && k.r.chance(0.7) {
+                        let h = k.r.range(0.4, 0.8);
+                        k.solid(Mat::Concrete, [x, h * 0.8, z - 1.25], [0.3, h, 0.08], t, Vec3::splat(0.4));
+                    } else if k.r.chance(0.75) {
+                        k.bar(Mat::Planks, [x, -0.1, z - 1.2], [x + t, 1.05, z - 1.2], 0.035, Vec3::splat(0.45));
+                        k.bar(Mat::Planks, [x - 0.3 + t, 0.75, z - 1.16], [x + 0.3 + t, 0.75 + t, z - 1.16], 0.03, Vec3::splat(0.45));
+                    } else {
+                        for n in 0..3 {
+                            let c = k.at.g(x, 0.1 + n as f32 * 0.14, z - 1.2);
+                            chunk(k.out.g(Mat::Concrete), &mut k.r, c, Vec3::new(0.2, 0.1, 0.16) * (1.0 - n as f32 * 0.2), Vec3::splat(0.25));
+                        }
+                    }
+                }
+            }
+            if !old {
+                k.lift("rusted_spade_01", 2.3, 0.45, 1.2, 0.5, Scenery, NONE, 0.0, 1.0);
+                if k.r.chance(0.3) {
+                    // the one who dug them
+                    k.bones(2.9, 0.6, -1.2, Pose::Sitting);
+                    k.note(2.3, 0.0, 0.2);
+                }
+            }
+        }
+        Garden => {
+            let tended = s.who == Some(Hill);
+            for i in 0..3 {
+                let x = i as f32 * 2.1 - 2.1;
+                k.solid(Mat::Planks, [x, 0.12, 0.0], [0.65, 0.16, 2.3], 0.0, Vec3::splat(0.4));
+                let c = k.at.g(x, 0.29, 0.0);
+                k.out.g(Mat::Paint).block(c, Vec3::new(0.58, 0.02, 2.22), yaw(s.yaw), Vec3::new(0.05, 0.035, 0.022));
+                for j in 0..14 {
+                    let (px, pz) = (x + if j % 2 == 0 { -0.3 } else { 0.3 }, (j / 2) as f32 * 0.62 - 1.9);
+                    if !tended && k.r.chance(0.6) {
+                        continue;
+                    }
+                    let base = k.at.g(px, 0.3, pz);
+                    let col = if tended { Vec3::new(0.07, 0.17, 0.03) } else { Vec3::new(0.2, 0.15, 0.06) };
+                    for n in 0..6 {
+                        let d = Vec2::from_angle(n as f32 * 1.05 + j as f32);
+                        k.out.small(Mat::Paint).blade(base, base + up(d * 0.16, 0.2), base + up(d.rotate(Vec2::from_angle(0.7)) * 0.13, 0.12), col * k.r.range(0.7, 1.2));
+                    }
+                }
+            }
+            // scarecrow in a hard hat, and rain barrels
+            k.bar(Mat::Planks, [0.0, 0.0, 3.2], [0.0, 1.8, 3.2], 0.03, Vec3::splat(0.4));
+            k.bar(Mat::Planks, [-0.6, 1.3, 3.2], [0.6, 1.35, 3.2], 0.025, Vec3::splat(0.4));
+            let c = cloth(&mut k.r);
+            k.sheet([[-0.55, 0.6, 3.24], [0.55, 0.6, 3.24], [0.6, 1.38, 3.24], [-0.6, 1.33, 3.24]], c);
+            let h = k.at.g(0.0, 1.9, 3.2);
+            boulder(k.out.g(Mat::Paint), &mut k.r, h, Vec3::new(0.16, 0.18, 0.16), Vec3::new(0.35, 0.3, 0.2));
+            k.prop("barrel_01", 3.6, -1.5, 0.0, Scenery, Vec2::splat(0.28), 0.87);
+            k.deco("wooden_bucket_01", 3.5, -0.6, 0.0);
+            k.deco("compost_bag_02", -3.7, 1.2, 0.7);
+            k.lift("rusted_spade_01", -3.4, 0.45, 0.2, 0.2, Scenery, NONE, 0.0, 1.0);
+            if tended {
+                k.prop("planter_box_01", -3.6, -1.6, 1.57, Scenery, Vec2::new(0.46, 0.21), 0.42);
+                k.deco("garden_gnome", 3.4, 2.4, -2.4);
+            }
+        }
+        Shack => {
+            // lean-to: three walls of scrap, sloped tin roof
+            for (x, z, w, t) in [(-1.6, 0.0, 3.0, 1.5708), (1.6, 0.0, 3.0, 1.5708), (0.0, -1.5, 3.2, 0.0)] {
+                k.scrap(x, z, w, 2.15, t, None);
+            }
+            let words = match s.who {
+                Some(Hill) => "KNOCK FIRST",
+                Some(Tollmen) => "OURS",
+                Some(Shore) => "FISH 4 METAL",
+                _ => *k.r.pick(&["HOME", "NOTHING LEFT", "GO AWAY", "JÓN + RÓSA"]),
+            };
+            k.scrap(-1.05, 1.5, 1.1, 2.0, 0.0, Some(words));
+            let q = [k.at.g(-1.9, 2.0, 1.9), k.at.g(1.9, 2.0, 1.9), k.at.g(1.9, 2.55, -1.8), k.at.g(-1.9, 2.55, -1.8)];
+            k.out.g(Mat::Iron).face(q[0], q[1], q[2], q[3], Vec3::new(0.3, 0.17, 0.1));
+            k.out.g(Mat::Iron).face(q[1], q[0], q[3], q[2], Vec3::new(0.15, 0.1, 0.08));
+            let n = (q[1] - q[0]).cross(q[2] - q[0]);
+            let g = -n.xz() / n.y;
+            k.out.shapes.push(Shape::Tile { p: q.map(|v| v.xz()).to_vec(), c: q[0].y - g.dot(q[0].xz()), g });
+            for i in 0..4 {
+                let c = k.at.g(i as f32 * 0.9 - 1.4, 2.4, (i % 2) as f32 - 0.6);
+                chunk(k.out.g(Mat::Concrete), &mut k.r, c, Vec3::splat(0.14), Vec3::splat(0.4));
+            }
+            k.prop("vintage_day_bed", -0.5, -0.95, 0.0, Scenery, Vec2::new(0.95, 0.4), 0.5);
+            k.prop("barrel_stove", 1.15, 0.6, -1.57, Scenery, Vec2::splat(0.3), 0.86);
+            k.bar(Mat::Rust, [1.15, 0.8, 0.6], [1.15, 3.1, 0.6], 0.06, Vec3::splat(0.25));
+            k.prop("old_military_crate", 1.1, -0.9, -1.57, Container, Vec2::new(0.35, 0.25), 0.4);
+            if lived_in {
+                k.lift("wooden_lantern_01", 0.5, 0.17, 0.3, 0.0, Scenery, NONE, 0.0, 1.0);
+                let l = k.at.g(0.5, 1.0, 0.3);
+                k.out.lights.push((l, Color::srgb(1.0, 0.65, 0.3), 25_000.0));
+            } else if k.r.chance(0.5) {
+                k.bones(0.4, -0.2, 0.3, Pose::Sitting);
+            }
+            if k.r.chance(0.6) {
+                k.note(0.2, 0.0, 0.5);
+            }
+            k.junk(4, 4.2);
+        }
+        Checkpoint => {
+            // The first week: someone in uniform tried to hold a line here.
+            for (x, z, t) in [(-4.0, 0.0, 0.1), (-1.8, 0.2, -0.05), (2.4, -0.1, 0.0), (4.6, 0.4, 0.3), (0.4, 3.0, 0.2)] {
+                k.barrier(x, z, t);
+            }
+            k.sandbags(-3.0, -2.4, 5, 5, 0.0);
+            k.sandbags(-4.5, -3.4, 4, 4, 1.57);
+            k.vehicle(3.6, -3.8, 1.2, Auto::Truck);
+            // field tent, half down
+            let c = Vec3::new(0.12, 0.14, 0.08);
+            for (x, z, h) in [(-3.5, 3.0, 2.2), (-0.8, 3.0, 0.9), (-3.5, 5.6, 2.1), (-0.8, 5.6, 2.0)] {
+                k.bar(Mat::Rust, [x, 0.0, z], [x, h, z], 0.03, Vec3::splat(0.4));
+            }
+            k.sheet([[-3.6, 2.2, 2.9], [-0.7, 0.9, 2.9], [-0.7, 2.0, 5.7], [-3.6, 2.1, 5.7]], c);
+            k.sheet([[-3.6, 0.1, 5.7], [-0.7, 0.1, 5.7], [-0.7, 2.0, 5.7], [-3.6, 2.1, 5.7]], c * 0.8);
+            k.prop("vintage_day_bed", -2.2, 5.1, 0.0, Scenery, Vec2::new(0.95, 0.4), 0.5);
+            k.bones(-2.2, 4.0, 1.4, Pose::Lying);
+            k.prop("old_military_crate", -3.0, 3.6, 0.2, Container, Vec2::new(0.35, 0.25), 0.4);
+            k.prop("medical_box", -1.4, 3.9, 0.2, Scenery, NONE, 0.0);
+            k.deco("portable_generator", 0.6, 5.0, 0.6);
+            k.item(Item::PistolAmmo, -3.2, 0.0, -3.2);
+            k.item(Item::MedKit, -2.4, 0.0, 3.4);
+            k.bones(-3.4, -3.1, 3.0, Pose::Sitting);
+            k.scrap(1.6, 0.6, 2.4, 1.5, 0.1, Some("QUARANTINE LINE - NO ONE PASSES"));
+            k.note(-2.7, 0.0, -3.0);
+        }
+        Shrine => {
+            // Níðstöng: the old scorn-pole, a horse's head on a stake, turned to face the crater.
+            let to = blast.zero - s.p;
+            let face = to.x.atan2(to.y) - s.yaw;
+            k.bar(Mat::Planks, [0.0, -0.2, 0.0], [0.05, 2.5, 0.0], 0.05, Vec3::splat(0.35));
+            k.lift("horse_head", 0.05, 2.45, 0.0, face, Scenery, NONE, 0.0, 1.7);
+            for i in 0..9 {
+                let a = i as f32 * 0.698;
+                let (x, z) = (a.cos() * 3.4, a.sin() * 3.4);
+                let h = k.r.range(0.5, 1.3);
+                let c = k.at.g(x, h * 0.7, z);
+                boulder(k.out.g(Mat::Concrete), &mut k.r, c, Vec3::new(0.32, h, 0.28), Vec3::splat(0.13));
+                k.out.shapes.push(Shape::Box { at: c.xz(), half: Vec2::splat(0.24), rot: Vec2::X, y0: c.y - 1.5, y1: c.y + h * 0.9 });
+                let n = Vec3::new(-(k.at.xz(x, z) - s.p).x, 0.0, -(k.at.xz(x, z) - s.p).y).normalize();
+                let u = Vec3::Y.cross(n);
+                let rune = *k.r.pick(&["ᛉ", "ᚦ", "ᛟ", "ᚺ"]);
+                write(k.out.g(Mat::Glow), &mut k.r, rune, c + n * 0.36 + Vec3::Y * 0.35 - u * 0.1, u, Vec3::Y, 0.32, 9.0, Vec3::new(0.45, 0.8, 0.08));
+                k.candle(x * 0.82, z * 0.82);
+                k.candle(x * 0.7 + 0.1, z * 0.74);
+            }
+            for (x, z) in [(0.7, 0.5), (-0.6, 0.6), (0.0, -0.8)] {
+                k.candle(x, z);
+            }
+            k.prop("barrel_03", 1.0, -0.6, 0.0, PropKind::RadBarrel, Vec2::splat(0.32), 0.93);
+            let g = k.at.g(0.5, 1.2, 0.2);
+            k.out.lights.push((g, Color::srgb(0.6, 1.0, 0.25), 45_000.0));
+            for i in 0..3 {
+                let a = 0.6 + i as f32 * 2.0;
+                k.bones(a.cos() * 2.2, a.sin() * 2.2, 1.57 - a + 3.14, Pose::Curled);
+            }
+            k.item(Item::RadFlush, -0.4, 0.0, -0.5);
+            k.note(0.3, 0.0, 0.9);
+        }
+        Cairn => {
+            // Varða: travellers have marked safe ways with these for a thousand years.
+            for i in 0..16 {
+                let t = i as f32 / 16.0;
+                let d = Vec2::from_angle(i as f32 * 2.4) * 0.42 * (1.0 - t);
+                let c = k.at.g(d.x, t * 1.35, d.y);
+                chunk(k.out.g(Mat::Concrete), &mut k.r, c, Vec3::new(0.26, 0.13, 0.22) * (1.15 - t * 0.6), Vec3::splat(0.17));
+            }
+            let p = k.at.g(0.0, 0.6, 0.0);
+            k.out.shapes.push(Shape::Box { at: p.xz(), half: Vec2::splat(0.4), rot: Vec2::X, y0: p.y - 1.0, y1: p.y + 0.7 });
+            k.bar(Mat::Planks, [0.0, 1.0, 0.0], [0.1, 2.6, 0.0], 0.025, Vec3::splat(0.5));
+            k.sheet([[0.1, 2.1, 0.0], [0.8, 2.0, 0.1], [0.75, 2.4, -0.05], [0.1, 2.5, 0.0]], Vec3::new(0.45, 0.2, 0.03));
+            if k.r.chance(0.5) {
+                k.item(Item::Rations, 0.6, 0.0, 0.3);
+            }
+        }
+        FishRack => {
+            // Hjallur: stockfish drying in the wind.
+            for x in [-2.4, 0.0, 2.4] {
+                for s in [-1.0, 1.0] {
+                    k.bar(Mat::Planks, [x, 0.0, s * 1.1], [x, 2.3, -s * 0.1], 0.045, Vec3::splat(0.42));
+                }
+            }
+            for (y, z) in [(2.2, 0.0), (1.45, 0.42), (1.45, -0.42)] {
+                k.bar(Mat::Planks, [-2.7, y, z], [2.7, y, z], 0.03, Vec3::splat(0.42));
+                for i in 0..13 {
+                    if k.r.chance(if s.who == Some(Shore) { 0.1 } else { 0.7 }) {
+                        continue;
+                    }
+                    let (x, l) = (i as f32 * 0.4 - 2.4, k.r.range(0.4, 0.62));
+                    let c = Vec3::new(0.38, 0.32, 0.2) * k.r.range(0.7, 1.1);
+                    k.sheet([[x, y - l, z], [x + 0.06, y - l + 0.02, z + 0.05], [x + 0.11, y - 0.12, z], [x + 0.03, y, z]], c);
+                    k.sheet([[x - 0.05, y - l - 0.05, z], [x + 0.1, y - l - 0.05, z], [x + 0.04, y - l + 0.08, z], [x, y - l + 0.08, z]], c);
+                }
+            }
+            k.prop("barrel_01", 3.3, 0.8, 0.0, Scenery, Vec2::splat(0.28), 0.87);
+            k.prop("plastic_crate_02", 3.2, -0.3, 0.3, Scenery, NONE, 0.0);
+            k.item(Item::CannedFish, 3.2, 0.26, -0.3);
+            k.deco("wooden_bucket_01", -3.2, 0.6, 0.0);
+        }
+        Containers => {
+            let open = k.r.chance(0.6);
+            let a = At { p: k.at.xz(-1.5, 0.0), ..k.at };
+            container(a, k.out, &mut k.r, 0.0, open);
+            let b = At { p: k.at.xz(1.6, 0.6), yaw: s.yaw + 0.08, ..k.at };
+            container(b, k.out, &mut k.r, 0.0, false);
+            if k.r.chance(0.5) {
+                let c = At { p: k.at.xz(0.3, -0.4), yaw: s.yaw + 0.25, ..k.at };
+                container(c, k.out, &mut k.r, 2.62, false);
+            }
+            if open {
+                k.prop("vintage_day_bed", -1.95, -1.6, 1.57, Scenery, Vec2::new(0.95, 0.4), 0.5);
+                k.prop("old_military_crate", -1.0, -2.4, 0.0, Container, Vec2::new(0.35, 0.25), 0.4);
+                k.prop("metal_tool_chest", -0.7, -0.9, -1.57, Container, Vec2::new(0.36, 0.18), 0.4);
+                if k.r.chance(0.5) {
+                    k.bones(-1.5, -0.4, 0.0, Pose::Sitting);
+                    k.note(-1.1, 0.08, 0.3);
+                }
+            }
+            k.junk(4, 6.0);
+        }
+        Wreck => {
+            let a = if k.r.chance(0.12) { Auto::Truck } else { k.auto() };
+            k.vehicle(0.0, 0.0, 0.0, a);
+            if k.r.chance(0.3) {
+                k.prop("metal_tool_chest", 1.7, 1.0, 1.2, Container, Vec2::new(0.36, 0.18), 0.4);
+            }
+            k.junk(2, 3.2);
+        }
+        Heap => {
+            let (rad, h) = (k.r.range(2.0, 3.8), k.r.range(0.7, 1.7));
+            heap(city, k.out, &mut k.r, s.p, rad, h, Vec3::splat(0.45));
+            if k.r.chance(0.25) {
+                k.item(*Rng::new(s.id).pick(&[Item::Wrench, Item::Drill, Item::CircuitBoard, Item::Jerrycan]), rad + 0.3, 0.0, 0.0);
+            }
+        }
+        LastStand => {
+            let (a, b) = *k.r.pick(&[(Pose::Lying, Pose::Curled), (Pose::Sitting, Pose::Sitting), (Pose::Curled, Pose::Curled)]);
+            k.bones(0.0, 0.0, 0.0, a);
+            if k.r.chance(0.6) {
+                k.bones(0.55, 0.1, -0.2, b);
+            }
+            let i = *k.r.pick(&[Item::MedKit, Item::PistolAmmo, Item::Camera, Item::CassettePlayer, Item::RubberDuck, Item::Rations]);
+            k.item(i, -0.6, 0.0, 0.4);
+            k.lift("vintage_suitcase", 1.1, 0.34, -0.5, 0.8, Scenery, NONE, 0.0, 1.0);
+            if k.r.chance(0.45) {
+                k.note(-0.5, 0.0, -0.3);
+            }
+        }
+        Dump => {
+            k.junk(13, 2.6);
+            k.prop("utility_box_01", 1.8, -1.6, 0.3, Scenery, Vec2::new(0.26, 0.2), 1.12);
+            k.deco("hand_truck", -2.0, 0.6, 1.0);
+            if k.r.chance(0.5) {
+                k.prop("television_01", 0.6, 1.8, 2.0, Scenery, NONE, 0.0);
+            }
+            if k.r.chance(0.4) {
+                k.deco("wheelchair_01", -1.6, -1.8, 2.4);
+            }
+            k.prop("metal_trash_can", 0.0, 0.0, 0.4, Container, Vec2::new(0.31, 0.28), 0.9);
+            let i = loot_item("workshop", &mut k.r);
+            k.item(i, 1.2, 0.0, 0.8);
+        }
+        Tower => {
+            // watchtower from scaffold pipe
+            let h = 5.2;
+            for x in [-1.1, 1.1] {
+                for z in [-1.1, 1.1] {
+                    k.solid(Mat::Rust, [x, h / 2.0 - 0.2, z], [0.05, h / 2.0 + 0.6, 0.05], 0.0, Vec3::splat(0.4));
+                    for y in [0.2, 2.4] {
+                        k.bar(Mat::Rust, [x, y, z], [-x, y + 2.1, z], 0.025, Vec3::splat(0.35));
+                        k.bar(Mat::Rust, [x, y, z], [x, y + 2.1, -z], 0.025, Vec3::splat(0.35));
+                    }
+                }
+            }
+            let c = k.at.g(0.0, h, 0.0);
+            let q = yaw(s.yaw);
+            k.out.g(Mat::Planks).block(c, Vec3::new(1.4, 0.05, 1.4), q, Vec3::splat(0.4));
+            for (x, z, w, d) in [(-1.35, 0.0, 0.03, 1.4), (1.35, 0.0, 0.03, 1.4), (0.0, 1.35, 1.4, 0.03)] {
+                k.out.g(Mat::Iron).block(c + q * Vec3::new(x, 0.5, z), Vec3::new(w, 0.45, d), q, Vec3::new(0.3, 0.2, 0.14));
+            }
+            k.out.g(Mat::Iron).block(c + Vec3::Y * 2.1, Vec3::new(1.6, 0.03, 1.6), q * Quat::from_rotation_x(0.12), Vec3::new(0.28, 0.16, 0.1));
+            for i in 0..14 {
+                k.bar(Mat::Rust, [-0.25, i as f32 * 0.38, -1.25], [0.25, i as f32 * 0.38, -1.25], 0.015, Vec3::splat(0.4));
+            }
+            let p = Faction::paint(s.who);
+            let f = |x: f32, y: f32| c + q * Vec3::new(1.2 + x, 2.1 + y, 1.2);
+            k.out.g(Mat::Rust).bar(f(0.0, 0.0), f(0.0, 1.8), 0.02, Vec3::splat(0.4));
+            k.out.g(Mat::Paint).face(f(0.0, 0.9), f(1.0, 0.8), f(0.95, 1.6), f(0.0, 1.75), p);
+            k.sandbags(0.0, 2.2, 4, 4, 0.0);
+            k.junk(2, 3.5);
+        }
+        Playground => {
+            let c = Vec3::new(0.35, 0.12, 0.05);
+            for x in [-1.8, 1.8] {
+                for z in [-0.9, 0.9] {
+                    k.bar(Mat::Rust, [x, 0.0, z], [x, 2.3, 0.0], 0.04, c);
+                }
+            }
+            k.bar(Mat::Rust, [-1.8, 2.3, 0.0], [1.8, 2.3, 0.0], 0.04, c);
+            for (x, broke) in [(-0.9, false), (0.7, true)] {
+                k.bar(Mat::Rust, [x, 2.3, 0.0], [x, 0.5, 0.15], 0.01, Vec3::splat(0.3));
+                k.bar(Mat::Rust, [x + 0.45, 2.3, 0.0], [x + 0.45, if broke { 1.3 } else { 0.5 }, 0.15], 0.01, Vec3::splat(0.3));
+                k.bar(Mat::Planks, [x - 0.02, 0.5, 0.15], [x + 0.47, if broke { 0.05 } else { 0.5 }, 0.15], 0.05, Vec3::splat(0.35));
+            }
+            // slide
+            k.sheet([[2.9, 0.15, 2.3], [3.4, 0.15, 2.3], [3.4, 1.7, -0.2], [2.9, 1.7, -0.2]], Vec3::new(0.3, 0.25, 0.06));
+            for x in [2.9, 3.4] {
+                k.bar(Mat::Rust, [x, 0.0, -0.3], [x, 2.2, -0.3], 0.03, c);
+            }
+            k.bones(-0.6, 0.6, 0.0, Pose::Sitting);
+            k.item(Item::RubberDuck, -1.4, 0.0, 0.9);
+        }
+        Rocks => {
+            for _ in 0..6 {
+                let q = Vec2::from_angle(k.r.range(0.0, 6.28)) * k.r.range(0.0, 3.0);
+                let h = Vec3::new(k.r.range(0.4, 1.3), k.r.range(0.3, 0.95), k.r.range(0.4, 1.2));
+                let c = k.at.g(q.x, h.y * 0.25, q.y);
+                boulder(k.out.g(Mat::Concrete), &mut k.r, c, h, Vec3::new(0.14, 0.135, 0.125));
+                k.out.shapes.push(Shape::Box { at: c.xz(), half: h.xz() * 0.62, rot: Vec2::X, y0: c.y - 1.0, y1: c.y + h.y * 0.8 });
+            }
+        }
+        Laundry => {
+            for z in [-3.2, 3.2] {
+                k.bar(Mat::Planks, [0.0, 0.0, z], [0.0, 2.2, z], 0.05, Vec3::splat(0.4));
+            }
+            k.bar(Mat::Rust, [0.0, 2.1, -3.2], [0.0, 1.9, 0.0], 0.008, Vec3::splat(0.2));
+            k.bar(Mat::Rust, [0.0, 1.9, 0.0], [0.0, 2.1, 3.2], 0.008, Vec3::splat(0.2));
+            let mut z = -2.8f32;
+            while z < 2.6 {
+                let (w, h, c) = (k.r.range(0.4, 1.1), k.r.range(0.5, 1.2), cloth(&mut k.r));
+                let b = k.r.range(-0.25, 0.25);
+                let y = 1.92 + 0.02 * z.abs() * z.abs();
+                k.sheet([[b, y - h, z], [b * 0.8, y - h, z + w], [0.0, y, z + w], [0.0, y, z]], c * 1.3);
+                z += w + k.r.range(0.1, 0.5);
+            }
+            k.prop("wooden_bucket_01", 0.8, 0.6, 0.0, Scenery, NONE, 0.0);
+            k.prop("plastic_monobloc_chair_01", 1.5, -0.8, 1.0, Scenery, NONE, 0.0);
+            k.deco("plastic_crate_02", 0.9, 1.4, 0.4);
+        }
+        Boat => {
+            let c = *k.r.pick(&[Vec3::new(0.4, 0.4, 0.38), Vec3::new(0.08, 0.17, 0.3), Vec3::new(0.35, 0.08, 0.05)]);
+            let l = k.r.range(2.6, 4.2);
+            let roll = *k.r.pick(&[0.35, -0.35, 0.1]);
+            let x = k.at.lie(Vec2::new(1.0, 2.5)).turned(Quat::from_rotation_z(roll));
+            hull(x, k.out, l, c);
+            if k.r.chance(0.5) {
+                k.prop("lifebuoy", 2.2, 1.0, 0.0, Scenery, NONE, 0.0);
+            }
+            if k.r.chance(0.4) {
+                k.lift("ocean_buoy", -2.6, 0.5, 1.4, 0.0, Scenery, Vec2::splat(0.4), 1.4, 1.0);
+            }
+            k.prop("plastic_crate_02", 1.9, -1.4, 0.4, Scenery, NONE, 0.0);
+        }
+    }
+}
+
+/// Grass, stones, bricks, splinters and litter over one chunk of ground.
+pub fn clutter(c: IVec2, city: &City, blast: &Blast, cover: &Cover, out: &mut Built) {
+    let mut r = Rng::new(chunk_id(c) as u64 ^ 0xC1077E5);
+    let lo = c.as_vec2() * CHUNK;
+    let half = Vec2::from(city.half);
+    let mut id = (1u64 << 44) | (chunk_id(c) as u64) << 12;
+    for _ in 0..11000 {
+        let p = lo + Vec2::new(r.f(), r.f()) * CHUNK;
+        if p.abs().cmpge(half).any() || city.ground(p) < 0.15 || city.building_at(p).is_some() || city.water(p).is_some() {
+            continue;
+        }
+        let m = cover.at(p);
+        let ruin = cover.debris(p);
+        let q = p.distance(blast.zero) / blast.crater_r;
+        let y = city.ground(p);
+        let bare = 1.0 - m.x.max(m.y);
+        let patch = noise(p / 7.0, 31);
+        let k = r.f();
+        if k < 0.8 {
+            // dead grass: thick in the parks, tufts along kerbs, none near the crater
+            if q < 3.5 || r.f() > (0.14 + bare * (0.45 + 0.55 * m.z)) * ((patch - 0.2) * 3.0).clamp(0.0, 1.0) {
+                continue;
+            }
+            let (tall, col) = (r.range(0.12, 0.42) * (0.7 + 0.5 * patch), Vec3::new(0.36, 0.29, 0.12).lerp(Vec3::new(0.17, 0.17, 0.06), r.f() * patch));
+            let g = out.small(Mat::Paint);
+            for _ in 0..8 {
+                let d = Vec2::from_angle(r.range(0.0, 6.28));
+                let b = up(p + d * r.range(0.0, 0.14), y - 0.03);
+                let w = up(d.perp() * r.range(0.014, 0.032), 0.0);
+                g.blade(b - w, b + w, b + up(d * r.range(0.05, 0.6) * tall, tall * r.range(0.6, 1.1)), col * r.range(0.7, 1.25));
+            }
+        } else if k < 0.965 {
+            // broken city, or lava stones on open ground
+            let near = ruin.max(((3.0 - q) * 0.6).clamp(0.0, 1.0));
+            if r.f() > 0.1 + near * 0.9 {
+                continue;
+            }
+            let s = r.f().powi(3) * 0.24 + 0.03;
+            let at = up(p, y + s * 0.3);
+            match r.u() % 10 {
+                0 | 1 if near > 0.2 => {
+                    let d = up(Vec2::from_angle(r.range(0.0, 6.28)), r.range(-0.05, 0.12)) * r.range(0.3, 1.1);
+                    out.g(Mat::Planks).bar(at - d, at + d, r.range(0.02, 0.05), Vec3::splat(r.range(0.2, 0.45)));
+                }
+                2 if near > 0.2 => {
+                    let q = Quat::from_euler(EulerRot::YXZ, r.range(0.0, 6.28), r.range(-0.12, 0.12), r.range(-0.1, 0.1));
+                    out.g(Mat::Iron).block(at + Vec3::Y * 0.05, Vec3::new(r.range(0.3, 0.8), 0.012, r.range(0.4, 1.2)), q, *r.pick(&[Vec3::new(0.3, 0.14, 0.08), Vec3::new(0.3, 0.3, 0.28), Vec3::new(0.1, 0.18, 0.13)]));
+                }
+                3 | 4 if near > 0.15 => chunk(out.small(Mat::Paint), &mut r, at, Vec3::new(0.11, 0.05, 0.055), Vec3::new(0.21, 0.075, 0.04)),
+                _ => {
+                    let g = if s > 0.12 { out.g(Mat::Concrete) } else { out.small(Mat::Concrete) };
+                    chunk(g, &mut r, at, Vec3::new(s, s * 0.65, s * 0.85), Vec3::splat(if near > 0.25 { 0.45 } else { 0.18 }));
+                }
+            }
+        } else {
+            // litter that has blown about for decades
+            if r.f() > 0.25 + ruin * 0.4 {
+                continue;
+            }
+            if r.chance(0.07) {
+                id += 1;
+                let m = *r.pick(&["trashbag", "plastic_jerrycan", "cardboard_box_01", "plastic_crate_02", "old_tyre", "cement_bag"]);
+                let h = if m == "old_tyre" { 0.3 } else if m == "cardboard_box_01" { 0.17 } else { 0.0 };
+                out.props.push(Prop { id, model: m, scale: 1.0, pos: up(p, y + h), yaw: r.range(0.0, 6.28), kind: Scenery, usage: String::new() });
+            } else if r.chance(0.02) {
+                id += 1;
+                let i = loot_item("home", &mut r);
+                out.props.push(item_prop(id, i, up(p, y + 0.02), r.range(0.0, 6.28)));
+            } else {
+                let (a, w) = (Vec2::from_angle(r.range(0.0, 6.28)), r.range(0.07, 0.17));
+                let (u, v) = (up(a * w, r.range(0.0, 0.03)), up(a.perp() * w * 1.35, r.range(0.0, 0.04)));
+                let o = up(p, y + 0.02);
+                out.small(Mat::Paint).face(o - u - v, o - u + v, o + u + v, o + u - v, *r.pick(&[Vec3::splat(0.42), Vec3::new(0.4, 0.35, 0.22), Vec3::new(0.28, 0.07, 0.05), Vec3::new(0.08, 0.14, 0.24)]));
+            }
+        }
+    }
+}
+
+/// Words people left on walls.
+pub fn slogan(who: Option<Faction>, r: &mut Rng) -> &'static str {
+    r.pick(match who {
+        Some(Tollmen) => &["TOLLMEN'S STREET", "PAY OR BLEED", "OURS", "KRÓNUR NO GOOD HERE", "WE COUNT EVERYONE", "RUN"][..],
+        Some(Ember) => &["THE HOLE SINGS", "WARM BELOW", "LISTEN", "COME DOWN TO THE LIGHT", "IT CHOSE US", "ᛉ ᚦ ᛟ ᛉ"][..],
+        Some(Hill) => &["WARM FLOOR AT THE TOWER", "ALL WELCOME", "CLEAN WATER UP THE HILL", "SOUP AT DUSK", "KNOCK FIRST"][..],
+        Some(Shore) => &["FISH FOR METAL", "TIDE IS SAFE", "NO DRAUGAR PAST HERE", "THE SEA FEEDS US"][..],
+        None => &["DEAD INSIDE", "LOOTED", "MAMMA WE WENT NORTH", "GONE TO AKUREYRI", "NO WATER", "SICK", "HELP", "DON'T OPEN", "WE WAITED 9 DAYS", "TAKK FYRIR ALLT", "JÓN COME HOME", "THEY COME AT NIGHT", "ÞETTA REDDAST"][..],
+    })
+}
+
+/// Damage and paint on one wall panel. `o` is its bottom left seen from outside.
+#[allow(clippy::too_many_arguments)]
+pub fn wall(out: &mut Built, r: &mut Rng, o: Vec3, u: Vec3, n: Vec3, w: f32, h: f32, hurt: f32, concrete: bool, words: Option<Option<Faction>>) {
+    let o = o + n * 0.012;
+    let at = |x: f32, y: f32| o + u * x + Vec3::Y * y;
+    if let Some(who) = words {
+        let size = r.range(0.24, 0.42);
+        let (text, top) = (slogan(who, r), h - r.range(0.3, 0.8));
+        write(out.g(Mat::Paint), r, text, at(0.15, top) + n * 0.006, u, Vec3::Y, size, w - 0.2, Faction::paint(who));
+        return;
+    }
+    if !concrete {
+        return;
+    }
+    if r.chance(hurt * 0.7) {
+        // plaster gone, reinforcement showing
+        let (cx, cy, rx, ry) = (r.range(0.3, 0.7) * w, r.range(0.25, 0.7) * h, r.range(0.25, 0.42) * w, r.range(0.2, 0.32) * h);
+        let p: Vec<Vec2> = (0..11).map(|i| Vec2::new(cx, cy) + Vec2::from_angle(i as f32 * 0.571) * Vec2::new(rx, ry) * r.range(0.6, 1.15)).map(|p| p.clamp(Vec2::splat(0.05), Vec2::new(w - 0.05, h - 0.05))).collect();
+        out.g(Mat::Rubble).fan(&p.iter().map(|p| at(p.x, p.y)).collect::<Vec<_>>(), &p.iter().map(|p| *p / 1.5).collect::<Vec<_>>(), Vec3::splat(0.34));
+        for i in -2..=2 {
+            let x = cx + i as f32 * rx * 0.36;
+            out.g(Mat::Rust).bar(at(x, cy - ry * 0.7) + n * 0.02, at(x + r.range(-0.05, 0.05), cy + ry * 0.7) + n * 0.02, 0.009, Vec3::splat(0.4));
+            let y = cy + i as f32 * ry * 0.3;
+            out.g(Mat::Rust).bar(at(cx - rx * 0.7, y) + n * 0.03, at(cx + rx * 0.7, y) + n * 0.03, 0.009, Vec3::splat(0.4));
+        }
+    } else if r.chance(0.35 + hurt) {
+        let (x, side) = (r.range(0.2, 0.8) * w, if r.chance(0.5) { 1.0 } else { -1.0 });
+        let (lean, len, wide) = (side * r.range(0.0, 0.25), h * r.range(0.5, 0.95), r.range(0.012, 0.03));
+        crack(out.small(Mat::Paint), r, at(x, 0.0), u, Vec3::Y, Vec2::new(lean, 1.0), len, wide);
+    }
+}
+
+/// A small scene on an indoor floor, `p` with a clear metre and a half around it.
+pub fn indoors(out: &mut Built, city: &City, r: &mut Rng, p: Vec3, id: u64, who: Option<Faction>) {
+    let at = At { city, p: p.xz(), yaw: r.range(0.0, 6.28), level: Some(p.y) };
+    let mut k = Kit { at, r: r.clone(), out, id, who };
+    match r.u() % 6 {
+        0 => {
+            k.bones(0.0, 0.0, 0.0, Pose::Sitting);
+            k.item(Item::TinCan, 0.5, 0.0, 0.3);
+            k.note(-0.5, 0.0, 0.4);
+        }
+        1 => {
+            k.bones(0.0, 0.0, 0.0, Pose::Curled);
+            k.bones(0.3, 0.35, 0.3, Pose::Curled);
+            k.lift("vintage_suitcase", 0.9, 0.34, 0.0, 0.5, Scenery, NONE, 0.0, 1.0);
+        }
+        2 => {
+            // somebody camped here
+            k.fire(0.0, 0.0, false);
+            let c = k.at.g(-1.1, 0.07, 0.0);
+            let q = yaw(at.yaw);
+            k.out.g(Mat::Paint).block(c, Vec3::new(0.38, 0.07, 0.9), q, Vec3::new(0.13, 0.12, 0.09));
+            k.item(Item::CannedFish, 0.9, 0.0, 0.4);
+            k.deco("plastic_monobloc_chair_01", 1.1, -0.5, -1.2);
+        }
+        3 => {
+            k.deco("cardboard_box_01", 0.4, 0.2, 0.3);
+            k.junk(4, 1.2);
+        }
+        4 => {
+            k.bones(0.0, 0.0, 0.0, Pose::Lying);
+            k.item(Item::PistolAmmo, 0.6, 0.0, 0.1);
+        }
+        _ => {
+            k.deco("spray_paint_bottles", 0.0, 0.0, 0.0);
+            k.deco("wooden_bucket_01", 0.6, 0.3, 0.0);
+            k.note(0.3, 0.0, -0.4);
+        }
+    }
+}
+
+/// Garden wall or fence around a house plot, mostly fallen in.
+pub fn fence(out: &mut Built, r: &mut Rng, city: &City, cover: &Cover, corners: [Vec2; 4], doors: &[(Vec2, Vec2)]) {
+    let kind = r.u() % 3;
+    let col = *r.pick(&[Vec3::new(0.4, 0.4, 0.37), Vec3::new(0.25, 0.1, 0.07), Vec3::new(0.12, 0.2, 0.15), Vec3::new(0.35, 0.3, 0.2)]);
+    for s in 0..4 {
+        let (a, b) = (corners[s], corners[(s + 1) % 4]);
+        let n = (a.distance(b) / 2.1).ceil() as i32;
+        let yaw = (-(b - a).y).atan2((b - a).x);
+        for i in 0..n {
+            let (p, q) = (a.lerp(b, i as f32 / n as f32), a.lerp(b, (i + 1) as f32 / n as f32));
+            let m = p.lerp(q, 0.5);
+            let blocked = [p, m, q].iter().any(|&x| city.building_at(x).is_some() || cover.at(x).x > 0.3 || city.ground(x) < 0.6);
+            let in_way = doors.iter().any(|(d, o)| (m - *d).dot(*o) > -1.0 && (m - *d).perp_dot(*o).abs() < 2.2);
+            if blocked || in_way || r.chance(0.28) {
+                continue;
+            }
+            let (y, l) = (city.ground(m), p.distance(q) / 2.0);
+            match kind {
+                0 => {
+                    let h = if r.chance(0.3) { r.range(0.2, 0.5) } else { 0.85 };
+                    out.solid(Mat::Concrete, up(m, y + h / 2.0 - 0.25), Vec3::new(l, h / 2.0 + 0.25, 0.09), yaw, Vec3::splat(0.5));
+                }
+                1 => {
+                    let lean = if r.chance(0.35) { r.range(-0.5, 0.5) } else { 0.0 };
+                    let q = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(lean);
+                    out.g(Mat::Iron).block(up(m, y - 0.1) + q * Vec3::Y * 0.75, Vec3::new(l, 0.75, 0.015), q, col);
+                    out.shapes.push(Shape::Box { at: m, half: Vec2::new(l, 0.08), rot: yaw_rot(yaw), y0: y - 0.4, y1: y + 1.3 });
+                }
+                _ => {
+                    let q = Quat::from_rotation_y(yaw);
+                    for y1 in [0.35, 0.85] {
+                        out.g(Mat::Planks).block(up(m, y + y1), Vec3::new(l, 0.04, 0.02), q, col);
+                    }
+                    for t in 0..8 {
+                        if r.chance(0.25) {
+                            continue;
+                        }
+                        let h = r.range(0.45, 0.58);
+                        out.g(Mat::Planks).block(up(m, y + h) + q * Vec3::new((t as f32 / 7.0 - 0.5) * l * 1.9, 0.0, 0.03), Vec3::new(0.05, h, 0.012), q * Quat::from_rotation_z(r.range(-0.08, 0.08)), col);
+                    }
+                    out.shapes.push(Shape::Box { at: m, half: Vec2::new(l, 0.06), rot: yaw_rot(yaw), y0: y - 0.4, y1: y + 1.0 });
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_slogan_can_be_painted() {
+        for who in [None, Some(Tollmen), Some(Ember), Some(Hill), Some(Shore)] {
+            for i in 0..200 {
+                let s = slogan(who, &mut Rng::new(i));
+                assert!(s.chars().all(can_paint), "{s}");
+            }
+        }
+    }
+    #[test]
+    fn scenes_are_dense_and_clear_of_walls() {
+        let (city, blast, cover) = crate::world::make();
+        let all = plan(&city, &blast, &cover, &|_| false);
+        println!("{} scenes", all.len());
+        let mut kinds = std::collections::BTreeMap::new();
+        all.iter().for_each(|s| *kinds.entry(format!("{:?}", s.scene)).or_insert(0) += 1);
+        println!("{kinds:?}");
+        assert!(all.len() > 3000);
+        assert_eq!(kinds.len(), 20, "every kind of scene is used");
+        assert!(all.iter().all(|s| city.building_at(s.p).is_none()));
+    }
+    /// Chunks are built one per frame while walking, so none may be slow or huge.
+    #[test]
+    fn chunks_stay_affordable() {
+        let (city, blast, cover) = crate::world::make();
+        let all = plan(&city, &blast, &cover, &|_| false);
+        let (mut slow, mut big, mut sum, mut n) = (0.0f32, 0, 0, 0);
+        for x in (-16..16).step_by(3) {
+            for y in (-17..17).step_by(3) {
+                let c = IVec2::new(x, y);
+                let here = |p: Vec2| (p / CHUNK).floor().as_ivec2() == c;
+                let t = std::time::Instant::now();
+                let mut b = Built::default();
+                (0..city.buildings.len()).filter(|&i| here(city.buildings[i].centre)).for_each(|i| Plan::new(&city, &blast, i).near(&city, &blast, &cover, &mut b));
+                all.iter().filter(|s| here(s.p)).for_each(|s| build(s, &city, &blast, &mut b));
+                clutter(c, &city, &blast, &cover, &mut b);
+                let tris: usize = b.geo.iter().chain(&b.small).map(|g| g.triangles()).sum();
+                (slow, big, sum, n) = (slow.max(t.elapsed().as_secs_f32() * 1000.0), big.max(tris), sum + tris, n + 1);
+            }
+        }
+        println!("slowest chunk {slow:.0} ms, largest {big} triangles, average {}", sum / n);
+        assert!(big < 250_000);
+    }
+}

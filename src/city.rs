@@ -80,6 +80,35 @@ impl City {
         }
         c
     }
+    /// The survey is a smooth 5 m grid. Double it and add the bumps, sinkholes and spoil of decades.
+    /// `open` says how rough a spot may get: 0 on roads, 1 on bare soil.
+    pub fn roughen(&mut self, open: impl Fn(Vec2) -> f32) {
+        let (nx, nz, step) = (self.nx * 2 - 1, self.nz * 2 - 1, self.step / 2.0);
+        let half = Vec2::from(self.half);
+        // keep building plots level
+        let mut calm = vec![1.0f32; nx * nz];
+        for b in &self.buildings {
+            let (lo, hi) = b.poly.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+            let (lo, hi) = (((lo - 4.0 + half) / step).max(Vec2::ZERO).as_uvec2(), ((hi + 4.0 + half) / step).as_uvec2().min(UVec2::new(nx as u32 - 1, nz as u32 - 1)));
+            for j in lo.y..=hi.y {
+                for i in lo.x..=hi.x {
+                    calm[j as usize * nx + i as usize] = 0.15;
+                }
+            }
+        }
+        let mut h = Vec::with_capacity(nx * nz);
+        for j in 0..nz {
+            for i in 0..nx {
+                let p = Vec2::new(i as f32, j as f32) * step - half;
+                let y = self.ground(p);
+                let wet = self.lakes.iter().any(|l| y < l.level + 1.0 && inside_json(&l.ring, p));
+                let k = if y < 0.4 || wet { 0.0 } else { calm[j * nx + i] * open(p) * ((y - 0.4) / 2.0).min(1.0) };
+                let n = if k > 0.0 { (noise(p / 13.0, 61) - 0.5) * 2.6 + (noise(p / 5.0, 62) - 0.5) * 1.4 } else { 0.0 };
+                h.push((y + n * k).max(y.min(0.3)));
+            }
+        }
+        (self.nx, self.nz, self.step, self.height) = (nx, nz, step, h);
+    }
     pub fn place(&self, name: &str) -> Vec2 {
         v(&self.places[name])
     }
@@ -174,22 +203,12 @@ impl City {
     pub fn index_buildings(&mut self) {
         for i in 0..self.buildings.len() {
             // Refit to the final terrain, so floors sit clear of the ground mesh.
-            let b = &self.buildings[i];
-            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-            let n = b.poly.len();
-            for k in 0..n {
-                let (p, q) = (b.poly[k], b.poly[(k + 1) % n]);
-                for s in 0..=(p.distance(q) / 2.0) as usize {
-                    for r in [p, p.lerp(b.centre, 0.5)] {
-                        let h = self.ground(r + (q - p).normalize_or_zero() * s as f32 * 2.0);
-                        lo = lo.min(h);
-                        hi = hi.max(h);
-                    }
-                }
-            }
-            let (min, max) = b.poly.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+            let hi = self.fit(i).1;
+            self.dig(i, hi - 0.05);
+            let lo = self.fit(i).0;
             let b = &mut self.buildings[i];
             (b.base, b.low) = (hi, lo);
+            let (min, max) = b.poly.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
             let (min, max) = ((min / 20.0).floor().as_ivec2(), (max / 20.0).floor().as_ivec2());
             for x in min.x..=max.x {
                 for y in min.y..=max.y {
@@ -198,7 +217,63 @@ impl City {
             }
         }
     }
+    /// Lowest and highest ground along a building's walls.
+    fn fit(&self, i: usize) -> (f32, f32) {
+        let b = &self.buildings[i];
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        let n = b.poly.len();
+        for k in 0..n {
+            let (p, q) = (b.poly[k], b.poly[(k + 1) % n]);
+            for s in 0..=(p.distance(q) / 2.0) as usize {
+                for r in [p, p.lerp(b.centre, 0.5)] {
+                    let h = self.ground(r + (q - p).normalize_or_zero() * s as f32 * 2.0);
+                    lo = lo.min(h);
+                    hi = hi.max(h);
+                }
+            }
+        }
+        (lo, hi)
+    }
+    /// Keep the ground under a building below `top`, or hills come up through the floor.
+    fn dig(&mut self, i: usize, top: f32) {
+        let (half, step) = (Vec2::from(self.half), self.step);
+        let poly = &self.buildings[i].poly;
+        let (min, max) = poly.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+        let (lo, hi) = (((min + half) / step).max(Vec2::ZERO).as_uvec2(), ((max + half) / step).max(Vec2::ZERO).as_uvec2());
+        for z in lo.y as usize..=(hi.y as usize).min(self.nz - 1) {
+            for x in lo.x as usize..=(hi.x as usize).min(self.nx - 1) {
+                if inside(poly, Vec2::new(x as f32, z as f32) * step - half) {
+                    let h = &mut self.height[z * self.nx + x];
+                    *h = h.min(top);
+                }
+            }
+        }
+    }
     pub fn building_at(&self, p: Vec2) -> Option<usize> {
         self.grid.get(&(p / 20.0).floor().as_ivec2())?.iter().copied().find(|&i| inside(&self.buildings[i].poly, p))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn no_hills_indoors() {
+        let (city, _, _) = crate::world::make();
+        let (mut bad, mut all) = (0, 0);
+        for b in &city.buildings {
+            let (min, max) = b.poly.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+            for x in min.x as i32..=max.x as i32 {
+                for z in min.y as i32..=max.y as i32 {
+                    let p = Vec2::new(x as f32, z as f32);
+                    if inside(&b.poly, p) {
+                        all += 1;
+                        bad += (city.ground(p) > b.base + 0.05) as u32;
+                    }
+                }
+            }
+        }
+        println!("{bad} of {all} square metres of floor are under the ground");
+        assert!(bad * 1000 < all, "{bad} of {all}");
     }
 }

@@ -5,6 +5,7 @@ use crate::city::*;
 use crate::geo::*;
 use crate::items::*;
 use crate::landmarks::Church;
+use crate::notes::NOTES;
 use crate::npc::*;
 use crate::sound::*;
 use crate::world::*;
@@ -65,6 +66,7 @@ pub enum Mode {
     Craft,
     Loot(u64),
     Talk(Who, u32),
+    Note(usize),
 }
 
 #[derive(Resource, Default)]
@@ -342,13 +344,14 @@ fn target(pl: Res<Player>, mode: Res<Mode>, props: Query<&PropEnt>, npcs: Query<
     for p in &props {
         let p = &p.0;
         let (c, r) = match p.kind {
-            PropKind::Item(_) => (p.pos + Vec3::Y * 0.1, 0.3),
+            PropKind::Item(_) | PropKind::Note(_) => (p.pos + Vec3::Y * 0.1, 0.3),
             PropKind::Container | PropKind::Bench => (p.pos + Vec3::Y * 0.4, 0.65),
             _ => continue,
         };
         if p.pos.distance_squared(pl.pos) < 14.0 && test(c, r, 2.9) {
             t.prompt = match p.kind {
                 PropKind::Item(i) => format!("E) TAKE\n{}", i.def().name),
+                PropKind::Note(n) => format!("E) READ\n{}", NOTES[n].title),
                 PropKind::Bench => "E) USE\nWorkbench".into(),
                 _ => format!("E) SEARCH\n{}{}", container_name(p.model), if containers.0.get(&p.id).is_some_and(|b| b.0.is_empty()) { " [Empty]" } else { "" }),
             };
@@ -394,6 +397,7 @@ fn interact(keys: Res<ButtonInput<KeyCode>>, mut pl: ResMut<Player>, mut mode: R
                 log.say(if n > 1 { format!("{} ({n}) added.", i.def().name) } else { format!("{} added.", i.def().name) });
                 snd.play(&mut cmd, Sound::Pick, 0.4);
             }
+            PropKind::Note(n) => *mode = Mode::Note(n),
             PropKind::Bench => *mode = Mode::Craft,
             _ => {
                 boxes.0.entry(p.id).or_insert_with(|| loot_bag(&p.usage, &mut Rng::new(p.id)));

@@ -1,9 +1,13 @@
+#![recursion_limit = "256"]
 mod blast;
 mod buildings;
 mod city;
+mod details;
 mod geo;
 mod items;
+mod kit;
 mod landmarks;
+mod notes;
 mod npc;
 mod player;
 mod quest;

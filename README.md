@@ -22,6 +22,15 @@ On Linux you need the usual Bevy packages (`libasound2-dev libudev-dev libwaylan
 Junk breaks down into components at a workbench. Radiation lowers your maximum health until you flush it.
 The clicking gets faster where it is worse: the crater, and downwind to the east.
 
+## Who is out there
+
+- **Tollmen**: hold the squares and charge for passing. Red paint. They shoot.
+- **Hill people**: Hallgrímskirkja and the gardens around it. White paint. Friendly.
+- **Shore people**: fish, boats, Grandi. Blue paint. Friendly.
+- **Ember**: moved to the crater on purpose. Green paint. Those who stay longest grow into something else.
+
+Also draugar, foxes and sentry robots. Cairns with orange rags mark safe paths.
+
 ## How the city is made
 
 1. `tools/fetch_osm.py` and `tools/bake_city.py` turn OpenStreetMap footprints, roads, lakes and trees plus the
@@ -32,9 +41,13 @@ The clicking gets faster where it is worse: the crater, and downwind to the east
 3. `src/buildings.rs` turns each building and its damage into walls, floors, stairs, rubble, furniture and loot. Every
    building can be entered. Far ones are drawn simplified, and detail streams in around you.
 
+4. `src/details.rs` decides who has lived where since, and leaves about 8,900 small scenes behind: camps, toll barricades,
+   gardens, graves, shrines, wrecks. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read.
+
 `tools/fetch_assets.py` and `tools/pack_characters.py` rebuild the models and textures. None of the tools are needed to play.
 
-`cargo test` checks the blast curve, that doors and stairs are walkable, and crafting. `src/testdrive.rs` plays the game
+`cargo test` checks the blast curve, that doors and stairs are walkable, that no hill comes up
+through a floor, that scenes are dense, clear of walls and cheap enough to draw, and crafting. `src/testdrive.rs` plays the game
 from a script in `RVK_TEST`.
 
 ## Credits

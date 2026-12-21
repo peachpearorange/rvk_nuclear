@@ -1,7 +1,9 @@
 //! Hand-modelled landmarks that a footprint alone can't describe.
+use crate::blast::Blast;
 use crate::buildings::*;
 use crate::city::*;
 use crate::geo::*;
+use crate::kit::*;
 use bevy::prelude::*;
 
 /// Hallgrímskirkja, placed on its real footprint: 74 m stepped concrete tower, hollow nave behind it.
@@ -161,5 +163,207 @@ pub fn sun_voyager(city: &City, out: &mut Built) {
     }
     for t in [-3.0, 0.0, 3.0] {
         out.solid(Mat::Rust, at(t, 0.0, 0.6), Vec3::new(0.2, 0.8, 0.2), 0.0, c);
+    }
+}
+
+/// Big made-up wrecks that must show from far away.
+#[derive(Resource)]
+pub struct Sites {
+    pub plane: Vec2,
+    pub trawler: Vec2,
+    cranes: Vec<Vec2>,
+}
+impl Sites {
+    pub fn find(city: &City, blast: &Blast) -> Sites {
+        // Nearest open, fairly level ground to `want` that is at least `min` away from it.
+        let site = |want: Vec2, min: f32, rad: f32, high: f32| {
+            (0..6000)
+                .map(|i| want + Vec2::from_angle(i as f32 * 2.4) * (min + i as f32 * 0.06))
+                .find(|&p| {
+                    (0..13).all(|k| {
+                        let q = p + if k == 12 { Vec2::ZERO } else { Vec2::from_angle(k as f32 * 0.524) * rad };
+                        city.building_at(q).is_none() && city.water(q).is_none() && (0.5..high).contains(&city.ground(q)) && (city.ground(q) - city.ground(p)).abs() < 1.8
+                    })
+                })
+                .unwrap_or(want)
+        };
+        Sites { plane: site(blast.zero, 190.0, 17.0, 99.0), trawler: site(city.place("Grandi"), 0.0, 15.0, 6.0), cranes: vec![site(city.place("Grandi"), 90.0, 6.0, 9.0), site(city.place("Harpa"), 130.0, 6.0, 9.0)] }
+    }
+    pub fn taken(&self, p: Vec2) -> bool {
+        p.distance(self.plane) < 24.0 || p.distance(self.trawler) < 19.0 || self.cranes.iter().any(|c| c.distance(p) < 8.0)
+    }
+    pub fn build(&self, city: &City, out: &mut Built) {
+        self.airliner(city, out);
+        self.boat_home(city, out);
+        for (i, &p) in self.cranes.iter().enumerate() {
+            let c = Vec3::new(0.42, 0.3, 0.08);
+            let y = city.ground(p);
+            let d = Vec2::from_angle(i as f32 * 2.0 + 0.6);
+            let top = up(p + d * i as f32 * 3.0, y + 34.0);
+            mast(out, up(p, y - 0.5), top, 1.9, c);
+            out.shapes.push(Shape::Box { at: p, half: Vec2::splat(1.0), rot: Vec2::X, y0: y - 1.0, y1: y + 30.0 });
+            // jib, one of them snapped and hanging
+            let knee = top + up(d * 16.0, 1.0);
+            mast(out, top - up(d * 9.0, 0.0), knee, 1.3, c);
+            mast(out, knee, knee + if i == 0 { up(d * 14.0, 0.5) } else { up(d * 2.0, -13.0) }, 1.2, c);
+            out.g(Mat::Concrete).block(top - up(d * 8.0, 1.2), Vec3::new(1.2, 1.0, 1.2), Quat::from_rotation_y(-d.to_angle()), Vec3::splat(0.4));
+            out.g(Mat::Rust).bar(top + up(d * 11.0, 0.0), top + up(d * 11.0, -19.0), 0.03, Vec3::splat(0.2));
+            out.g(Mat::Rust).block(top + up(d * 11.0, -19.4), Vec3::splat(0.4), Quat::IDENTITY, Vec3::splat(0.25));
+        }
+    }
+
+    /// The afternoon flight, broken in two beside the runway. You can walk through it.
+    fn airliner(&self, city: &City, out: &mut Built) {
+        let mut r = Rng::new(1931);
+        let (white, bare) = (Vec3::new(0.5, 0.5, 0.47), Vec3::new(0.2, 0.17, 0.14));
+        const R: f32 = 1.9;
+        const N: usize = 14;
+        let mut id = (1u64 << 40) + 500;
+        for (off, turn, l, nose) in [(Vec2::new(0.0, -5.0), 0.0, 9.0, false), (Vec2::new(2.5, 11.5), 0.4, 5.5, true)] {
+            let at = At { city, p: self.plane + off, yaw: turn, level: None };
+            let base = (0..5).map(|i| city.ground(at.xz(0.0, (i as f32 / 2.0 - 1.0) * l))).fold(f32::MIN, f32::max);
+            let x = Xf { o: up(at.p, base + 1.05), q: Quat::from_rotation_y(turn) };
+            let n = (l * 2.0 / 1.1) as i32;
+            for i in 0..n {
+                let (z0, z1) = (i as f32 / n as f32 * 2.0 * l - l, (i + 1) as f32 / n as f32 * 2.0 * l - l);
+                // tapers to a nose, or to the tail
+                let rad = |z: f32| {
+                    let t = if nose { ((z / l - 0.35) / 0.65).max(0.0) } else { ((-z / l - 0.1) / 0.9).max(0.0) * 0.8 };
+                    R * (1.0 - t * t * 0.85).max(0.12)
+                };
+                let ragged = if nose { i < 2 } else { i > n - 3 };
+                for k in 0..N {
+                    let a = |k: usize| k as f32 / N as f32 * 6.2832 - 1.5708;
+                    if ragged && r.chance(0.5) || r.chance(0.05) {
+                        continue;
+                    }
+                    let p = |k: usize, z: f32| x.at(a(k).cos() * rad(z), a(k).sin() * rad(z), z);
+                    let q = [p(k, z0), p(k, z1), p(k + 1, z1), p(k + 1, z0)];
+                    let soot = (z0 / l * if nose { -1.0 } else { 1.0 }).max(0.0);
+                    let c = white.lerp(bare, (soot + r.range(-0.2, 0.25)).clamp(0.0, 1.0));
+                    out.g(Mat::Rust).face(q[1], q[0], q[3], q[2], c);
+                    out.g(Mat::Rust).face(q[0], q[1], q[2], q[3], c * 0.35);
+                    let mid = (a(k) + a(k + 1)) / 2.0;
+                    if mid.sin() > 0.1 && mid.sin() < 0.5 && rad(z0) > 1.7 {
+                        for s in [1.02, 0.98] {
+                            let m = |t: f32, z: f32| x.at((mid + t).cos() * R * s, (mid + t).sin() * R * s, z);
+                            out.g(Mat::Paint).face(m(-0.1, z0 + 0.35), m(-0.1, z0 + 0.7), m(0.1, z0 + 0.7), m(0.1, z0 + 0.35), Vec3::splat(0.02));
+                        }
+                    }
+                }
+                let w = (rad(z0).powi(2) - 0.6).max(0.05).sqrt();
+                out.g(Mat::Floor).face(x.at(-w, -0.8, z1), x.at(w, -0.8, z1), x.at(w, -0.8, z0), x.at(-w, -0.8, z0), Vec3::splat(0.3));
+                if rad(z0) > 1.7 && !ragged && i % 2 == 0 {
+                    for s in [-1.0, 1.0] {
+                        for c in [0.65, 1.2] {
+                            if r.chance(0.8) {
+                                x.block(out.g(Mat::Paint), [s * c, -0.4, z0], [0.24, 0.06, 0.22], Vec3::new(0.06, 0.08, 0.12));
+                                x.block(out.g(Mat::Paint), [s * c, -0.05, z0 - 0.22], [0.24, 0.42, 0.05], Vec3::new(0.07, 0.09, 0.14));
+                                if r.chance(0.35) {
+                                    skeleton(x.moved(s * c, -0.38, z0 - 0.05), out, &mut r, Pose::Sitting);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let y = x.o.y;
+            for s in [-1.0, 1.0] {
+                out.shapes.push(Shape::Wall { a: at.xz(s * R * 0.95, -l), b: at.xz(s * R * 0.95, l), y0: y - 3.0, y1: y + 1.4 });
+            }
+            let e = if nose { l } else { -l };
+            out.shapes.push(Shape::Wall { a: at.xz(-R, e * 0.8), b: at.xz(R, e * 0.8), y0: y - 3.0, y1: y + 1.4 });
+            out.shapes.push(Shape::Tile { p: [(-1.7, -l), (1.7, -l), (1.7, l), (-1.7, l)].map(|(a, b)| at.xz(a, b)).to_vec(), c: y - 0.8, g: Vec2::ZERO });
+            for (sx, z, model) in [(0.0, e * 0.7, "old_military_crate"), (0.1, e * 0.45, "vintage_suitcase")] {
+                id += 1;
+                let lift = if model == "vintage_suitcase" { 0.34 } else { 0.0 };
+                out.props.push(Prop { id, model, scale: 1.0, pos: x.at(sx, -0.8 + lift, z), yaw: turn, kind: PropKind::Container, usage: "hotel".into() });
+            }
+            if !nose {
+                // wings and tail
+                let g = |v: [Vec3; 4], out: &mut Built| {
+                    for h in [0.0, 0.22] {
+                        let v = v.map(|p| p + Vec3::Y * h);
+                        out.g(Mat::Rust).face(v[0], v[1], v[2], v[3], Vec3::splat(0.4));
+                        out.g(Mat::Rust).face(v[1], v[0], v[3], v[2], Vec3::splat(0.3));
+                    }
+                };
+                g([x.at(1.8, -0.7, 5.0), x.at(13.0, 1.6, -1.5), x.at(13.0, 1.6, -3.2), x.at(1.8, -0.7, 0.2)], out);
+                g([x.at(-1.8, -0.7, 0.2), x.at(-7.0, -1.1, -1.4), x.at(-6.2, -1.1, 1.6), x.at(-1.8, -0.7, 5.0)], out);
+                let fin = [Vec2::new(-l + 0.3, 1.0), Vec2::new(-l + 4.2, 1.4), Vec2::new(-l + 0.8, 6.3), Vec2::new(-l - 1.0, 6.3)];
+                x.prism(out.g(Mat::Rust), &fin, 0.12, Vec3::new(0.08, 0.14, 0.3));
+                x.moved(5.0, -0.5, 4.2).turned(Quat::from_rotation_y(1.5708)).drum(out.g(Mat::Rust), [0.0; 3], 0.85, 1.5, Vec3::splat(0.3));
+                out.shapes.push(Shape::Box { at: at.xz(5.0, 4.2), half: Vec2::new(0.85, 1.5), rot: yaw_rot(turn), y0: y - 2.0, y1: y + 0.4 });
+            }
+        }
+    }
+
+    /// The trawler the wave left at Grandi, and the people who never got off it.
+    fn boat_home(&self, city: &City, out: &mut Built) {
+        let at = At { city, p: self.trawler, yaw: 0.7, level: None };
+        let x = at.flat(-0.2);
+        let l = 12.0;
+        let d = hull(x, out, l, Vec3::new(0.07, 0.16, 0.26));
+        let y = x.o.y;
+        let deck = [(-1.5, -l), (1.5, -l), (1.75, 2.0), (1.0, 8.0), (-1.0, 8.0), (-1.75, 2.0)].map(|(a, b)| at.xz(a, b));
+        out.shapes.push(Shape::Tile { p: deck.to_vec(), c: y + d * 0.97, g: Vec2::ZERO });
+        // wheelhouse and mast
+        let white = Vec3::new(0.5, 0.5, 0.45);
+        for (z, w, h0, h1, len) in [(-4.5, 1.25, 0.95, 2.1, 2.2), (-4.0, 1.0, 2.1, 3.0, 1.5)] {
+            let c = x.at(0.0, d * (h0 + h1) / 2.0, z);
+            out.solid(Mat::Iron, c, Vec3::new(w, d * (h1 - h0) / 2.0, len), 0.7, white);
+        }
+        for s in [-0.6, 0.0, 0.6] {
+            x.block(out.g(Mat::Glow), [s, d * 2.65, -2.48], [0.22, 0.25, 0.02], Vec3::new(0.95, 0.6, 0.25));
+        }
+        x.bar(out.g(Mat::Rust), [0.0, d, 3.0], [0.0, d + 7.5, 3.4], 0.1, Vec3::splat(0.4));
+        x.bar(out.g(Mat::Rust), [0.0, d + 7.0, 3.4], [0.0, d * 2.9, -3.0], 0.015, Vec3::splat(0.2));
+        for i in 0..7 {
+            // lamps strung from the mast
+            let t = (i as f32 + 0.5) / 7.0;
+            let p = x.at(0.0, (d + 7.0) * (1.0 - t) + d * 2.9 * t - 0.15, 3.4 - 6.4 * t);
+            out.g(Mat::Glow).block(p, Vec3::splat(0.06), Quat::IDENTITY, Vec3::new(1.0, 0.75, 0.4));
+        }
+        out.lights.push((x.at(0.0, d + 3.5, 1.0), Color::srgb(1.0, 0.75, 0.45), 90_000.0));
+        // gangway over the stern
+        let run = 6.5;
+        let top = d * 1.27;
+        let (a, b) = (at.xz(0.0, -l), at.xz(0.0, -l - run));
+        let low = city.ground(b);
+        let g = (a - b).normalize() * (y + top - low) / run;
+        let p = [at.xz(-0.7, -l + 0.2), at.xz(0.7, -l + 0.2), at.xz(0.7, -l - run), at.xz(-0.7, -l - run)];
+        let c = low - g.dot(b);
+        out.g(Mat::Planks).poly(&p, |q| c + g.dot(q), true, Vec3::splat(0.4));
+        out.g(Mat::Planks).poly(&p, |q| c + g.dot(q) - 0.05, false, Vec3::splat(0.25));
+        out.shapes.push(Shape::Tile { p: p.to_vec(), c, g });
+        let q = x.q;
+        let words = ["GRANDI", "FISH FOR METAL"];
+        for (i, t) in words.iter().enumerate() {
+            let o = x.at(l * 0.15 + 0.03, d * (1.02 - i as f32 * 0.25), 1.0 + i as f32 * 0.6);
+            write(out.g(Mat::Paint), &mut Rng::new(5), t, o, -(q * Vec3::Z), Vec3::Y, 0.45 - i as f32 * 0.15, 9.0, Vec3::splat(0.5));
+        }
+        // the fire they eat round
+        let f = self.trawler + Vec2::new(6.5, 4.5);
+        let fire = up(f, city.ground(f));
+        let mut r = Rng::new(3);
+        for i in 0..9 {
+            let d = up(Vec2::from_angle(i as f32 * 2.4) * 0.25, 0.1);
+            chunk(out.g(Mat::Glow), &mut r, fire + d, Vec3::splat(0.07), Vec3::new(1.0, 0.24, 0.03));
+        }
+        out.lights.push((fire + Vec3::Y * 0.8, Color::srgb(1.0, 0.55, 0.22), 70_000.0));
+        let mut id = (1u64 << 40) + 600;
+        for (model, dx, dz, yaw, kind, lift) in [
+            ("stone_fire_pit", 0.0, 0.0, 0.0, PropKind::Scenery, 0.12),
+            ("plastic_monobloc_chair_01", 1.5, 0.4, -1.8, PropKind::Scenery, 0.0),
+            ("plastic_monobloc_chair_01", 0.2, 1.6, 3.0, PropKind::Scenery, 0.0),
+            ("wooden_crate_01", -1.6, 0.8, 0.4, PropKind::Container, 0.0),
+            ("tool_cart", 3.4, -1.2, 0.4, PropKind::Bench, 0.0),
+            ("lifebuoy", 3.4, 2.0, 0.6, PropKind::Scenery, 0.46),
+            ("barrel_01", -2.4, 2.4, 0.0, PropKind::Scenery, 0.0),
+        ] {
+            id += 1;
+            let p = f + Vec2::new(dx, dz);
+            out.props.push(Prop { id, model, scale: 1.0, pos: up(p, city.ground(p) + lift), yaw, kind, usage: "food".into() });
+        }
     }
 }

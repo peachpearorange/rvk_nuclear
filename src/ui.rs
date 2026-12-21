@@ -2,6 +2,7 @@
 use crate::blast::Blast;
 use crate::city::*;
 use crate::items::*;
+use crate::notes::NOTES;
 use crate::player::*;
 use crate::quest::*;
 use crate::sound::*;
@@ -215,6 +216,10 @@ fn menus(keys: Res<ButtonInput<KeyCode>>, wheel: Res<AccumulatedMouseScroll>, mu
                 }
             }
         }
+        Mode::Note(_) if ok => {
+            *mode = Mode::Play;
+            *last = Mode::Play;
+        }
         Mode::Loot(id) => {
             let Some(b) = boxes.0.get_mut(&id) else { return };
             let take: Vec<(Item, u32)> = if keys.just_pressed(KeyCode::KeyR) {
@@ -393,12 +398,14 @@ fn panel(mut cmd: Commands, mode: Res<Mode>, cur: Res<Cursor>, pl: Res<Player>, 
                 Mode::Craft => "WORKBENCH".into(),
                 Mode::Loot(_) => "CONTENTS".into(),
                 Mode::Talk(w, _) => w.name().to_uppercase(),
+                Mode::Note(n) => NOTES[n].title.into(),
                 Mode::Play => String::new(),
             },
             Slot::Body => {
                 node.display = if *mode == Mode::Map { Display::None } else { Display::Flex };
                 match *mode {
                     Mode::Talk(w, n) => format!("{}\n\n{list}", line(w, n, *quest, &pl.bag).0),
+                    Mode::Note(n) => NOTES[n].body.into(),
                     Mode::Loot(_) if list.is_empty() => "Empty.".into(),
                     _ => list.clone(),
                 }
@@ -408,6 +415,7 @@ fn panel(mut cmd: Commands, mode: Res<Mode>, cur: Res<Cursor>, pl: Res<Player>, 
                 Mode::Map => "A/D: page   TAB: close",
                 Mode::Craft => "W/S or wheel: select   E: make   TAB: close",
                 Mode::Loot(_) => "W/S or wheel: select   E: take   R: take all   TAB: close",
+                Mode::Note(_) => "E: put it back",
                 Mode::Talk(..) => "W/S or wheel: select   E: say   TAB: leave",
                 Mode::Play => "",
             }

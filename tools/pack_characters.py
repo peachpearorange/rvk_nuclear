@@ -65,7 +65,8 @@ def skin(name, tint=(1, 1, 1), sat=1., blotch=0., seed=1):
 for out, body, tex in (
     ("survivor_m.glb", "large", skin("adventurer", (1.15, 1.08, 1.0), .7, .45, 1)),
     ("survivor_f.glb", "feminine", skin("skater-feminine", (1.15, 1.08, 1.0), .65, .45, 2)),
-    ("raider.glb", "large", skin("criminal-masculine", (1.1, .92, .8), .8, .45, 3)),
+    ("raider.glb", "large", skin("criminal-masculine", (.62, .47, .36), .5, .65, 3)),
+    ("ember.glb", "feminine", skin("cyborg-feminine", (1.0, .95, .7), .35, .5, 5)),
     ("draugur.glb", "large", skin("skater-masculine", (1.0, 1.15, .85), .25, .6, 4)),
 ):
     g, blob = load(KEN / f"Models/GLB format/character-{body}.glb")

@@ -5,6 +5,7 @@
 use crate::blast::*;
 use crate::buildings::*;
 use crate::city::*;
+use crate::details::{self, Placed};
 use crate::geo::*;
 use crate::items::*;
 use crate::landmarks::*;
@@ -64,6 +65,7 @@ enum Outdoor {
 struct ChunkInfo {
     buildings: Vec<usize>,
     outdoor: Vec<Outdoor>,
+    scenes: Vec<Placed>,
     far: Option<Entity>,
     near: Option<Vec<Entity>>,
     props: Vec<Prop>,
@@ -87,8 +89,42 @@ struct Sky;
 pub struct Cover {
     img: Image,
     half: Vec2,
+    /// Rubble thrown around damaged buildings, on the terrain grid.
+    debris: Vec<f32>,
+    row: usize,
+    step: f32,
 }
 impl Cover {
+    fn load(city: &City) -> Cover {
+        let mask = include_bytes!("../assets/city/ground.png");
+        let img = Image::from_buffer(mask, ImageType::Extension("png"), CompressedImageFormats::NONE, false, ImageSampler::linear(), RenderAssetUsages::default()).unwrap();
+        Cover { img, half: Vec2::from(city.half), debris: vec![], row: 0, step: 1.0 }
+    }
+    fn strew(&mut self, city: &City, blast: &Blast) {
+        let (nx, nz, st, half) = (city.nx, city.nz, city.step, self.half);
+        let mut debris = vec![0.0f32; nx * nz];
+        for (b, d) in city.buildings.iter().zip(&blast.damage) {
+            if d.amount < 0.3 {
+                continue;
+            }
+            let r = (b.area / 3.0).sqrt() + 5.0 + d.amount * 3.0;
+            let lo = ((b.centre - r + half) / st).max(Vec2::ZERO).as_uvec2();
+            let hi = ((b.centre + r + half) / st).as_uvec2().min(UVec2::new(nx as u32 - 1, nz as u32 - 1));
+            for j in lo.y..=hi.y {
+                for i in lo.x..=hi.x {
+                    let p = Vec2::new(i as f32, j as f32) * st - half;
+                    let k = &mut debris[j as usize * nx + i as usize];
+                    *k = k.max(d.amount.min(1.1) * (1.25 - p.distance(b.centre) / r).clamp(0.0, 1.0));
+                }
+            }
+        }
+        (self.debris, self.row, self.step) = (debris, nx, st);
+    }
+    /// How much of the city lies in pieces here, 0 to 1.1.
+    pub fn debris(&self, p: Vec2) -> f32 {
+        let q = ((p + self.half) / self.step).max(Vec2::ZERO).as_uvec2();
+        self.debris.get(q.y as usize * self.row + q.x as usize).copied().unwrap_or(0.0)
+    }
     /// (road, paved, green)
     pub fn at(&self, p: Vec2) -> Vec3 {
         let s = self.img.size().as_vec2();
@@ -100,15 +136,14 @@ impl Cover {
 pub struct WorldPlugin;
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
-        let mut city = City::load();
-        let blast = simulate(&mut city);
-        city.index_buildings();
+        let (city, blast, cover) = make();
         app.add_plugins(MaterialPlugin::<GroundMat>::default())
             .insert_resource(ClearColor(FOG))
             .insert_resource(GlobalAmbientLight { color: Color::srgb(0.75, 0.8, 0.8), brightness: 650.0, ..default() })
             .insert_resource(DirectionalLightShadowMap { size: 2048 })
             .insert_resource(blast)
             .insert_resource(city)
+            .insert_resource(cover)
             .init_resource::<Solids>()
             .init_resource::<Chunks>()
             .init_resource::<NeedMips>()
@@ -117,10 +152,27 @@ impl Plugin for WorldPlugin {
     }
 }
 
+/// The whole city, bombed.
+pub fn make() -> (City, Blast, Cover) {
+    let mut city = City::load();
+    let mut cover = Cover::load(&city);
+    city.roughen(|p| {
+        let m = cover.at(p);
+        1.0 - 0.88 * m.x - 0.7 * m.y * (1.0 - m.x)
+    });
+    let blast = simulate(&mut city);
+    cover.strew(&city, &blast);
+    city.index_buildings();
+    (city, blast, cover)
+}
+/// Every scene, for the creatures that live in them.
+#[derive(Resource)]
+pub struct Scenes(pub Vec<Placed>);
+
 pub fn chunk_of(p: Vec2) -> IVec2 {
     (p / CHUNK).floor().as_ivec2()
 }
-fn chunk_id(c: IVec2) -> u32 {
+pub fn chunk_id(c: IVec2) -> u32 {
     ((c.x + 512) as u32) << 16 | (c.y + 512) as u32
 }
 
@@ -135,6 +187,7 @@ fn setup(
     mut chunks: ResMut<Chunks>,
     city: Res<City>,
     blast: Res<Blast>,
+    cover: Res<Cover>,
 ) {
     let mut tex = |name: &str, srgb: bool| -> Handle<Image> {
         let h = assets.load_with_settings(format!("textures/{name}.jpg"), move |s: &mut ImageLoaderSettings| {
@@ -150,7 +203,7 @@ fn setup(
         h
     };
     // (texture, roughness, metal). Textures are packed at a fixed brightness, so one gain suits all.
-     let near = [("plaster", 0.95, 0.0), ("iron", 0.7, 0.0), ("concrete", 0.95, 0.0), ("planks", 0.95, 0.0), ("floor", 0.95, 0.0), ("rust", 0.6, 0.3), ("rubble", 1.0, 0.0)]
+    let mut near = [("plaster", 0.95, 0.0), ("iron", 0.7, 0.0), ("concrete", 0.95, 0.0), ("planks", 0.95, 0.0), ("floor", 0.95, 0.0), ("rust", 0.6, 0.3), ("rubble", 1.0, 0.0)]
         .map(|(t, rough, metal)| {
             mats.add(StandardMaterial {
                 base_color: Color::linear_rgb(1.5, 1.5, 1.5),
@@ -163,17 +216,17 @@ fn setup(
             })
         })
         .to_vec();
+    // Paint and Glow
+    near.push(mats.add(StandardMaterial { perceptual_roughness: 1.0, reflectance: 0.1, cull_mode: None, ..default() }));
+    near.push(mats.add(StandardMaterial { unlit: true, cull_mode: None, ..default() }));
     cmd.insert_resource(Mats { near: near.clone() });
 
     // ---- terrain
-    let mask_bytes = include_bytes!("../assets/city/ground.png");
-    let mask = Image::from_buffer(mask_bytes, ImageType::Extension("png"), CompressedImageFormats::NONE, false, ImageSampler::linear(), RenderAssetUsages::default()).unwrap();
     let half = Vec2::from(city.half);
-    let cover = Cover { img: mask.clone(), half };
     let ground = grounds.add(GroundMat {
         base: StandardMaterial { perceptual_roughness: 0.95, reflectance: 0.2, ..default() },
         extension: Ground {
-            mask: images.add(mask),
+            mask: images.add(cover.img.clone()),
             road: tex("road_col", true),
             paved: tex("asphalt_col", true),
             soil: tex("ground_col", true),
@@ -181,26 +234,9 @@ fn setup(
             half: half.extend(0.0).extend(0.0),
         },
     });
-    // rubble thrown around damaged buildings
     let (nx, nz, st) = (city.nx, city.nz, city.step);
-    let mut debris = vec![0.0f32; nx * nz];
-    for (b, d) in city.buildings.iter().zip(&blast.damage) {
-        if d.amount < 0.45 {
-            continue;
-        }
-        let r = (b.area / 3.0).sqrt() + 5.0 + d.amount * 3.0;
-        let lo = ((b.centre - r + half) / st).max(Vec2::ZERO).as_uvec2();
-        let hi = ((b.centre + r + half) / st).as_uvec2().min(UVec2::new(nx as u32 - 1, nz as u32 - 1));
-        for j in lo.y..=hi.y {
-            for i in lo.x..=hi.x {
-                let p = Vec2::new(i as f32, j as f32) * st - half;
-                let k = &mut debris[j as usize * nx + i as usize];
-                *k = k.max(d.amount.min(1.1) * (1.25 - p.distance(b.centre) / r).clamp(0.0, 1.0));
-            }
-        }
-    }
     let h = |i: i32, j: i32| city.height[j.clamp(0, nz as i32 - 1) as usize * nx + i.clamp(0, nx as i32 - 1) as usize];
-    const T: usize = 40;
+    const T: usize = 80;
     for cz in 0..nz.div_ceil(T) {
         for cx in 0..nx.div_ceil(T) {
             let (x0, z0) = (cx * T, cz * T);
@@ -218,7 +254,7 @@ fn setup(
                     uv.push([p.x / 4.0, p.y / 4.0]);
                     let q = p.distance(blast.zero) / blast.crater_r;
                     let scorch = (1.0 - (q - 0.9) / 3.5).clamp(0.0, 0.92);
-                    col.push([scorch, debris[j * nx + i].max((1.4 - q * 0.45).clamp(0.0, 0.8)), 0.0, 1.0]);
+                    col.push([scorch, cover.debris[j * nx + i].max((1.4 - q * 0.45).clamp(0.0, 0.8)), 0.0, 1.0]);
                 }
             }
             let w = (x1 - x0 + 1) as u32;
@@ -269,23 +305,40 @@ fn setup(
         }
     }
     scatter(&city, &blast, &cover, &church, &mut chunks);
+    let sites = Sites::find(&city, &blast);
+    let keep_off = |p: Vec2| p.distance(church.at(0.0, 30.0)) < 44.0 || p.distance(blast.zero) < blast.crater_r * 1.3 || p.distance(city.place("Sólfar")) < 11.0 || sites.taken(p);
+    let scenes = details::plan(&city, &blast, &cover, &keep_off);
+    info!("{} scenes", scenes.len());
+    let (lo, hi) = (chunk_of(-half), chunk_of(half));
+    for x in lo.x..=hi.x {
+        for y in lo.y..=hi.y {
+            chunks.map.entry(IVec2::new(x, y)).or_default(); // clutter goes everywhere
+        }
+    }
+    for s in &scenes {
+        chunks.map.entry(chunk_of(s.p)).or_default().scenes.push(s.clone());
+    }
+    cmd.insert_resource(Scenes(scenes));
 
     // Landmarks are few and must show on the skyline, so they are always at full detail.
     let mut solids = Solids::default();
-    for build in [&(|b: &mut Built| church.build(&city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(&city, b)] {
+    for build in [&(|b: &mut Built| church.build(&city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(&city, b), &|b: &mut Built| sites.build(&city, b)] {
         let mut b = Built::default();
         build(&mut b);
         for (m, g) in b.geo.into_iter().enumerate().filter(|(_, g)| !g.is_empty()) {
             cmd.spawn((Mesh3d(meshes.add(g.mesh())), MeshMaterial3d(near[m].clone())));
         }
         b.shapes.into_iter().for_each(|s| solids.add(0, s));
+        for (p, color, intensity) in b.lights {
+            cmd.spawn(lamp(p, color, intensity));
+        }
         for p in b.props {
             chunks.map.entry(chunk_of(p.pos.xz())).or_default().props.push(p);
         }
     }
     cmd.insert_resource(solids);
     cmd.insert_resource(church);
-    cmd.insert_resource(cover);
+    cmd.insert_resource(sites);
 
     // ---- distant city
     let far = mats.add(StandardMaterial { base_color_texture: Some(images.add(facade_image())), perceptual_roughness: 0.95, reflectance: 0.2, cull_mode: None, double_sided: true, ..default() });
@@ -329,7 +382,7 @@ fn scatter(city: &City, blast: &Blast, cover: &Cover, church: &Church, chunks: &
                     let p = m + dir.perp() * (road.w / 2.0 - 1.2) * if r.chance(0.5) { 1.0 } else { -1.0 };
                     if free(p) && road.w > 5.0 {
                         n += 1;
-                        let (model, half, h) = if r.chance(0.75) { ("covered_car", Vec2::new(0.9, 2.2), 1.4) } else { *r.pick(&[("barrel_03", Vec2::splat(0.32), 0.93), ("trashbag", Vec2::splat(0.25), 0.3), ("old_tyre", Vec2::splat(0.3), 0.3), ("wooden_crate_01", Vec2::new(0.41, 0.21), 0.34)]) };
+                        let (model, half, h) = if r.chance(0.4) { ("covered_car", Vec2::new(0.9, 2.2), 1.4) } else { *r.pick(&[("barrel_03", Vec2::splat(0.32), 0.93), ("trashbag", Vec2::splat(0.25), 0.3), ("old_tyre", Vec2::splat(0.3), 0.3), ("wooden_crate_01", Vec2::new(0.41, 0.21), 0.34)]) };
                         let kind = match model {
                             "barrel_03" => PropKind::RadBarrel,
                             "wooden_crate_01" => PropKind::Container,
@@ -418,6 +471,10 @@ fn branch(g: &mut Geo, r: &mut Rng, a: Vec3, dir: Vec3, len: f32, w: f32, depth:
     }
 }
 
+fn lamp(p: Vec3, color: Color, intensity: f32) -> impl Bundle {
+    (PointLight { color, intensity, range: 14.0, ..default() }, Transform::from_translation(p))
+}
+
 fn dist_to_chunk(p: Vec2, c: IVec2) -> f32 {
     let lo = c.as_vec2() * CHUNK;
     p.distance(p.clamp(lo, lo + CHUNK))
@@ -430,7 +487,7 @@ fn stream(
     mut meshes: ResMut<Assets<Mesh>>,
     mats: Res<Mats>,
     city: Res<City>,
-    blast: Res<Blast>,
+    (blast, cover): (Res<Blast>, Res<Cover>),
     player: Res<Player>,
 ) {
     let p = player.pos.xz();
@@ -457,13 +514,19 @@ fn stream(
     let info = chunks.map.get_mut(&c).unwrap();
     let mut b = Built::default();
     for &i in &info.buildings {
-        Plan::new(&city, &blast, i).near(&city, &mut b);
+        Plan::new(&city, &blast, i).near(&city, &blast, &cover, &mut b);
     }
     for o in &info.outdoor {
         outdoor(o, &city, &blast, &mut b);
     }
+    for s in &info.scenes {
+        details::build(s, &city, &blast, &mut b);
+    }
+    details::clutter(c, &city, &blast, &cover, &mut b);
     b.shapes.into_iter().for_each(|s| solids.add(chunk_id(c), s));
-    let ents = b.geo.into_iter().enumerate().filter(|(_, g)| !g.is_empty()).map(|(m, g)| cmd.spawn((Mesh3d(meshes.add(g.mesh())), MeshMaterial3d(mats.near[m].clone()))).id()).collect();
+    let mut ents: Vec<Entity> = b.geo.into_iter().enumerate().filter(|(_, g)| !g.is_empty()).map(|(m, g)| cmd.spawn((Mesh3d(meshes.add(g.mesh())), MeshMaterial3d(mats.near[m].clone()))).id()).collect();
+    ents.extend(b.small.into_iter().enumerate().filter(|(_, g)| !g.is_empty()).map(|(m, g)| cmd.spawn((Mesh3d(meshes.add(g.mesh())), MeshMaterial3d(mats.near[m].clone()), NotShadowCaster)).id()));
+    ents.extend(b.lights.into_iter().map(|(p, color, intensity)| cmd.spawn(lamp(p, color, intensity)).id()));
     info.near = Some(ents);
     info.props.extend(b.props);
     if let Some(f) = info.far {

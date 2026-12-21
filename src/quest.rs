@@ -78,6 +78,22 @@ pub fn line(who: Who, node: u32, q: Quest, bag: &Bag) -> (&'static str, Vec<(&'s
             vec![("Aren't you afraid out here?", Go(1)), ("What have you seen?", Go(2)), ("Goodbye.", Bye)],
         ),
         (Who::Una, 1) => ("The foxes come at dusk. Big as ponies, some of them, and bald. They never touch me. I used to feed one, before.", vec![("Right.", Go(0))]),
+        (Who::Stella, 0) => (
+            "Mind the ropes. If you're from the Tollmen, we've already paid. If you're from the hole, turn round. If you're hungry, sit.",
+            vec![("Who are the Tollmen?", Go(1)), ("What's wrong with the people at the hole?", Go(2)), ("Why live on a boat that can't sail?", Go(3)), ("Fair winds.", Bye)],
+        ),
+        (Who::Stella, 1) => ("Boys with scrap walls. They hold Austurvöllur and Hlemmur and charge you for walking between. Used to be a neighbourhood watch, if you can believe it. The watching stuck. The neighbourhood didn't.", vec![("Another thing.", Go(0))]),
+        (Who::Stella, 2) => (
+            "The Ember. They say it's warm down there, and it is. They sit by it until they stop minding. The ones who sit longest get big. Haugbúi, my grandmother would have said. Mound-dweller. Don't fight one on foot in the open. Get indoors, they don't fit.",
+            vec![("Another thing.", Go(0))],
+        ),
+        (Who::Stella, _) => ("She sailed right up here on the wave. Twelve metres of water under a boat that wanted four. Everything I own was aboard, so I never saw a reason to get off.", vec![("Another thing.", Go(0))]),
+        (Who::Gunnar, 0) => (
+            "Careful, that's a rutabaga. That one as well. Everything you're standing near is a rutabaga.",
+            vec![("How does anything grow here?", Go(1)), ("Is it safe around the hill?", Go(2)), ("I'll watch my step.", Bye)],
+        ),
+        (Who::Gunnar, 1) => ("We scraped off the top half-metre and threw it over the wall. Took six of us four summers. Now we grow in what the glaciers left. It tastes of stone, but it doesn't tick.", vec![("Another thing.", Go(0))]),
+        (Who::Gunnar, _) => ("Follow the cairns with the orange rags, they mark the way folk have walked without clicking. White paint is ours. Red paint, have cans ready. Green paint, go back.", vec![("Another thing.", Go(0))]),
         (Who::Una, _) => (
             "Lights, under the water, going round the point. Regular as a ferry. And one night all the draugar in Hlíðar stopped and faced the airport for an hour. Like listening to a sermon.",
             vec![("I'll leave you to it.", Bye)],
@@ -125,7 +141,7 @@ mod tests {
     use super::*;
     #[test]
     fn every_dialogue_can_end() {
-        for who in [Who::Sigrun, Who::Bjarki, Who::Una] {
+        for who in [Who::Sigrun, Who::Bjarki, Who::Una, Who::Stella, Who::Gunnar] {
             for q in [Quest::FindHill, Quest::GetController, Quest::Done] {
                 let (mut seen, mut todo, mut ends) = (vec![], vec![0], false);
                 while let Some(n) = todo.pop() {

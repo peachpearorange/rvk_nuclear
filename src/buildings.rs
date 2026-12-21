@@ -4,8 +4,11 @@
 //! rubble), so a collapsed corner is collapsed all the way up instead of being random holes.
 use crate::blast::*;
 use crate::city::*;
+use crate::details;
 use crate::geo::*;
 use crate::items::*;
+use crate::kit::*;
+use crate::world::Cover;
 use bevy::prelude::*;
 
 pub const STOREY: f32 = 3.0;
@@ -22,8 +25,12 @@ pub enum Mat {
     Floor,
     Rust,
     Rubble,
+    /// Untextured and two-sided: cloth, grass, bones, paint.
+    Paint,
+    /// Unlit: embers, candles, runes.
+    Glow,
 }
-pub const MATS: usize = 7;
+pub const MATS: usize = 9;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum PropKind {
@@ -32,6 +39,7 @@ pub enum PropKind {
     Item(Item),
     Bench,
     RadBarrel,
+    Note(usize),
 }
 #[derive(Clone)]
 pub struct Prop {
@@ -47,6 +55,9 @@ pub struct Prop {
 #[derive(Default)]
 pub struct Built {
     pub geo: [Geo; MATS],
+    /// Things too small to be worth a shadow.
+    pub small: [Geo; MATS],
+    pub lights: Vec<(Vec3, Color, f32)>,
     pub shapes: Vec<Shape>,
     pub props: Vec<Prop>,
     /// For the walkability tests: (doorway, outward) and (foot of stairs, direction, height).
@@ -58,6 +69,9 @@ pub struct Built {
 impl Built {
     pub fn g(&mut self, m: Mat) -> &mut Geo {
         &mut self.geo[m as usize]
+    }
+    pub fn small(&mut self, m: Mat) -> &mut Geo {
+        &mut self.small[m as usize]
     }
     /// Solid box, visible and collidable. `yaw` turns about +y.
     pub fn solid(&mut self, m: Mat, c: Vec3, h: Vec3, yaw: f32, col: Vec3) {
@@ -296,7 +310,8 @@ impl<'a> Plan<'a> {
         lost * (0.55 * self.b.levels as f32 + 0.4).min(3.2) * (0.35 + 1.1 * noise(p / 2.6, self.seed + 1)) * (edge / 2.4).clamp(0.06, 1.0)
     }
 
-    pub fn near(&self, city: &City, out: &mut Built) {
+    pub fn near(&self, city: &City, blast: &Blast, cover: &Cover, out: &mut Built) {
+        let who = details::faction(city, blast, self.o);
         let mut r = Rng::new(self.seed + 1000);
         let y0 = self.y0;
         let soot = if self.d.burned { 0.35 } else { 0.8 };
@@ -379,15 +394,40 @@ impl<'a> Plan<'a> {
                     } else if ww == 0.0 || h < head + 0.1 {
                         if !(door && s == 0) {
                             self.wall(out, self.skin, a, b, inn, y, y + h, self.tint, inner, grey, h < STOREY);
+                            if w > 1.6 && h > 1.4 {
+                                let (u, n) = (up((b - a) / w, 0.0), up(e.out, 0.0));
+                                let mut q = Rng::new(self.seed * 77 + ei as u64 * 131 + i as u64 * 7 + s as u64);
+                                let open = city.building_at(a.lerp(b, 0.5) + e.out * 1.5).is_none();
+                                let words = (s == 0 && open && h > 2.5 && q.chance(0.3)).then_some(who);
+                                details::wall(out, &mut q, up(a, y0 + y), u, n, w, h, self.d.amount, self.skin == Mat::Plaster, words);
+                                if q.chance(0.12) && h > 2.5 {
+                                    // someone counting days
+                                    let c = up(b + inn, y0 + y + 1.6) - n * 0.012 - u * 0.4;
+                                    let days = "|||| ".repeat(3 + (q.u() % 5) as usize);
+                                    write(out.g(Mat::Paint), &mut q, days.trim_end(), c, -u, Vec3::Y, 0.13, w - 0.8, Vec3::splat(0.03));
+                                }
+                            }
                         }
                     } else {
                         let (p, q) = (a.lerp(b, 0.5 - ww / w / 2.0), a.lerp(b, 0.5 + ww / w / 2.0));
+                        let q2 = q;
                         self.wall(out, self.skin, a, p, inn, y, y + h, self.tint, inner, grey, h < STOREY);
                         self.wall(out, self.skin, q, b, inn, y, y + h, self.tint, inner, grey, h < STOREY);
                         if sill > 0.0 {
                             self.wall(out, self.skin, p, q, inn, y, y + sill, self.tint, inner, grey, true);
                         }
                         self.wall(out, self.skin, p, q, inn, y + head, y + h, self.tint, inner, grey, h < STOREY);
+                        // cracks run from the corners of openings
+                        if self.skin == Mat::Plaster && !tall_glass && h >= STOREY {
+                            let mut q = Rng::new(self.seed * 79 + ei as u64 * 137 + i as u64 * 11 + s as u64);
+                            let (u, n) = (up((b - a) / w, 0.0), up(e.out * 0.012, 0.0));
+                            for (c, sx, yy, sy) in [(p, -1.0, head, 1.0), (q2, 1.0, head, 1.0), (p, -1.0, sill, -1.0), (q2, 1.0, sill, -1.0)] {
+                                if q.chance(0.08 + self.d.amount * 0.45) {
+                                    let len = q.range(0.4, 1.0);
+                                    crack(out.small(Mat::Paint), &mut q, up(c, y0 + y + yy) + n, u, Vec3::Y, Vec2::new(sx * 0.7, sy), len, 0.018);
+                                }
+                            }
+                        }
                         // sides and head of the opening
                         let g = out.g(Mat::Concrete);
                         let (l, t) = (y0 + y + sill, y0 + y + head);
@@ -453,6 +493,39 @@ impl<'a> Plan<'a> {
                         let c0 = y0 + 0.02 + h0 - g.dot(p0);
                         out.g(Mat::Rubble).poly(&q, |p| c0 + g.dot(p), true, Vec3::splat(0.6) * soot.max(0.5));
                         out.shapes.push(Shape::Tile { p: q, c: c0, g });
+                    }
+                }
+                // wreckage on the rubble
+                let deep = hs.iter().sum::<f32>() / 4.0;
+                if deep > 0.25 {
+                    let mut q = Rng::new(self.seed * 613 + (i * 97 + j + 50_000) as u64);
+                    for _ in 0..2 + (deep * 1.5) as i32 {
+                        let l = Vec2::new(q.f(), q.f());
+                        let p = k[0] + (k[1] - k[0]) * l.x + (k[3] - k[0]) * l.y;
+                        if !inside(&self.b.poly, p) {
+                            continue;
+                        }
+                        let h = if l.x > l.y { hs[0] + (hs[1] - hs[0]) * l.x + (hs[2] - hs[1]) * l.y } else { hs[0] + (hs[3] - hs[0]) * l.y + (hs[2] - hs[3]) * l.x };
+                        let at = up(p, y0 + h);
+                        let d = up(Vec2::from_angle(q.range(0.0, 6.28)), q.range(0.1, 0.9)).normalize();
+                        let len = q.range(0.6, 2.2);
+                        match q.u() % 9 {
+                            0 => {
+                                let t = Quat::from_euler(EulerRot::YXZ, q.range(0.0, 6.28), q.range(0.15, 0.7), q.range(-0.3, 0.3));
+                                out.g(Mat::Concrete).block(at + Vec3::Y * 0.12, Vec3::new(q.range(0.4, 1.3), 0.1, q.range(0.5, 1.5)), t, grey);
+                            }
+                            1 => out.g(Mat::Planks).bar(at - d * 0.3, at + d * len, 0.06, Vec3::splat(0.45) * soot),
+                            2 => out.g(Mat::Rust).bar(at - d * 0.2, at + d * len, 0.014, Vec3::splat(0.5)),
+                            3 => {
+                                let t = Quat::from_euler(EulerRot::YXZ, q.range(0.0, 6.28), q.range(-0.4, 0.4), q.range(-0.3, 0.3));
+                                out.g(Mat::Iron).block(at + Vec3::Y * 0.15, Vec3::new(q.range(0.4, 0.9), 0.012, q.range(0.6, 1.4)), t, self.roof_tint * 1.6);
+                            }
+                            n => {
+                                let s = q.range(0.08, 0.4);
+                                let c = if n == 4 { self.tint } else { grey * 0.9 };
+                                chunk(out.g(Mat::Concrete), &mut q, at + Vec3::Y * s * 0.2, Vec3::new(s, s * 0.6, s * 0.8), c);
+                            }
+                        }
                     }
                 }
                 for s in 1..=levels {
@@ -538,6 +611,30 @@ impl<'a> Plan<'a> {
             out.shapes.push(Shape::Tile { p: p.to_vec(), c: y0 - g.dot(m), g });
         }
 
+        // ---- what fell outwards, and what is left of the garden
+        let fronts: Vec<(Vec2, Vec2)> = open.iter().map(|&(ei, i)| (self.edges[ei].at(i).lerp(self.edges[ei].at(i + 1), 0.5), self.edges[ei].out)).collect();
+        let mut fallen = Rng::new(self.seed + 31);
+        for e in &self.edges {
+            for i in 0..e.n {
+                let lost = 1.0 - e.tops[i] / self.full;
+                let m = e.at(i).lerp(e.at(i + 1), 0.5);
+                if lost < 0.25 || !fallen.chance(0.25 + lost * 0.35) || fronts.iter().any(|(d, _)| d.distance(m) < 4.5) {
+                    continue;
+                }
+                let rad = fallen.range(1.3, 2.0) + lost * 0.9;
+                let p = m + e.out * rad * fallen.range(0.45, 0.8);
+                if city.building_at(p).is_none() && city.building_at(m + e.out * (rad * 1.5 + 1.0)).is_none() && city.water(p).is_none() {
+                    let high = (0.35 + 0.28 * self.full / STOREY * lost).min(1.7) * fallen.range(0.7, 1.2);
+                    heap(city, out, &mut fallen, p, rad, high, self.tint.lerp(Vec3::splat(0.42), 0.75));
+                }
+            }
+        }
+        if self.b.area < 420.0 && self.d.amount < 1.1 && fallen.chance(0.65) {
+            let g = fallen.range(3.2, 5.5);
+            let c = [(self.lo.x - g, self.lo.y - g), (self.hi.x + g, self.lo.y - g), (self.hi.x + g, self.hi.y + g), (self.lo.x - g, self.hi.y + g)].map(|(x, y)| self.world(Vec2::new(x, y)));
+            details::fence(out, &mut fallen, city, cover, c, &fronts);
+        }
+
         // ---- inner walls
         if self.b.area > 55.0 && self.b.usage != "workshop" && self.b.mat != "glass" {
             for s in 0..levels {
@@ -608,6 +705,15 @@ impl<'a> Plan<'a> {
                             }
                         }
                     }
+                }
+            }
+            // somebody's last night, or last month
+            for n in 0..(self.b.area / 160.0).ceil().min(4.0) as u64 {
+                let (i, j) = (i0 + (r.f() * (i1 - i0) as f32) as i32, j0 + (r.f() * (j1 - j0) as f32) as i32);
+                let room = |a: i32, b: i32| whole(i + a, j + b) && has(s, i + a, j + b) && !is_stair(i + a, j + b);
+                if r.chance(0.4) && room(0, 0) && room(1, 0) && room(-1, 0) && room(0, 1) && room(0, -1) && !(s == 0 && self.corners(i, j).iter().any(|c| self.mound(*c) > 0.1)) {
+                    let p = self.cell_mid(i, j, CELL);
+                    details::indoors(out, city, &mut r, up(p, y), (1 << 45) | self.seed << 16 | (s as u64) << 10 | n << 6, who);
                 }
             }
             // odds and ends on the floor
@@ -735,16 +841,14 @@ mod tests {
 
     #[test]
     fn doors_and_stairs_are_walkable() {
-        let mut city = City::load();
-        let blast = simulate(&mut city);
-        city.index_buildings();
+        let (city, blast, cover) = crate::world::make();
         let (mut doors, mut doors_ok, mut stairs, mut stairs_ok, mut no_door) = (0, 0, 0, 0, 0);
         for i in (0..city.buildings.len()).step_by(7) {
             if blast.damage[i].amount > 0.5 || city.buildings[i].area < 40.0 {
                 continue;
             }
             let mut b = Built::default();
-            Plan::new(&city, &blast, i).near(&city, &mut b);
+            Plan::new(&city, &blast, i).near(&city, &blast, &cover, &mut b);
             let mut solids = Solids::default();
             b.shapes.into_iter().for_each(|s| solids.add(1, s));
             no_door += b.doors.is_empty() as i32;

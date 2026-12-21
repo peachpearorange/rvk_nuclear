@@ -1,6 +1,6 @@
 """Download CC0 models/textures from Poly Haven and pack them small enough for a game.
 
-usage: python tools/fetch_assets.py <cache_dir>      (needs: pillow numpy)
+usage: python tools/fetch_assets.py <cache_dir> [details]      (needs: pillow numpy; "details" = only that list)
 
 Models become single .glb files with JPEG textures shrunk to a per-model size.
 Outputs are committed, so this only needs re-running to change the asset list.
@@ -22,6 +22,10 @@ PROPS = """metal_tool_chest old_military_crate wooden_crate_01 metal_trash_can p
 ArmChair_01 Sofa_01 WoodenTable_01 Shelf_01 metal_office_desk painted_wooden_chair_01 electric_stove
 Television_01 wooden_bookshelf_worn covered_car Barrel_01 barrel_03 old_tyre trashbag tool_cart
 steel_frame_shelves_01""".split()
+DETAILS = """stone_fire_pit horse_head barrel_stove vintage_day_bed plastic_monobloc_chair_01 lifebuoy hand_truck
+compost_bag_02 cement_bag planter_box_01 wooden_lantern_01 utility_box_01 plastic_jerrycan spray_paint_bottles
+rusted_spade_01 wooden_bucket_01 vintage_suitcase wheelchair_01 portable_generator
+rusted_wheel_rim_01 plastic_crate_02 ocean_buoy garden_gnome cardboard_box_01 clipboard""".split()
 WEAPONS = "service_pistol bolt_action_rifle_7_62 crowbar_01".split()
 TEXTURES = {  # game name -> Poly Haven id
     "plaster": "white_plaster_02", "concrete": "concrete_wall_007", "iron": "corrugated_iron_02",
@@ -85,6 +89,8 @@ def tex(item):
 
 for d in ("models", "textures"): (OUT / d).mkdir(parents=True, exist_ok=True)
 with ThreadPoolExecutor(6) as ex:
+    list(ex.map(lambda n: pack(n, 256), DETAILS))
+    if sys.argv[2:] == ["details"]: sys.exit()
     list(ex.map(lambda n: pack(n, 256), JUNK))
     list(ex.map(lambda n: pack(n, 512), PROPS + WEAPONS))
     list(ex.map(tex, TEXTURES.items()))

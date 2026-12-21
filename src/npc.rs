@@ -2,9 +2,10 @@
 use crate::blast::Blast;
 use crate::buildings::up;
 use crate::city::*;
+use crate::details::{Faction, Spot, faction};
 use crate::geo::*;
 use crate::items::*;
-use crate::landmarks::Church;
+use crate::landmarks::{Church, Sites};
 use crate::player::*;
 use crate::sound::*;
 use crate::world::*;
@@ -17,6 +18,8 @@ pub enum Who {
     Sigrun,
     Bjarki,
     Una,
+    Stella,
+    Gunnar,
 }
 impl Who {
     pub fn name(self) -> &'static str {
@@ -24,6 +27,8 @@ impl Who {
             Who::Sigrun => "Sigrún, Warden of the Hill",
             Who::Bjarki => "Bjarki the Medic",
             Who::Una => "Una of the Shore",
+            Who::Stella => "Stella, Skipper at Grandi",
+            Who::Gunnar => "Gunnar the Gardener",
         }
     }
 }
@@ -33,6 +38,10 @@ pub enum Kind {
     Fox,
     Raider,
     Robot,
+    /// Someone who moved to the crater on purpose.
+    Ember,
+    /// Mound-dweller: what the crater makes of those who stay longest.
+    Haugbui,
     Survivor(Who),
 }
 struct Stats {
@@ -53,6 +62,8 @@ impl Kind {
             Kind::Fox => "Mutant Fox",
             Kind::Raider => "Raider",
             Kind::Robot => "Sentry Robot",
+            Kind::Ember => "Ember Cultist",
+            Kind::Haugbui => "Haugbúi",
             Kind::Survivor(w) => w.name(),
         }
     }
@@ -63,6 +74,8 @@ impl Kind {
             Kind::Fox => s(36.0, 8.0, 6.4, 28.0, 0.0, 0.9, 0.45, 1.0),
             Kind::Raider => s(75.0, 7.0, 3.6, 38.0, 22.0, 0.9, 0.35, 1.8),
             Kind::Robot => s(170.0, 11.0, 2.0, 32.0, 26.0, 1.5, 0.5, 1.9),
+            Kind::Ember => s(65.0, 9.0, 4.3, 30.0, 0.0, 0.9, 0.35, 1.8),
+            Kind::Haugbui => s(320.0, 26.0, 3.5, 30.0, 0.0, 1.8, 0.6, 2.9),
             Kind::Survivor(_) => s(100.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.35, 1.8),
         }
     }
@@ -73,7 +86,9 @@ impl Kind {
             Kind::Raider => ("raider", 0.58, [0, 1, 2, 4, 5]),
             Kind::Fox => ("fox", 0.0125, [0, 1, 2, 2, 0]),
             Kind::Robot => ("robot", 0.42, [2, 10, 6, 5, 1]),
-            Kind::Survivor(Who::Bjarki) => ("survivor_m", 0.58, [0, 1, 2, 3, 5]),
+            Kind::Ember => ("ember", 0.58, [0, 1, 2, 3, 5]),
+            Kind::Haugbui => ("draugur", 0.94, [0, 1, 2, 3, 5]),
+            Kind::Survivor(Who::Bjarki | Who::Gunnar) => ("survivor_m", 0.58, [0, 1, 2, 3, 5]),
             Kind::Survivor(_) => ("survivor_f", 0.58, [0, 1, 2, 3, 5]),
         }
     }
@@ -93,6 +108,15 @@ impl Kind {
                 b.add(Item::Steel, 3 + (r.u() % 4) as u32);
                 b.add(Item::Screws, 2);
                 b.add(Item::Oil, 1);
+            }
+            Kind::Ember => {
+                b.add(Item::RadFlush, 1 + (r.u() % 2) as u32);
+                b.add(Item::Cloth, 2);
+            }
+            Kind::Haugbui => {
+                b = loot_bag("police", r);
+                b.add(Item::RadFlush, 2);
+                b.add(Item::RifleAmmo, 8);
             }
             Kind::Fox => b.add(Item::Cloth, 1 + (r.u() % 2) as u32),
             _ => {
@@ -167,8 +191,8 @@ impl Plugin for NpcPlugin {
     }
 }
 
-fn populate(mut pop: ResMut<Population>, city: Res<City>, blast: Res<Blast>, church: Res<Church>, player: Res<Player>, cover: Res<Cover>, assets: Res<AssetServer>, mut graphs: ResMut<Assets<AnimationGraph>>) {
-    for (m, n) in [("draugur", 6), ("raider", 6), ("survivor_m", 6), ("survivor_f", 6), ("fox", 3), ("robot", 14)] {
+fn populate(mut pop: ResMut<Population>, city: Res<City>, blast: Res<Blast>, church: Res<Church>, player: Res<Player>, cover: Res<Cover>, (scenes, sites): (Res<Scenes>, Res<Sites>), assets: Res<AssetServer>, mut graphs: ResMut<Assets<AnimationGraph>>) {
+    for (m, n) in [("draugur", 6), ("raider", 6), ("ember", 6), ("survivor_m", 6), ("survivor_f", 6), ("fox", 3), ("robot", 14)] {
         let (g, i) = AnimationGraph::from_clips((0..n).map(|k| assets.load(GltfAssetLabel::Animation(k).from_asset(format!("models/{m}.glb")))));
         pop.rigs.insert(m, (graphs.add(g), i));
     }
@@ -187,13 +211,16 @@ fn populate(mut pop: ResMut<Population>, city: Res<City>, blast: Res<Blast>, chu
             // Outdoor spots in this block: open ground, not water, not inside a wall.
             let spots: Vec<Vec2> = (0..12).map(|_| lo + Vec2::new(r.f(), r.f()) * CHUNK).filter(|p| city.building_at(*p).is_none() && city.water(*p).is_none() && p.abs().cmplt(half - 30.0).all()).collect();
             let mid = lo + CHUNK / 2.0;
-            if spots.len() < 4 || mid.distance(church.at(0.0, 25.0)) < 120.0 || mid.distance(start) < 95.0 {
+            if spots.len() < 4 || mid.distance(church.at(0.0, 25.0)) < 120.0 || mid.distance(start) < 95.0 || mid.distance(sites.trawler) < 110.0 {
                 continue;
             }
             let hot = blast.rads(mid);
+            let ember = faction(&city, &blast, mid) == Some(Faction::Ember);
             let green = spots.iter().filter(|p| cover.at(**p).z > 0.5).count() * 2 > spots.len();
             let official = city.building_at(mid).is_some_and(|b| matches!(city.buildings[b].usage.as_str(), "office" | "police" | "medical" | "hotel"));
-            let (kind, count) = if hot > 0.8 {
+            let (kind, count) = if ember && r.chance(0.3) {
+                (Kind::Ember, 2 + r.u() % 2)
+            } else if hot > 0.8 {
                 (Kind::Draugur, 2 + r.u() % 3)
             } else if green && r.chance(0.55) {
                 (Kind::Fox, 2 + r.u() % 2)
@@ -216,6 +243,32 @@ fn populate(mut pop: ResMut<Population>, city: Res<City>, blast: Res<Blast>, chu
             }
         }
     }
+    // Whoever belongs to the scenes.
+    for s in &scenes.0 {
+        if s.p.distance(start) < 60.0 || s.p.distance(church.at(0.0, 25.0)) < 120.0 {
+            continue;
+        }
+        let mut group = |kind: Kind, n: usize, d: f32| {
+            for i in 0..n {
+                let p = s.p + Vec2::from_angle(s.yaw + i as f32 * 2.3) * d;
+                if city.building_at(p).is_none() && city.water(p).is_none() {
+                    add(&mut pop, kind, up(p, city.ground(p)));
+                }
+            }
+        };
+        match (s.scene, s.who) {
+            (Spot::Barricade, Some(Faction::Tollmen)) => group(Kind::Raider, 2, 3.0),
+            (Spot::Camp | Spot::Tower, Some(Faction::Tollmen)) => group(Kind::Raider, 1, 2.4),
+            (Spot::Shrine, _) => {
+                group(Kind::Ember, 2, 2.6);
+                if r.chance(0.3) {
+                    group(Kind::Haugbui, 1, 6.5);
+                }
+            }
+            (Spot::Graves, None) if r.chance(0.12) => group(Kind::Draugur, 2, 3.0),
+            _ => {}
+        }
+    }
     // Set pieces.
     let harpa = city.buildings.iter().find(|b| b.name.as_deref() == Some("Harpa")).expect("Harpa");
     for o in [Vec2::new(12.0, 6.0), Vec2::new(-20.0, -4.0), Vec2::new(22.0, -14.0)] {
@@ -228,6 +281,16 @@ fn populate(mut pop: ResMut<Population>, city: Res<City>, blast: Res<Blast>, chu
     }
     for (w, s, t) in [(Who::Sigrun, 0.0, 48.5), (Who::Bjarki, -6.5, 41.0)] {
         add(&mut pop, Kind::Survivor(w), up(church.at(s, t), church.y));
+    }
+    let p = blast.zero + Vec2::new(6.0, 4.0);
+    add(&mut pop, Kind::Haugbui, up(p, city.ground(p)));
+    let p = city.place("Hólavallagarður");
+    add(&mut pop, Kind::Haugbui, up(p, city.ground(p)));
+    let p = sites.trawler + Vec2::new(5.5, 3.0);
+    add(&mut pop, Kind::Survivor(Who::Stella), up(p, city.ground(p)));
+    if let Some(s) = scenes.0.iter().filter(|s| s.scene == Spot::Garden && s.who == Some(Faction::Hill)).min_by(|a, b| a.p.distance(church.front).total_cmp(&b.p.distance(church.front))) {
+        let p = s.p + Vec2::from_angle(s.yaw) * 4.3;
+        add(&mut pop, Kind::Survivor(Who::Gunnar), up(p, city.ground(p)));
     }
     let p = city.place("Sólfar") + Vec2::new(-9.0, 6.0);
     add(&mut pop, Kind::Survivor(Who::Una), up(p, city.ground(p)));
@@ -337,7 +400,7 @@ fn think(mut q: Query<(&mut Npc, &mut Transform)>, mut pl: ResMut<Player>, city:
                     }
                 } else if flat < reach + 0.5 && to.y.abs() < 1.8 {
                     pl.hurt(st.damage);
-                    if n.kind == Kind::Draugur {
+                    if matches!(n.kind, Kind::Draugur | Kind::Ember | Kind::Haugbui) {
                         pl.rads = (pl.rads + 9.0).min(1000.0);
                     }
                     snd.play(&mut cmd, Sound::Hit, vol + 0.2);

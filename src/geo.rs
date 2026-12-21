@@ -36,6 +36,18 @@ impl Geo {
             self.idx.extend([k, k + i, k + i + 1]);
         }
     }
+    /// Grass blade: lit as if it faced the sky, whichever side you see.
+    pub fn blade(&mut self, a: Vec3, b: Vec3, tip: Vec3, c: Vec3) {
+        let k = self.pos.len() as u32;
+        for (p, s) in [(a, 0.45), (b, 0.45), (tip, 1.1)] {
+            self.pos.push(p.to_array());
+            self.nor.push([0.0, 1.0, 0.0]);
+            self.uv.push([0.0; 2]);
+            self.col.push([c.x * s, c.y * s, c.z * s, 1.0]);
+            self.tan.push([1.0, 0.0, 0.0, 1.0]);
+        }
+        self.idx.extend([k, k + 1, k + 2]);
+    }
     /// Quad textured in metres (2 m per repeat).
     pub fn face(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, col: Vec3) {
         let (u, w) = (a.distance(b) / 2.0, a.distance(d) / 2.0);
@@ -70,6 +82,10 @@ impl Geo {
             }
             self.fan(&q.map(|v| Vec3::new(v.x, y(v), v.y)), &q.map(|v| v / 2.0), col);
         }
+    }
+    #[cfg(test)]
+    pub fn triangles(&self) -> usize {
+        self.idx.len() / 3
     }
     pub fn is_empty(&self) -> bool {
         self.idx.is_empty()

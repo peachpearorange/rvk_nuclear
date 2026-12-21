@@ -1,7 +1,7 @@
 //! Scripted play for automated checks. Set RVK_TEST to a `;`-separated script, e.g.
 //!   RVK_TEST="go 0 0 90 -5; shot out/a; key KeyE; wait 5; state"
-//! go X Z YAW PITCH (degrees) | at PLACE YAW PITCH [back metres] | fly Y | key/hold/release NAME | click
-//! | face KIND [metres: go there first] | look item|box|bench|person | wait FRAMES | blind/see (3D rendering off/on, for fast logic checks) | shot PATH | state. The game exits at the end.
+//! go X Z YAW PITCH (degrees) | at PLACE YAW PITCH [back metres] | scene KIND METRES [ANGLE] | fly Y | key/hold/release NAME | click
+//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | blind/see (3D rendering off/on, for fast logic checks) | shot PATH | state. The game exits at the end.
 use crate::city::*;
 use crate::npc::*;
 use crate::player::*;
@@ -31,7 +31,7 @@ impl Plugin for TestDrive {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run(mut s: ResMut<Script>, mut keys: ResMut<ButtonInput<KeyCode>>, mut mouse: ResMut<ButtonInput<MouseButton>>, mut pl: ResMut<Player>, chunks: Res<Chunks>, (city, solids): (Res<City>, Res<crate::geo::Solids>), quest: Res<Quest>, mode: Res<Mode>, target: Res<Target>, npcs: Query<(&Npc, &Transform)>, props: Query<&PropEnt>, mut cam: Single<&mut Camera, With<Camera3d>>, mut cmd: Commands, mut exit: MessageWriter<AppExit>, mut held: Local<Vec<KeyCode>>, (mut late, time): (Local<u32>, Res<Time<Real>>)) {
+fn run(mut s: ResMut<Script>, mut keys: ResMut<ButtonInput<KeyCode>>, mut mouse: ResMut<ButtonInput<MouseButton>>, mut pl: ResMut<Player>, chunks: Res<Chunks>, (city, solids): (Res<City>, Res<crate::geo::Solids>), (quest, scenes, sites): (Res<Quest>, Res<Scenes>, Res<crate::landmarks::Sites>), mode: Res<Mode>, target: Res<Target>, npcs: Query<(&Npc, &Transform)>, props: Query<&PropEnt>, mut cam: Single<&mut Camera, With<Camera3d>>, mut cmd: Commands, mut exit: MessageWriter<AppExit>, mut held: Local<Vec<KeyCode>>, (mut late, time): (Local<u32>, Res<Time<Real>>)) {
     for k in held.drain(..) {
         keys.release(k);
     }
@@ -75,6 +75,20 @@ fn run(mut s: ResMut<Script>, mut keys: ResMut<ButtonInput<KeyCode>>, mut mouse:
             s.fly = None;
             s.wait = 3;
         }
+        "scene" => {
+            // scene KIND METRES [ANGLE]: stand that far from the nearest one and look at it. plane and trawler work too.
+            let p = match a[1] {
+                "plane" => sites.plane,
+                "trawler" => sites.trawler,
+                k => scenes.0.iter().filter(|s| format!("{:?}{}", s.scene, s.who.map_or(String::new(), |w| format!("{w:?}"))).starts_with(k)).map(|s| s.p).min_by(|x, y| x.distance(pl.pos.xz()).total_cmp(&y.distance(pl.pos.xz()))).expect("scene"),
+            };
+            let at = p + Vec2::from_angle(f(3).to_radians()) * f(2);
+            pl.pos = up2(at, city.ground(at) + 0.1);
+            let c = up2(p, city.ground(p) + 1.0);
+            aim(&mut pl, c);
+            info!("TEST scene {} at {p:.0}", a[1]);
+            s.wait = 3;
+        }
         "fly" => {
             s.fly = Some(f(1));
             s.wait = 2;
@@ -104,7 +118,7 @@ fn run(mut s: ResMut<Script>, mut keys: ResMut<ButtonInput<KeyCode>>, mut mouse:
         }
         "look" => {
             use crate::buildings::PropKind::*;
-            let want = |k| matches!((a[1], k), ("item", Item(_)) | ("box", Container) | ("bench", Bench));
+            let want = |k| matches!((a[1], k), ("item", Item(_)) | ("box", Container) | ("bench", Bench) | ("note", Note(_))) || matches!(k, Item(i) if format!("{i:?}") == a[1]);
             if let Some(p) = props.iter().filter(|p| want(p.0.kind)).min_by(|x, y| x.0.pos.distance(pl.pos).total_cmp(&y.0.pos.distance(pl.pos))) {
                 // stand next to it
                 let side = Vec2::new(p.0.yaw.sin(), p.0.yaw.cos()) * 1.4;
@@ -124,6 +138,10 @@ fn run(mut s: ResMut<Script>, mut keys: ResMut<ButtonInput<KeyCode>>, mut mouse:
         "state" => info!("TEST state t={:.1} pos {:.1} hp {:.1} rads {:.1} mode {:?} quest {:?} weapon {:?} clip {:?} target {:?} ground {:.1} fps {:.1} bag {:?}", time.elapsed_secs(), pl.pos, pl.hp, pl.rads, *mode, *quest, pl.weapon, pl.clip, target.prompt, city.ground(pl.pos.xz()), 1.0 / time.delta_secs(), pl.bag.0),
         x => panic!("unknown test step {x}"),
     }
+}
+
+fn up2(p: Vec2, y: f32) -> Vec3 {
+    Vec3::new(p.x, y, p.y)
 }
 
 #[derive(serde::Deserialize)]

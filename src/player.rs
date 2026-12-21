@@ -180,7 +180,8 @@ fn cursor(mode: Res<Mode>, mut c: Single<&mut CursorOptions, With<PrimaryWindow>
         *free = false;
     }
     let want = if *free { CursorGrabMode::None } else { CursorGrabMode::Locked };
-    if c.grab_mode != want {
+    // Browsers release the mouse on Esc without telling us, so every click asks again.
+    if c.grab_mode != want || mouse.just_pressed(MouseButton::Left) {
         c.grab_mode = want;
         c.visible = *free;
     }

@@ -1,6 +1,5 @@
 //! Items, what junk breaks down into, loot tables and crafting recipes. All plain data.
 use crate::city::Rng;
-use bevy::prelude::*;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]

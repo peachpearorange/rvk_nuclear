@@ -2,9 +2,8 @@
 use crate::items::*;
 use crate::npc::Who;
 use crate::player::*;
-use bevy::prelude::*;
 
-#[derive(Resource, Default, PartialEq, Clone, Copy, Debug)]
+#[derive(Default, PartialEq, Clone, Copy, Debug)]
 pub enum Quest {
     #[default]
     FindHill,

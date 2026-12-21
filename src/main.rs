@@ -1,12 +1,17 @@
-#![recursion_limit = "256"]
+#[macro_use]
+mod prelude;
 mod blast;
 mod buildings;
 mod city;
+mod creatures;
 mod details;
 mod geo;
+mod gfx;
+mod input;
 mod items;
 mod kit;
 mod landmarks;
+mod models;
 mod notes;
 mod npc;
 mod player;
@@ -16,16 +21,273 @@ mod testdrive;
 mod ui;
 mod world;
 
-use bevy::asset::AssetMetaCheck;
-use bevy::log::{DEFAULT_FILTER, LogPlugin};
-use bevy::prelude::*;
+use crate::gfx::{Gfx, MAX_LIGHTS, Scene};
+use crate::player::{Mode, Player};
+use crate::prelude::*;
+use crate::ui::Atlas;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
+use std::sync::Arc;
+use web_time::Instant;
+use winit::application::ApplicationHandler;
+use winit::event::*;
+use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::keyboard::PhysicalKey;
+use winit::window::{CursorGrabMode, Window, WindowId};
+
+/// Everything the game knows.
+pub struct Game {
+    pub input: input::Input,
+    pub city: city::City,
+    pub blast: blast::Blast,
+    pub cover: world::Cover,
+    pub church: landmarks::Church,
+    pub sites: landmarks::Sites,
+    pub scenes: Vec<details::Placed>,
+    pub solids: geo::Solids,
+    pub chunks: world::Chunks,
+    pub pop: npc::Population,
+    pub npcs: Vec<npc::Npc>,
+    pub pl: Player,
+    pub quest: quest::Quest,
+    /// What has been searched, and what is left in it.
+    pub boxes: HashMap<u64, items::Bag>,
+    /// Named places the player has reached.
+    pub found: BTreeSet<String>,
+    pub mode: Mode,
+    pub last_mode: Mode,
+    /// Highlighted row in whichever list is open.
+    pub cur: usize,
+    pub target: player::Target,
+    pub log: player::Log,
+    pub beams: Vec<player::Beam>,
+    pub snd: sound::Sounds,
+    /// Health last frame, and how red the screen is.
+    pub hurt: (f32, f32),
+    pub lamp_on: bool,
+    /// The quest item has been put out.
+    pub placed: bool,
+    /// The starting area is built.
+    pub ready: bool,
+    /// The trigger is still held from a click that did something else.
+    pub busy: bool,
+    /// Until the next Geiger click.
+    pub tick: f32,
+    pub t: f32,
+    pub dt: f32,
+}
+impl Game {
+    fn new() -> Game {
+        let (city, blast, cover) = world::make();
+        let church = landmarks::Church::new(&city);
+        let sites = landmarks::Sites::find(&city, &blast);
+        let (chunks, scenes) = world::lay_out(&city, &blast, &cover, &church, &sites);
+        let pl = Player::new(&city);
+        let pop = npc::populate(&city, &blast, &cover, &church, &sites, &scenes, pl.pos.xz());
+        let mut log = player::Log::default();
+        log.say("Thirty-one years under Landakot. The air scrubbers are dead. Time to go.");
+        log.say("Someone lights a fire in Hallgrímskirkja every night. Follow the tower.");
+        Game {
+            input: default(), city, blast, cover, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), boxes: default(), found: default(),
+            mode: default(), last_mode: default(), cur: 0, target: default(), log, beams: vec![], snd: sound::Sounds::new(), hurt: (0.0, 0.0),
+            lamp_on: false, placed: false, ready: false, busy: false, tick: 0.0, t: 0.0, dt: 0.0,
+        }
+    }
+    /// Advance by one frame.
+    fn step(&mut self, gfx: &mut Gfx, dt: f32) {
+        self.dt = dt.min(0.1);
+        self.t += self.dt;
+        world::stream(self, gfx);
+        player::walk(self);
+        player::radiation(self);
+        player::health(self);
+        player::target(self);
+        player::interact(self);
+        ui::menus(self);
+        ui::discover(self);
+        npc::spawn(self);
+        npc::think(self);
+        player::fight(self);
+    }
+    fn draw(&mut self, gfx: &mut Gfx, models: &mut models::Models, atlas: &mut Atlas, scale: f32) {
+        let mut s = Scene { half: Vec2::from(self.city.half), ..default() };
+        let mut model = |n: &'static str| models.get(gfx, n);
+        player::camera(self, &mut s, &mut model);
+        npc::show(self, &mut s, &mut model);
+        for p in &self.chunks.props {
+            let m = model(p.model);
+            s.props.push((m, Mat4::from_scale_rotation_translation(Vec3::splat(p.scale), Quat::from_rotation_y(p.yaw), p.pos)));
+        }
+        let mut near: Vec<_> = self.chunks.lights().filter(|l| l.at.distance(s.eye) < 80.0).copied().collect();
+        near.sort_by(|a, b| a.at.distance_squared(s.eye).total_cmp(&b.at.distance_squared(s.eye)));
+        s.lights.extend(near.into_iter().take(MAX_LIGHTS - s.lights.len()));
+        let (w, h) = gfx.size();
+        let ui = ui::draw(self, atlas, w, h, scale);
+        gfx.render(&mut s, &ui, atlas);
+    }
+}
+
+struct App {
+    game: Game,
+    models: models::Models,
+    atlas: Atlas,
+    window: Option<Arc<Window>>,
+    /// Filled in once the graphics card answers, which takes a moment in a browser.
+    gfx: Rc<RefCell<Option<Gfx>>>,
+    started: bool,
+    /// The mouse was let go with Esc.
+    free: bool,
+    last: Instant,
+}
+impl App {
+    fn frame(&mut self) {
+        let mut slot = self.gfx.borrow_mut();
+        let Some(gfx) = slot.as_mut() else { return };
+        let (Some(window), g) = (&self.window, &mut self.game) else { return };
+        let size = window.inner_size();
+        if (size.width, size.height) != gfx.size() && size.width > 0 && size.height > 0 {
+            gfx.resize(size.width, size.height);
+        }
+        if !self.started {
+            self.started = true;
+            world::setup(g, gfx);
+            self.last = Instant::now();
+        }
+        if g.input.just_pressed(input::Key::Escape) && g.mode == Mode::Play {
+            self.free = true;
+        }
+        // Browsers release the mouse on Esc without telling us, so every click asks again.
+        if g.input.click || g.input.just_pressed(input::Key::Escape) {
+            self.free &= !g.input.click;
+            grab(window, !self.free);
+            g.snd.wake();
+        }
+        let dt = self.last.elapsed().as_secs_f32();
+        self.last = Instant::now();
+        g.step(gfx, dt);
+        g.draw(gfx, &mut self.models, &mut self.atlas, window.scale_factor() as f32);
+        g.input.end();
+    }
+}
+fn grab(w: &Window, on: bool) {
+    let ok = if on { w.set_cursor_grab(CursorGrabMode::Locked).or_else(|_| w.set_cursor_grab(CursorGrabMode::Confined)) } else { w.set_cursor_grab(CursorGrabMode::None) };
+    w.set_cursor_visible(!on || ok.is_err());
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attr = Window::default_attributes().with_title("Reykjavík Nuclear");
+        #[cfg(not(target_arch = "wasm32"))]
+        let attr = attr.with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
+        #[cfg(target_arch = "wasm32")]
+        let attr = winit::platform::web::WindowAttributesExtWebSys::with_append(attr, true);
+        let w = Arc::new(el.create_window(attr).expect("window"));
+        self.window = Some(w.clone());
+        let (slot, size) = (self.gfx.clone(), w.inner_size());
+        let g = &self.game;
+        let map = ui::map_image(&g.city, &g.blast, &g.cover);
+        let mask = gfx::Pixels { w: g.cover.img.w, h: g.cover.img.h, rgba: g.cover.img.rgba.clone() };
+        let start = async move {
+            let g = Gfx::new(Some(w.into()), size.width, size.height, &mask, &world::sky_image(), &map).await;
+            *slot.borrow_mut() = Some(g);
+        };
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(start);
+        #[cfg(not(target_arch = "wasm32"))]
+        pollster::block_on(start);
+    }
+    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
+        let i = &mut self.game.input;
+        match e {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::RedrawRequested => {
+                self.frame();
+                self.window.as_ref().unwrap().request_redraw();
+            }
+            WindowEvent::KeyboardInput { event: KeyEvent { physical_key: PhysicalKey::Code(k), state, .. }, .. } => i.set(k, state.is_pressed()),
+            WindowEvent::MouseInput { state, button, .. } => {
+                let b = match button {
+                    MouseButton::Left => 0,
+                    MouseButton::Right => 1,
+                    _ => return,
+                };
+                i.button[b] = state.is_pressed();
+                i.click |= b == 0 && state.is_pressed();
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                i.wheel += match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32,
+                }
+            }
+            WindowEvent::Focused(false) => i.release_all(),
+            _ => {}
+        }
+    }
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, e: DeviceEvent) {
+        if let DeviceEvent::MouseMotion { delta } = e
+            && !self.free
+        {
+            self.game.input.mouse += Vec2::new(delta.0 as f32, delta.1 as f32);
+        }
+    }
+    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+        if !self.started && let Some(w) = &self.window {
+            w.request_redraw();
+        }
+    }
+}
+
+/// Play a script without a window, at a fixed twenty frames a second.
+#[cfg(not(target_arch = "wasm32"))]
+fn scripted(mut g: Game, script: &str) {
+    let map = ui::map_image(&g.city, &g.blast, &g.cover);
+    let mut gfx = pollster::block_on(Gfx::new(None, 1280, 720, &g.cover.img, &world::sky_image(), &map));
+    let (mut models, mut atlas, mut script) = (models::Models::default(), Atlas::new(), testdrive::Script::new(script));
+    world::setup(&mut g, &mut gfx);
+    let (mut worst, mut frames, start) = (0.0f32, 0, Instant::now());
+    loop {
+        let todo = testdrive::run(&mut script, &mut g);
+        let t = Instant::now();
+        g.step(&mut gfx, 0.05);
+        worst = worst.max(t.elapsed().as_secs_f32());
+        frames += 1;
+        match todo {
+            testdrive::Do::Exit => break,
+            testdrive::Do::Shot(path) => {
+                g.draw(&mut gfx, &mut models, &mut atlas, 1.0);
+                let p = gfx.read();
+                let mut e = png::Encoder::new(std::fs::File::create(&path).expect("screenshot"), p.w, p.h);
+                e.set_color(png::ColorType::Rgba);
+                e.write_header().unwrap().write_image_data(&p.rgba).unwrap();
+            }
+            // Only screenshots need drawing.
+            testdrive::Do::Nothing => {}
+        }
+        g.input.end();
+    }
+    info!("{frames} frames in {:.1} s, slowest step {:.0} ms", start.elapsed().as_secs_f32(), worst * 1000.0);
+}
 
 fn main() {
-    App::new()
-        .add_plugins(DefaultPlugins.set(AssetPlugin { meta_check: AssetMetaCheck::Never, ..default() }).set(LogPlugin { filter: format!("{DEFAULT_FILTER},bevy_gltf=error,bevy_ecs::hierarchy=error"), ..default() }).set(WindowPlugin {
-            primary_window: Some(Window { title: "Reykjavík Nuclear".into(), resolution: (1280, 720).into(), fit_canvas_to_parent: true, ..default() }),
-            ..default()
-        }))
-        .add_plugins((sound::SoundPlugin, world::WorldPlugin, player::PlayerPlugin, npc::NpcPlugin, ui::UiPlugin, testdrive::TestDrive))
-        .run();
+    #[cfg(target_arch = "wasm32")]
+    console_error_panic_hook::set_once();
+    let game = Game::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(s) = std::env::var("RVK_TEST") {
+        return scripted(game, &s);
+    }
+    let app = App { game, models: default(), atlas: Atlas::new(), window: None, gfx: default(), started: false, free: false, last: Instant::now() };
+    let el = EventLoop::new().unwrap();
+    #[cfg(target_arch = "wasm32")]
+    winit::platform::web::EventLoopExtWebSys::spawn_app(el, app);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut app = app;
+        el.run_app(&mut app).unwrap();
+    }
 }

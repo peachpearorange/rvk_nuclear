@@ -1,17 +1,18 @@
 //! Everything that moves: draugar, mutant foxes, raiders, robots and the last people in town.
+use crate::Game;
 use crate::blast::Blast;
 use crate::buildings::up;
 use crate::city::*;
-use crate::details::{Faction, Spot, faction};
-use crate::geo::*;
+use crate::creatures;
+use crate::details::{Faction, Placed, Spot, faction};
+use crate::gfx::Scene;
 use crate::items::*;
 use crate::landmarks::{Church, Sites};
 use crate::player::*;
 use crate::sound::*;
 use crate::world::*;
-use bevy::prelude::*;
-use bevy::scene::SceneInstanceReady;
-use std::collections::{HashMap, HashSet};
+use crate::prelude::*;
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Who {
@@ -79,19 +80,6 @@ impl Kind {
             Kind::Survivor(_) => s(100.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.35, 1.8),
         }
     }
-    /// (model, scale, clip numbers for: idle walk run attack death)
-    fn rig(self) -> (&'static str, f32, [usize; 5]) {
-        match self {
-            Kind::Draugur => ("draugur", 0.58, [0, 1, 2, 3, 5]),
-            Kind::Raider => ("raider", 0.58, [0, 1, 2, 4, 5]),
-            Kind::Fox => ("fox", 0.0125, [0, 1, 2, 2, 0]),
-            Kind::Robot => ("robot", 0.42, [2, 10, 6, 5, 1]),
-            Kind::Ember => ("ember", 0.58, [0, 1, 2, 3, 5]),
-            Kind::Haugbui => ("draugur", 0.94, [0, 1, 2, 3, 5]),
-            Kind::Survivor(Who::Bjarki | Who::Gunnar) => ("survivor_m", 0.58, [0, 1, 2, 3, 5]),
-            Kind::Survivor(_) => ("survivor_f", 0.58, [0, 1, 2, 3, 5]),
-        }
-    }
     pub fn loot(self, r: &mut Rng) -> Bag {
         let mut b = Bag::default();
         match self {
@@ -141,10 +129,10 @@ impl Kind {
     }
 }
 
-#[derive(Component)]
 pub struct Npc {
     pub id: u64,
     pub kind: Kind,
+    pub pos: Vec3,
     pub hp: f32,
     /// Seconds of remembering where the player is.
     pub alert: f32,
@@ -155,13 +143,17 @@ pub struct Npc {
     windup: f32,
     dodge: f32,
     stuck: f32,
-    yaw: f32,
-    clip: usize,
-    player: Option<Entity>,
-    playing: usize,
-    fall: f32,
+    pub yaw: f32,
+    pub act: Act,
+    /// Seconds into the act.
+    clock: f32,
 }
 impl Npc {
+    fn act(&mut self, a: Act) {
+        if self.act != a {
+            (self.act, self.clock) = (a, 0.0);
+        }
+    }
     pub fn hurt(&mut self, d: f32) {
         if matches!(self.kind, Kind::Survivor(_)) {
             return;
@@ -171,31 +163,29 @@ impl Npc {
     }
 }
 
+/// What a body is doing, for animation.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Act {
+    Idle,
+    Walk,
+    Run,
+    Attack,
+    Die,
+}
 pub struct Spawn {
     pub id: u64,
     pub kind: Kind,
     pub at: Vec3,
 }
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct Population {
     pub spawns: Vec<Spawn>,
     live: HashSet<u64>,
     dead: HashSet<u64>,
-    rigs: HashMap<&'static str, (Handle<AnimationGraph>, Vec<AnimationNodeIndex>)>,
 }
 
-pub struct NpcPlugin;
-impl Plugin for NpcPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<Population>().add_systems(PostStartup, populate).add_systems(Update, (spawn, think, animate).chain()).add_observer(rigged);
-    }
-}
-
-fn populate(mut pop: ResMut<Population>, city: Res<City>, blast: Res<Blast>, church: Res<Church>, player: Res<Player>, cover: Res<Cover>, (scenes, sites): (Res<Scenes>, Res<Sites>), assets: Res<AssetServer>, mut graphs: ResMut<Assets<AnimationGraph>>) {
-    for (m, n) in [("draugur", 6), ("raider", 6), ("ember", 6), ("survivor_m", 6), ("survivor_f", 6), ("fox", 3), ("robot", 14)] {
-        let (g, i) = AnimationGraph::from_clips((0..n).map(|k| assets.load(GltfAssetLabel::Animation(k).from_asset(format!("models/{m}.glb")))));
-        pop.rigs.insert(m, (graphs.add(g), i));
-    }
+pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites: &Sites, scenes: &[Placed], start: Vec2) -> Population {
+    let mut pop = Population::default();
     let mut r = Rng::new(2093);
     let mut id = 1u64 << 42;
     let mut add = |pop: &mut Population, kind: Kind, at: Vec3| {
@@ -204,7 +194,6 @@ fn populate(mut pop: ResMut<Population>, city: Res<City>, blast: Res<Blast>, chu
     };
     let half = Vec2::from(city.half);
     let n = (half * 2.0 / CHUNK).as_ivec2();
-    let start = player.pos.xz();
     for cx in 0..n.x {
         for cz in 0..n.y {
             let lo = Vec2::new(cx as f32, cz as f32) * CHUNK - half;
@@ -215,7 +204,7 @@ fn populate(mut pop: ResMut<Population>, city: Res<City>, blast: Res<Blast>, chu
                 continue;
             }
             let hot = blast.rads(mid);
-            let ember = faction(&city, &blast, mid) == Some(Faction::Ember);
+            let ember = faction(city, blast, mid) == Some(Faction::Ember);
             let green = spots.iter().filter(|p| cover.at(**p).z > 0.5).count() * 2 > spots.len();
             let official = city.building_at(mid).is_some_and(|b| matches!(city.buildings[b].usage.as_str(), "office" | "police" | "medical" | "hotel"));
             let (kind, count) = if ember && r.chance(0.3) {
@@ -244,7 +233,7 @@ fn populate(mut pop: ResMut<Population>, city: Res<City>, blast: Res<Blast>, chu
         }
     }
     // Whoever belongs to the scenes.
-    for s in &scenes.0 {
+    for s in scenes {
         if s.p.distance(start) < 60.0 || s.p.distance(church.at(0.0, 25.0)) < 120.0 {
             continue;
         }
@@ -288,91 +277,76 @@ fn populate(mut pop: ResMut<Population>, city: Res<City>, blast: Res<Blast>, chu
     add(&mut pop, Kind::Haugbui, up(p, city.ground(p)));
     let p = sites.trawler + Vec2::new(5.5, 3.0);
     add(&mut pop, Kind::Survivor(Who::Stella), up(p, city.ground(p)));
-    if let Some(s) = scenes.0.iter().filter(|s| s.scene == Spot::Garden && s.who == Some(Faction::Hill)).min_by(|a, b| a.p.distance(church.front).total_cmp(&b.p.distance(church.front))) {
+    if let Some(s) = scenes.iter().filter(|s| s.scene == Spot::Garden && s.who == Some(Faction::Hill)).min_by(|a, b| a.p.distance(church.front).total_cmp(&b.p.distance(church.front))) {
         let p = s.p + Vec2::from_angle(s.yaw) * 4.3;
         add(&mut pop, Kind::Survivor(Who::Gunnar), up(p, city.ground(p)));
     }
     let p = city.place("Sólfar") + Vec2::new(-9.0, 6.0);
     add(&mut pop, Kind::Survivor(Who::Una), up(p, city.ground(p)));
     info!("{} creatures and people", pop.spawns.len());
+    pop
 }
 
-fn spawn(mut cmd: Commands, mut pop: ResMut<Population>, player: Res<Player>, chunks: Res<Chunks>, city: Res<City>, solids: Res<Solids>, assets: Res<AssetServer>, q: Query<(Entity, &Npc, &Transform)>) {
+/// Bring in whoever lives near the player, and forget those left behind.
+pub fn spawn(g: &mut Game) {
+    let Game { pop, pl, chunks, city, solids, npcs, .. } = g;
     if !chunks.settled {
         return;
     }
-    let pop = &mut *pop;
-    for (e, n, t) in &q {
-        if t.translation.distance(player.pos) > 115.0 {
+    npcs.retain(|n| {
+        let near = n.pos.distance(pl.pos) < 115.0;
+        if !near {
             pop.live.remove(&n.id);
             if n.hp <= 0.0 {
                 pop.dead.insert(n.id);
             }
-            cmd.entity(e).despawn();
         }
-    }
+        near
+    });
     for s in &pop.spawns {
-        if s.at.distance(player.pos) > 95.0 || pop.dead.contains(&s.id) || !pop.live.insert(s.id) {
+        if s.at.distance(pl.pos) > 95.0 || pop.dead.contains(&s.id) || !pop.live.insert(s.id) {
             continue;
         }
-        let (model, scale, _) = s.kind.rig();
         let st = s.kind.stats();
         let p = solids.push_out(s.at.xz(), s.at.y, st.height, st.radius, 0.5);
-        let y = solids.floor(&city, p, s.at.y + 1.0);
-        cmd.spawn((
-            Npc { id: s.id, kind: s.kind, hp: st.hp, alert: 0.0, home: p, wander: p, wait: 0.0, cooldown: 0.0, windup: 0.0, dodge: 0.0, stuck: 0.0, yaw: s.id as f32, clip: 0, player: None, playing: 99, fall: 0.0 },
-            Transform::from_translation(up(p, y)),
-            Visibility::default(),
-        ))
-        .with_child((SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(format!("models/{model}.glb")))), Transform::from_scale(Vec3::splat(scale))));
+        let y = solids.floor(city, p, s.at.y + 1.0);
+        npcs.push(Npc { id: s.id, kind: s.kind, pos: up(p, y), hp: st.hp, alert: 0.0, home: p, wander: p, wait: 0.0, cooldown: 0.0, windup: 0.0, dodge: 0.0, stuck: 0.0, yaw: s.id as f32, act: Act::Idle, clock: s.id as f32 % 7.0 });
     }
 }
 
-fn rigged(on: On<SceneInstanceReady>, mut cmd: Commands, parents: Query<&ChildOf>, children: Query<&Children>, players: Query<(), With<AnimationPlayer>>, mut npcs: Query<&mut Npc>, pop: Res<Population>) {
-    let Ok(parent) = parents.get(on.entity) else { return };
-    let Ok(mut n) = npcs.get_mut(parent.parent()) else { return };
-    if let Some(p) = children.iter_descendants(on.entity).find(|e| players.contains(*e)) {
-        cmd.entity(p).insert(AnimationGraphHandle(pop.rigs[n.kind.rig().0].0.clone()));
-        n.player = Some(p);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn think(mut q: Query<(&mut Npc, &mut Transform)>, mut pl: ResMut<Player>, city: Res<City>, solids: Res<Solids>, fx: Res<Fx>, mut cmd: Commands, snd: Res<Sounds>, time: Res<Time>, mode: Res<Mode>) {
-    let dt = time.delta_secs().min(0.1);
+pub fn think(g: &mut Game) {
+    let dt = g.dt;
+    let Game { npcs, pl, city, solids, beams, snd, t: now, mode, .. } = g;
+    let now = *now;
     // Menus pause the world, as in Fallout.
     if *mode != Mode::Play {
         return;
     }
     let eye = pl.eye();
-    let others: Vec<(u64, Vec2)> = q.iter().filter(|(n, _)| n.hp > 0.0).map(|(n, t)| (n.id, t.translation.xz())).collect();
-    for (mut n, mut t) in &mut q {
+    let others: Vec<(u64, Vec2)> = npcs.iter().filter(|n| n.hp > 0.0).map(|n| (n.id, n.pos.xz())).collect();
+    for n in npcs.iter_mut() {
+        n.clock += dt;
         let st = n.kind.stats();
-        let to = pl.pos - t.translation;
+        let to = pl.pos - n.pos;
         let flat = to.xz().length();
         if n.hp <= 0.0 {
-            n.clip = 4;
-            n.fall = (n.fall + dt * 3.0).min(1.0);
-            if n.kind == Kind::Fox {
-                t.rotation = Quat::from_rotation_y(n.yaw) * Quat::from_rotation_z(1.45 * n.fall);
-            }
+            n.act(Act::Die);
             continue;
         }
         if let Kind::Survivor(_) = n.kind {
-            n.clip = 0;
+            n.act(Act::Idle);
             if flat < 5.0 {
                 n.yaw = to.x.atan2(to.z);
             }
-            t.rotation = Quat::from_rotation_y(n.yaw);
             continue;
         }
         n.cooldown = (n.cooldown - dt).max(0.0);
         n.alert = (n.alert - dt).max(0.0);
-        let mouth = t.translation + Vec3::Y * st.height * 0.8;
-        let sees = pl.dead == 0.0 && flat < if n.alert > 0.0 { st.sight * 1.6 } else { st.sight } && solids.sees(&city, mouth, eye);
+        let mouth = n.pos + Vec3::Y * st.height * 0.8;
+        let sees = pl.dead == 0.0 && flat < if n.alert > 0.0 { st.sight * 1.6 } else { st.sight } && solids.sees(city, mouth, eye);
         if sees {
             if n.alert == 0.0 {
-                snd.play(&mut cmd, if n.kind == Kind::Robot { Sound::Beep } else { Sound::Growl }, (1.0 - flat / 40.0).max(0.1) * 0.6);
+                snd.play(if n.kind == Kind::Robot { Sound::Beep } else { Sound::Growl }, (1.0 - flat / 40.0).max(0.1) * 0.6);
             }
             n.alert = n.alert.max(7.0);
         }
@@ -382,19 +356,18 @@ fn think(mut q: Query<(&mut Npc, &mut Transform)>, mut pl: ResMut<Player>, city:
         // Attack: wind up, then strike if the player is still there.
         if n.windup > 0.0 {
             n.windup -= dt;
-            n.clip = 3;
+            n.act(Act::Attack);
             n.yaw = to.x.atan2(to.z);
-            t.rotation = Quat::from_rotation_y(n.yaw);
             if n.windup <= 0.0 {
                 n.cooldown = st.delay;
                 let vol = (1.0 - flat / 50.0).max(0.1) * 0.5;
                 if st.shoots > 0.0 {
-                    snd.play(&mut cmd, if n.kind == Kind::Robot { Sound::Laser } else { Sound::Shot }, vol);
-                    let seed = time.elapsed_secs() + n.id as f32 * 0.37;
+                    snd.play(if n.kind == Kind::Robot { Sound::Laser } else { Sound::Shot }, vol);
+                    let seed = now + n.id as f32 * 0.37;
                     let hit = sees && fastrand(seed) < 0.75 - flat / st.shoots * 0.4;
                     let miss = if hit { Vec3::ZERO } else { Vec3::new(fastrand(seed + 1.0) - 0.5, fastrand(seed + 2.0) * 0.8, fastrand(seed + 3.0) - 0.5) * 2.2 };
                     let gun = mouth - Vec3::Y * 0.2 + up(to.xz().normalize_or_zero() * 0.6, 0.0);
-                    fx.beam(&mut cmd, gun, eye - Vec3::Y * 0.35 + miss, n.kind == Kind::Robot);
+                    beam(beams, gun, eye - Vec3::Y * 0.35 + miss, n.kind == Kind::Robot);
                     if hit {
                         pl.hurt(st.damage);
                     }
@@ -403,18 +376,17 @@ fn think(mut q: Query<(&mut Npc, &mut Transform)>, mut pl: ResMut<Player>, city:
                     if matches!(n.kind, Kind::Draugur | Kind::Ember | Kind::Haugbui) {
                         pl.rads = (pl.rads + 9.0).min(1000.0);
                     }
-                    snd.play(&mut cmd, Sound::Hit, vol + 0.2);
+                    snd.play(Sound::Hit, vol + 0.2);
                 }
             }
             continue;
         }
         if in_reach {
             n.yaw = to.x.atan2(to.z);
-            n.clip = 0;
+            n.act(Act::Idle);
             if n.cooldown == 0.0 {
                 n.windup = 0.45;
             }
-            t.rotation = Quat::from_rotation_y(n.yaw);
             continue;
         }
         // Walk: towards the player, or idly around home.
@@ -423,11 +395,11 @@ fn think(mut q: Query<(&mut Npc, &mut Transform)>, mut pl: ResMut<Player>, city:
         } else {
             if n.wait > 0.0 {
                 n.wait -= dt;
-                n.clip = 0;
+                n.act(Act::Idle);
                 continue;
             }
-            if n.wander.distance(t.translation.xz()) < 0.6 || n.stuck > 0.8 {
-                let s = time.elapsed_secs() + n.id as f32;
+            if n.wander.distance(n.pos.xz()) < 0.6 || n.stuck > 0.8 {
+                let s = now + n.id as f32;
                 n.wait = 2.0 + 6.0 * fastrand(s);
                 n.wander = n.home + Vec2::from_angle(fastrand(s + 0.5) * 6.28) * 9.0 * fastrand(s + 0.9);
                 n.stuck = 0.0;
@@ -435,8 +407,8 @@ fn think(mut q: Query<(&mut Npc, &mut Transform)>, mut pl: ResMut<Player>, city:
             }
             (n.wander, 1.3)
         };
-        n.clip = if hunting && speed > 2.5 { 2 } else { 1 };
-        let here = t.translation.xz();
+        n.act(if hunting && speed > 2.5 { Act::Run } else { Act::Walk });
+        let here = n.pos.xz();
         let mut dir = (goal - here).normalize_or_zero();
         if n.dodge != 0.0 {
             // Blocked recently: slide round whatever it was.
@@ -449,49 +421,37 @@ fn think(mut q: Query<(&mut Npc, &mut Transform)>, mut pl: ResMut<Player>, city:
                 dir += d.normalize_or_zero() * 0.6;
             }
         }
-        let new = slide(&city, &solids, t.translation, dir.normalize_or_zero() * speed * dt, st.radius, st.height);
+        let new = slide(city, solids, n.pos, dir.normalize_or_zero() * speed * dt, st.radius, st.height);
         let moved = new.xz().distance(here);
         if moved < speed * dt * 0.4 {
             n.stuck += dt;
             if hunting && n.stuck > 0.25 {
-                n.dodge = if fastrand(time.elapsed_secs() + n.id as f32) < 0.5 { 1.0 } else { -1.0 };
+                n.dodge = if fastrand(now + n.id as f32) < 0.5 { 1.0 } else { -1.0 };
                 n.stuck = 0.0;
             }
         } else {
             n.stuck = 0.0;
             n.yaw = dir.x.atan2(dir.y);
         }
-        let floor = solids.floor(&city, new.xz(), new.y + 0.5);
+        let floor = solids.floor(city, new.xz(), new.y + 0.5);
         // Stay out of the sea.
         if city.water(new.xz()).is_none_or(|w| floor > w - 0.7) {
-            t.translation = new.with_y(if floor < new.y { (new.y - 9.0 * dt).max(floor) } else { floor });
+            n.pos = new.with_y(if floor < new.y { (new.y - 9.0 * dt).max(floor) } else { floor });
         } else {
             n.wander = n.home;
         }
-        t.rotation = Quat::from_rotation_y(n.yaw);
     }
 }
 
-fn animate(mut q: Query<&mut Npc>, mut players: Query<&mut AnimationPlayer>, pop: Res<Population>, mode: Res<Mode>) {
-    for mut n in &mut q {
-        let Some(mut p) = n.player.and_then(|e| players.get_mut(e).ok()) else { continue };
-        if *mode != Mode::Play && !matches!(*mode, Mode::Talk(..)) {
-            p.pause_all();
-            continue;
-        }
-        p.resume_all();
-        if n.playing == n.clip {
-            continue;
-        }
-        n.playing = n.clip;
-        let (name, _, clips) = n.kind.rig();
-        let node = pop.rigs[name].1[clips[n.clip]];
-        p.stop_all();
-        let a = p.play(node);
-        if n.clip == 4 && n.kind == Kind::Fox {
-            a.set_speed(0.0);
-        } else if n.clip < 3 {
-            a.repeat();
-        }
+/// Draw everyone, each in the pose of the moment.
+pub fn show(g: &Game, s: &mut Scene, model: &mut dyn FnMut(&'static str) -> usize) {
+    let mut bones = vec![];
+    for n in &g.npcs {
+        bones.clear();
+        let name = creatures::pose(n.kind, n.act, n.clock, n.id, &mut bones);
+        let at = Mat4::from_rotation_translation(Quat::from_rotation_y(n.yaw), n.pos);
+        bones.iter_mut().for_each(|b| *b = at * *b);
+        let h = n.kind.stats().height;
+        s.add(model(name), n.pos + Vec3::Y * h / 2.0, h, &bones, Vec3::ONE);
     }
 }

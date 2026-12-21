@@ -8,7 +8,7 @@ use crate::items::*;
 use crate::kit::*;
 use crate::notes;
 use crate::world::{CHUNK, Cover, chunk_id};
-use bevy::prelude::*;
+use crate::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Faction {
@@ -275,7 +275,7 @@ impl Kit<'_, '_> {
                 let d = up(Vec2::from_angle(a) * self.r.range(0.0, 0.26), self.r.range(0.0, 0.08));
                 chunk(self.out.g(Mat::Glow), &mut self.r, c + d, Vec3::splat(0.06), Vec3::new(1.0, 0.22, 0.03));
             }
-            self.out.lights.push((c + Vec3::Y * 0.7, Color::srgb(1.0, 0.55, 0.22), 60_000.0));
+            self.out.lights.push((c + Vec3::Y * 0.7, srgb(1.0, 0.55, 0.22), 60_000.0));
         }
     }
     fn candle(&mut self, x: f32, z: f32) {
@@ -538,7 +538,7 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
             if lived_in {
                 k.lift("wooden_lantern_01", 0.5, 0.17, 0.3, 0.0, Scenery, NONE, 0.0, 1.0);
                 let l = k.at.g(0.5, 1.0, 0.3);
-                k.out.lights.push((l, Color::srgb(1.0, 0.65, 0.3), 25_000.0));
+                k.out.lights.push((l, srgb(1.0, 0.65, 0.3), 25_000.0));
             } else if k.r.chance(0.5) {
                 k.bones(0.4, -0.2, 0.3, Pose::Sitting);
             }
@@ -598,7 +598,7 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
             }
             k.prop("barrel_03", 1.0, -0.6, 0.0, PropKind::RadBarrel, Vec2::splat(0.32), 0.93);
             let g = k.at.g(0.5, 1.2, 0.2);
-            k.out.lights.push((g, Color::srgb(0.6, 1.0, 0.25), 45_000.0));
+            k.out.lights.push((g, srgb(0.6, 1.0, 0.25), 45_000.0));
             for i in 0..3 {
                 let a = 0.6 + i as f32 * 2.0;
                 k.bones(a.cos() * 2.2, a.sin() * 2.2, 1.57 - a + 3.14, Pose::Curled);

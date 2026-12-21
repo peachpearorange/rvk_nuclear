@@ -7,7 +7,7 @@
 //!  3. Each building's damage = pressure against what its construction can take, plus fire, plus decay.
 //!  4. The burst digs a crater (Glasstone & Dolan scaling), and fallout drifts downwind.
 use crate::city::*;
-use bevy::prelude::*;
+use crate::prelude::*;
 use std::collections::HashMap;
 
 pub const YIELD_KT: f32 = 15.0;
@@ -22,7 +22,6 @@ pub struct Damage {
     pub burned: bool,
 }
 
-#[derive(Resource)]
 pub struct Blast {
     pub zero: Vec2,
     pub crater_r: f32,

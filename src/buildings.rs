@@ -9,28 +9,13 @@ use crate::geo::*;
 use crate::items::*;
 use crate::kit::*;
 use crate::world::Cover;
-use bevy::prelude::*;
+use crate::prelude::*;
 
 pub const STOREY: f32 = 3.0;
 const CELL: f32 = 1.7; // floor grid; two cells make a flight of stairs
 const PANEL: f32 = 2.6; // wall panel width
 const THICK: f32 = 0.24;
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Mat {
-    Plaster,
-    Iron,
-    Concrete,
-    Planks,
-    Floor,
-    Rust,
-    Rubble,
-    /// Untextured and two-sided: cloth, grass, bones, paint.
-    Paint,
-    /// Unlit: embers, candles, runes.
-    Glow,
-}
-pub const MATS: usize = 9;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum PropKind {
@@ -54,10 +39,11 @@ pub struct Prop {
 
 #[derive(Default)]
 pub struct Built {
-    pub geo: [Geo; MATS],
+    /// Closed surfaces, then two-sided ones.
+    pub geo: [Geo; 2],
     /// Things too small to be worth a shadow.
-    pub small: [Geo; MATS],
-    pub lights: Vec<(Vec3, Color, f32)>,
+    pub small: [Geo; 2],
+    pub lights: Vec<(Vec3, Vec3, f32)>,
     pub shapes: Vec<Shape>,
     pub props: Vec<Prop>,
     /// For the walkability tests: (doorway, outward) and (foot of stairs, direction, height).
@@ -68,10 +54,10 @@ pub struct Built {
 }
 impl Built {
     pub fn g(&mut self, m: Mat) -> &mut Geo {
-        &mut self.geo[m as usize]
+        self.geo[m.two_sided() as usize].m(m)
     }
     pub fn small(&mut self, m: Mat) -> &mut Geo {
-        &mut self.small[m as usize]
+        self.small[m.two_sided() as usize].m(m)
     }
     /// Solid box, visible and collidable. `yaw` turns about +y.
     pub fn solid(&mut self, m: Mat, c: Vec3, h: Vec3, yaw: f32, col: Vec3) {
@@ -120,9 +106,16 @@ pub struct Plan<'a> {
     skin: Mat,
 }
 
+/// "#rgb" or "#rrggbb"
+fn hex(c: &str) -> Option<Vec3> {
+    let c = c.strip_prefix('#')?;
+    let n = c.len() / 3;
+    let f = |i: usize| u8::from_str_radix(c.get(i * n..(i + 1) * n)?, 16).ok().map(|v| if n == 1 { v as f32 / 15.0 } else { v as f32 / 255.0 });
+    Some(Vec3::new(f(0)?, f(1)?, f(2)?))
+}
 fn tint(b: &Building, r: &mut Rng) -> Vec3 {
-    if let Some(c) = b.colour.as_deref().and_then(|c| Srgba::hex(c).ok()) {
-        return Vec3::new(c.red, c.green, c.blue).powf(2.2).max(Vec3::splat(0.05));
+    if let Some(c) = b.colour.as_deref().and_then(hex) {
+        return c.powf(2.2).max(Vec3::splat(0.05));
     }
     // Reykjavik: brightly painted corrugated iron, pale rendered concrete.
     const IRON: [[f32; 3]; 9] = [[0.45, 0.07, 0.05], [0.08, 0.22, 0.12], [0.07, 0.16, 0.34], [0.6, 0.42, 0.1], [0.62, 0.62, 0.58], [0.62, 0.62, 0.58], [0.12, 0.13, 0.14], [0.2, 0.36, 0.4], [0.5, 0.45, 0.33]];

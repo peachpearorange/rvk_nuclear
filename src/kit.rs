@@ -2,7 +2,7 @@
 use crate::buildings::*;
 use crate::city::*;
 use crate::geo::*;
-use bevy::prelude::*;
+use crate::prelude::*;
 
 /// A spot on the ground with a direction: local +z is forward, +x is right.
 #[derive(Clone, Copy)]

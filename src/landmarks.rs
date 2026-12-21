@@ -4,11 +4,10 @@ use crate::buildings::*;
 use crate::city::*;
 use crate::geo::*;
 use crate::kit::*;
-use bevy::prelude::*;
+use crate::prelude::*;
 
 /// Hallgrímskirkja, placed on its real footprint: 74 m stepped concrete tower, hollow nave behind it.
 /// Survivors live in the nave. Local frame: +s right, +t from the front door towards the altar.
-#[derive(Resource)]
 pub struct Church {
     pub front: Vec2,
     pub axis: Vec2,
@@ -167,7 +166,6 @@ pub fn sun_voyager(city: &City, out: &mut Built) {
 }
 
 /// Big made-up wrecks that must show from far away.
-#[derive(Resource)]
 pub struct Sites {
     pub plane: Vec2,
     pub trawler: Vec2,
@@ -324,7 +322,7 @@ impl Sites {
             let p = x.at(0.0, (d + 7.0) * (1.0 - t) + d * 2.9 * t - 0.15, 3.4 - 6.4 * t);
             out.g(Mat::Glow).block(p, Vec3::splat(0.06), Quat::IDENTITY, Vec3::new(1.0, 0.75, 0.4));
         }
-        out.lights.push((x.at(0.0, d + 3.5, 1.0), Color::srgb(1.0, 0.75, 0.45), 90_000.0));
+        out.lights.push((x.at(0.0, d + 3.5, 1.0), srgb(1.0, 0.75, 0.45), 90_000.0));
         // gangway over the stern
         let run = 6.5;
         let top = d * 1.27;
@@ -350,7 +348,7 @@ impl Sites {
             let d = up(Vec2::from_angle(i as f32 * 2.4) * 0.25, 0.1);
             chunk(out.g(Mat::Glow), &mut r, fire + d, Vec3::splat(0.07), Vec3::new(1.0, 0.24, 0.03));
         }
-        out.lights.push((fire + Vec3::Y * 0.8, Color::srgb(1.0, 0.55, 0.22), 70_000.0));
+        out.lights.push((fire + Vec3::Y * 0.8, srgb(1.0, 0.55, 0.22), 70_000.0));
         let mut id = (1u64 << 40) + 600;
         for (model, dx, dz, yaw, kind, lift) in [
             ("stone_fire_pit", 0.0, 0.0, 0.0, PropKind::Scenery, 0.12),

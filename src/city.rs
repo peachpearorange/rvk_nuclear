@@ -1,6 +1,6 @@
 //! The baked map of central Reykjavik (see tools/bake_city.py) and small shared maths helpers.
 //! World axes: +x east, +y up, +z SOUTH. 2D positions are Vec2(x, z).
-use bevy::prelude::*;
+use crate::prelude::*;
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -36,7 +36,7 @@ pub struct Lake {
     pub ring: Vec<Vec2Json>,
 }
 
-#[derive(Deserialize, Resource)]
+#[derive(Deserialize)]
 pub struct City {
     pub half: [f32; 2],
     pub step: f32,

@@ -1,21 +1,79 @@
 //! Mesh building and collision: the two things every piece of world geometry needs.
 use crate::city::*;
-use bevy::asset::RenderAssetUsages;
-use bevy::mesh::{Indices, PrimitiveTopology};
-use bevy::prelude::*;
+use crate::prelude::*;
 use std::collections::HashMap;
 
-#[derive(Default)]
+/// What a surface is made of. Must match `surface()` in world.wgsl.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Mat {
+    // photo textures
+    #[default]
+    Plaster,
+    Iron,
+    Concrete,
+    Planks,
+    Floor,
+    Rust,
+    Rubble,
+    /// Plain and two-sided: loose cloth, grass, bones, paint.
+    Paint,
+    /// Unlit and two-sided: embers, candles, runes.
+    Glow,
+    /// Far-away walls with a window in every panel.
+    Facade,
+    Water,
+    // patterns made in the shader, for models
+    /// Painted sheet metal, chipped down to rust.
+    Metal,
+    Cloth,
+    Skin,
+    Plastic,
+    /// Dark and glossy: glass, lenses, eyes.
+    Gloss,
+    /// Bare worn steel.
+    Steel,
+    Leather,
+}
+impl Mat {
+    pub fn two_sided(self) -> bool {
+        matches!(self, Mat::Paint | Mat::Glow | Mat::Facade)
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Vertex {
+    pub pos: [f32; 3],
+    pub nor: [i8; 4],
+    pub tan: [i8; 4],
+    pub uv: [f32; 2],
+    /// Square root of half the linear colour, then the material.
+    pub col: [u8; 4],
+}
+pub fn snorm(v: Vec3) -> [i8; 4] {
+    [(v.x * 127.0) as i8, (v.y * 127.0) as i8, (v.z * 127.0) as i8, 0]
+}
+
+#[derive(Default, Clone)]
 pub struct Geo {
-    pos: Vec<[f32; 3]>,
-    nor: Vec<[f32; 3]>,
-    uv: Vec<[f32; 2]>,
-    col: Vec<[f32; 4]>,
-    tan: Vec<[f32; 4]>,
-    idx: Vec<u32>,
+    pub v: Vec<Vertex>,
+    pub idx: Vec<u32>,
+    pub mat: Mat,
 }
 
 impl Geo {
+    pub fn of(mat: Mat) -> Geo {
+        Geo { mat, ..default() }
+    }
+    pub fn m(&mut self, mat: Mat) -> &mut Geo {
+        self.mat = mat;
+        self
+    }
+    pub fn vert(&mut self, p: Vec3, n: Vec3, t: Vec3, uv: Vec2, c: Vec3) -> u32 {
+        let c = (c / 2.0).max(Vec3::ZERO).min(Vec3::ONE).powf(0.5) * 255.0;
+        self.v.push(Vertex { pos: p.to_array(), nor: snorm(n), tan: snorm(t), uv: uv.to_array(), col: [c.x as u8, c.y as u8, c.z as u8, self.mat as u8] });
+        self.v.len() as u32 - 1
+    }
     /// Quad a-b-c-d, counter-clockwise from the visible side; a-b is the texture's u direction.
     pub fn quad(&mut self, q: [Vec3; 4], uv: [Vec2; 4], c: Vec3) {
         self.fan(&q, &uv, c);
@@ -24,13 +82,9 @@ impl Geo {
     pub fn fan(&mut self, q: &[Vec3], uv: &[Vec2], c: Vec3) {
         let n = (1..q.len() - 1).map(|i| (q[i] - q[0]).cross(q[i + 1] - q[0])).sum::<Vec3>().normalize_or_zero();
         let t = (q[1] - q[0]).normalize_or_zero();
-        let k = self.pos.len() as u32;
+        let k = self.v.len() as u32;
         for (p, u) in q.iter().zip(uv) {
-            self.pos.push(p.to_array());
-            self.nor.push(n.to_array());
-            self.uv.push(u.to_array());
-            self.col.push([c.x, c.y, c.z, 1.0]);
-            self.tan.push([t.x, t.y, t.z, 1.0]);
+            self.vert(*p, n, t, *u, c);
         }
         for i in 1..q.len() as u32 - 1 {
             self.idx.extend([k, k + i, k + i + 1]);
@@ -38,13 +92,9 @@ impl Geo {
     }
     /// Grass blade: lit as if it faced the sky, whichever side you see.
     pub fn blade(&mut self, a: Vec3, b: Vec3, tip: Vec3, c: Vec3) {
-        let k = self.pos.len() as u32;
+        let k = self.v.len() as u32;
         for (p, s) in [(a, 0.45), (b, 0.45), (tip, 1.1)] {
-            self.pos.push(p.to_array());
-            self.nor.push([0.0, 1.0, 0.0]);
-            self.uv.push([0.0; 2]);
-            self.col.push([c.x * s, c.y * s, c.z * s, 1.0]);
-            self.tan.push([1.0, 0.0, 0.0, 1.0]);
+            self.vert(p, Vec3::Y, Vec3::X, Vec2::ZERO, c * s);
         }
         self.idx.extend([k, k + 1, k + 2]);
     }
@@ -90,15 +140,6 @@ impl Geo {
     pub fn is_empty(&self) -> bool {
         self.idx.is_empty()
     }
-    pub fn mesh(self) -> Mesh {
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.nor)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, self.tan)
-            .with_inserted_indices(Indices::U32(self.idx))
-    }
 }
 
 /// Clip a (possibly concave) polygon to the convex region where every (normal, offset) has n.p <= o.
@@ -140,7 +181,7 @@ pub enum Shape {
 const CELL: f32 = 4.0;
 const WALL_R: f32 = 0.13;
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct Solids {
     grid: HashMap<IVec2, Vec<(u32, Shape)>>,
     chunks: HashMap<u32, Vec<IVec2>>,

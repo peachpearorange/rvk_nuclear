@@ -232,14 +232,13 @@ impl Kit<'_, '_> {
         self.out.props.push(Prop { id: self.id, model: "clipboard", scale: 1.0, pos, yaw: self.at.yaw + 0.4, kind: PropKind::Note(k), usage: String::new() });
     }
     fn junk(&mut self, n: u32, rad: f32) {
-        const J: [&str; 9] = ["trashbag", "cardboard_box_01", "plastic_crate_02", "plastic_jerrycan", "rusted_wheel_rim_01", "old_tyre", "cement_bag", "wooden_bucket_01", "trashbag"];
+        const J: [&str; 9] = ["trash_bag", "cardboard_box", "plastic_crate", "plastic_jerrycan", "wheel_rim", "tyre", "cement_bag", "bucket", "trash_bag"];
         for _ in 0..n {
             let q = Vec2::from_angle(self.r.range(0.0, 6.28)) * self.r.range(0.3, rad);
             let m = *self.r.pick(&J);
             let y = match m {
-                "cardboard_box_01" => 0.17,
-                "rusted_wheel_rim_01" => 0.2,
-                "old_tyre" => 0.3,
+                "wheel_rim" => 0.2,
+                "tyre" => 0.3,
                 _ => 0.0,
             };
             let t = self.r.range(0.0, 6.28);
@@ -262,7 +261,7 @@ impl Kit<'_, '_> {
     }
     /// Fire ring; lit ones glow and light their surroundings.
     fn fire(&mut self, x: f32, z: f32, lit: bool) {
-        self.lift("stone_fire_pit", x, 0.12, z, 0.3, PropKind::Scenery, Vec2::ZERO, 0.0, 0.8);
+        self.lift("fire_pit", x, 0.12, z, 0.3, PropKind::Scenery, Vec2::ZERO, 0.0, 0.8);
         let c = self.at.g(x, 0.1, z);
         for _ in 0..5 {
             let a = self.r.range(0.0, 6.28);
@@ -380,16 +379,16 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                 k.vehicle(side * w * 0.45, z, 1.4, t);
             }
             for i in 0..5 {
-                k.lift("old_tyre", gap + side * 1.9, 0.1 + 0.0 * i as f32, 1.0 + i as f32 * 0.55, i as f32, Scenery, NONE, 0.0, 1.0);
+                k.lift("tyre", gap + side * 1.9, 0.1 + 0.0 * i as f32, 1.0 + i as f32 * 0.55, i as f32, Scenery, NONE, 0.0, 1.0);
             }
-            k.prop("barrel_01", gap - side * 1.8, -1.4, 0.4, Scenery, Vec2::splat(0.28), 0.87);
+            k.prop("barrel", gap - side * 1.8, -1.4, 0.4, Scenery, Vec2::splat(0.28), 0.87);
             if toll {
                 // something to remember them by
                 let gx = gap + side * 1.7;
                 k.bar(Mat::Rust, [gx, 0.0, 0.4], [gx, 3.4, 0.4], 0.05, Vec3::splat(0.4));
                 k.sheet([[gx, 2.3, 0.4], [gx + side * 1.1, 2.2, 0.5], [gx + side * 1.0, 3.2, 0.3], [gx, 3.3, 0.4]], Faction::paint(s.who));
                 k.bones(gap - side * 1.6, 1.2, 2.0, Pose::Sitting);
-                k.prop("plastic_monobloc_chair_01", gap - side * 2.6, -2.2, 2.6, Scenery, NONE, 0.0);
+                k.prop("plastic_chair", gap - side * 2.6, -2.2, 2.6, Scenery, NONE, 0.0);
                 k.fire(gap - side * 1.6, -3.2, true);
             }
         }
@@ -399,7 +398,7 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                 let (x, z, t) = (k.r.range(-0.5, 0.5) * (s.width - 1.5), i as f32 * 5.6 - 5.0 + k.r.range(-0.8, 0.8), if k.r.chance(0.5) { 0.0 } else { 3.14 } + k.r.range(-0.5, 0.5));
                 k.vehicle(x, z, t, kind);
                 if k.r.chance(0.4) {
-                    k.deco("vintage_suitcase", x + 1.6, z + 0.5, t);
+                    k.deco("suitcase", x + 1.6, z + 0.5, t);
                 }
             }
             if k.r.chance(0.35) {
@@ -425,8 +424,8 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
             let bed = cloth(&mut k.r);
             let p = k.at.g(0.0, 0.07, 2.7);
             k.out.g(Mat::Paint).block(p, Vec3::new(0.38, 0.07, 0.95), yaw(s.yaw), bed);
-            k.prop("plastic_monobloc_chair_01", -1.5, -0.6, 1.1, Scenery, NONE, 0.0);
-            k.prop("wooden_crate_01", 1.6, 0.3, 0.7, Container, Vec2::new(0.41, 0.21), 0.34);
+            k.prop("plastic_chair", -1.5, -0.6, 1.1, Scenery, NONE, 0.0);
+            k.prop("crate", 1.6, 0.3, 0.7, Container, Vec2::new(0.41, 0.21), 0.34);
             k.item(Item::TinCan, 0.8, 0.0, -0.7);
             if k.r.chance(0.5) {
                 k.item(Item::CannedFish, 0.9, 0.0, 0.8);
@@ -465,7 +464,7 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                 }
             }
             if !old {
-                k.lift("rusted_spade_01", 2.3, 0.45, 1.2, 0.5, Scenery, NONE, 0.0, 1.0);
+                k.lift("spade", 2.3, 0.45, 1.2, 0.5, Scenery, NONE, 0.0, 1.0);
                 if k.r.chance(0.3) {
                     // the one who dug them
                     k.bones(2.9, 0.6, -1.2, Pose::Sitting);
@@ -500,13 +499,13 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
             k.sheet([[-0.55, 0.6, 3.24], [0.55, 0.6, 3.24], [0.6, 1.38, 3.24], [-0.6, 1.33, 3.24]], c);
             let h = k.at.g(0.0, 1.9, 3.2);
             boulder(k.out.g(Mat::Paint), &mut k.r, h, Vec3::new(0.16, 0.18, 0.16), Vec3::new(0.35, 0.3, 0.2));
-            k.prop("barrel_01", 3.6, -1.5, 0.0, Scenery, Vec2::splat(0.28), 0.87);
-            k.deco("wooden_bucket_01", 3.5, -0.6, 0.0);
-            k.deco("compost_bag_02", -3.7, 1.2, 0.7);
-            k.lift("rusted_spade_01", -3.4, 0.45, 0.2, 0.2, Scenery, NONE, 0.0, 1.0);
+            k.prop("barrel", 3.6, -1.5, 0.0, Scenery, Vec2::splat(0.28), 0.87);
+            k.deco("bucket", 3.5, -0.6, 0.0);
+            k.deco("compost_bag", -3.7, 1.2, 0.7);
+            k.lift("spade", -3.4, 0.45, 0.2, 0.2, Scenery, NONE, 0.0, 1.0);
             if tended {
-                k.prop("planter_box_01", -3.6, -1.6, 1.57, Scenery, Vec2::new(0.46, 0.21), 0.42);
-                k.deco("garden_gnome", 3.4, 2.4, -2.4);
+                k.prop("planter", -3.6, -1.6, 1.57, Scenery, Vec2::new(0.46, 0.21), 0.42);
+                k.deco("gnome", 3.4, 2.4, -2.4);
             }
         }
         Shack => {
@@ -531,12 +530,12 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                 let c = k.at.g(i as f32 * 0.9 - 1.4, 2.4, (i % 2) as f32 - 0.6);
                 chunk(k.out.g(Mat::Concrete), &mut k.r, c, Vec3::splat(0.14), Vec3::splat(0.4));
             }
-            k.prop("vintage_day_bed", -0.5, -0.95, 0.0, Scenery, Vec2::new(0.95, 0.4), 0.5);
+            k.prop("bed", -0.5, -0.95, 0.0, Scenery, Vec2::new(0.95, 0.4), 0.5);
             k.prop("barrel_stove", 1.15, 0.6, -1.57, Scenery, Vec2::splat(0.3), 0.86);
             k.bar(Mat::Rust, [1.15, 0.8, 0.6], [1.15, 3.1, 0.6], 0.06, Vec3::splat(0.25));
-            k.prop("old_military_crate", 1.1, -0.9, -1.57, Container, Vec2::new(0.35, 0.25), 0.4);
+            k.prop("military_crate", 1.1, -0.9, -1.57, Container, Vec2::new(0.35, 0.25), 0.4);
             if lived_in {
-                k.lift("wooden_lantern_01", 0.5, 0.17, 0.3, 0.0, Scenery, NONE, 0.0, 1.0);
+                k.lift("lantern", 0.5, 0.17, 0.3, 0.0, Scenery, NONE, 0.0, 1.0);
                 let l = k.at.g(0.5, 1.0, 0.3);
                 k.out.lights.push((l, srgb(1.0, 0.65, 0.3), 25_000.0));
             } else if k.r.chance(0.5) {
@@ -562,11 +561,11 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
             }
             k.sheet([[-3.6, 2.2, 2.9], [-0.7, 0.9, 2.9], [-0.7, 2.0, 5.7], [-3.6, 2.1, 5.7]], c);
             k.sheet([[-3.6, 0.1, 5.7], [-0.7, 0.1, 5.7], [-0.7, 2.0, 5.7], [-3.6, 2.1, 5.7]], c * 0.8);
-            k.prop("vintage_day_bed", -2.2, 5.1, 0.0, Scenery, Vec2::new(0.95, 0.4), 0.5);
+            k.prop("bed", -2.2, 5.1, 0.0, Scenery, Vec2::new(0.95, 0.4), 0.5);
             k.bones(-2.2, 4.0, 1.4, Pose::Lying);
-            k.prop("old_military_crate", -3.0, 3.6, 0.2, Container, Vec2::new(0.35, 0.25), 0.4);
-            k.prop("medical_box", -1.4, 3.9, 0.2, Scenery, NONE, 0.0);
-            k.deco("portable_generator", 0.6, 5.0, 0.6);
+            k.prop("military_crate", -3.0, 3.6, 0.2, Container, Vec2::new(0.35, 0.25), 0.4);
+            k.prop("med_kit", -1.4, 3.9, 0.2, Scenery, NONE, 0.0);
+            k.deco("generator", 0.6, 5.0, 0.6);
             k.item(Item::PistolAmmo, -3.2, 0.0, -3.2);
             k.item(Item::MedKit, -2.4, 0.0, 3.4);
             k.bones(-3.4, -3.1, 3.0, Pose::Sitting);
@@ -596,7 +595,7 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
             for (x, z) in [(0.7, 0.5), (-0.6, 0.6), (0.0, -0.8)] {
                 k.candle(x, z);
             }
-            k.prop("barrel_03", 1.0, -0.6, 0.0, PropKind::RadBarrel, Vec2::splat(0.32), 0.93);
+            k.prop("rad_barrel", 1.0, -0.6, 0.0, PropKind::RadBarrel, Vec2::splat(0.32), 0.93);
             let g = k.at.g(0.5, 1.2, 0.2);
             k.out.lights.push((g, srgb(0.6, 1.0, 0.25), 45_000.0));
             for i in 0..3 {
@@ -641,10 +640,10 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                     k.sheet([[x - 0.05, y - l - 0.05, z], [x + 0.1, y - l - 0.05, z], [x + 0.04, y - l + 0.08, z], [x, y - l + 0.08, z]], c);
                 }
             }
-            k.prop("barrel_01", 3.3, 0.8, 0.0, Scenery, Vec2::splat(0.28), 0.87);
-            k.prop("plastic_crate_02", 3.2, -0.3, 0.3, Scenery, NONE, 0.0);
+            k.prop("barrel", 3.3, 0.8, 0.0, Scenery, Vec2::splat(0.28), 0.87);
+            k.prop("plastic_crate", 3.2, -0.3, 0.3, Scenery, NONE, 0.0);
             k.item(Item::CannedFish, 3.2, 0.26, -0.3);
-            k.deco("wooden_bucket_01", -3.2, 0.6, 0.0);
+            k.deco("bucket", -3.2, 0.6, 0.0);
         }
         Containers => {
             let open = k.r.chance(0.6);
@@ -657,9 +656,9 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                 container(c, k.out, &mut k.r, 2.62, false);
             }
             if open {
-                k.prop("vintage_day_bed", -1.95, -1.6, 1.57, Scenery, Vec2::new(0.95, 0.4), 0.5);
-                k.prop("old_military_crate", -1.0, -2.4, 0.0, Container, Vec2::new(0.35, 0.25), 0.4);
-                k.prop("metal_tool_chest", -0.7, -0.9, -1.57, Container, Vec2::new(0.36, 0.18), 0.4);
+                k.prop("bed", -1.95, -1.6, 1.57, Scenery, Vec2::new(0.95, 0.4), 0.5);
+                k.prop("military_crate", -1.0, -2.4, 0.0, Container, Vec2::new(0.35, 0.25), 0.4);
+                k.prop("tool_chest", -0.7, -0.9, -1.57, Container, Vec2::new(0.36, 0.18), 0.4);
                 if k.r.chance(0.5) {
                     k.bones(-1.5, -0.4, 0.0, Pose::Sitting);
                     k.note(-1.1, 0.08, 0.3);
@@ -671,7 +670,7 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
             let a = if k.r.chance(0.12) { Auto::Truck } else { k.auto() };
             k.vehicle(0.0, 0.0, 0.0, a);
             if k.r.chance(0.3) {
-                k.prop("metal_tool_chest", 1.7, 1.0, 1.2, Container, Vec2::new(0.36, 0.18), 0.4);
+                k.prop("tool_chest", 1.7, 1.0, 1.2, Container, Vec2::new(0.36, 0.18), 0.4);
             }
             k.junk(2, 3.2);
         }
@@ -690,22 +689,22 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
             }
             let i = *k.r.pick(&[Item::MedKit, Item::PistolAmmo, Item::Camera, Item::CassettePlayer, Item::RubberDuck, Item::Rations]);
             k.item(i, -0.6, 0.0, 0.4);
-            k.lift("vintage_suitcase", 1.1, 0.34, -0.5, 0.8, Scenery, NONE, 0.0, 1.0);
+            k.deco("suitcase", 1.1, -0.5, 0.8);
             if k.r.chance(0.45) {
                 k.note(-0.5, 0.0, -0.3);
             }
         }
         Dump => {
             k.junk(13, 2.6);
-            k.prop("utility_box_01", 1.8, -1.6, 0.3, Scenery, Vec2::new(0.26, 0.2), 1.12);
+            k.prop("utility_box", 1.8, -1.6, 0.3, Scenery, Vec2::new(0.26, 0.2), 1.12);
             k.deco("hand_truck", -2.0, 0.6, 1.0);
             if k.r.chance(0.5) {
-                k.prop("television_01", 0.6, 1.8, 2.0, Scenery, NONE, 0.0);
+                k.prop("television", 0.6, 1.8, 2.0, Scenery, NONE, 0.0);
             }
             if k.r.chance(0.4) {
-                k.deco("wheelchair_01", -1.6, -1.8, 2.4);
+                k.deco("wheelchair", -1.6, -1.8, 2.4);
             }
-            k.prop("metal_trash_can", 0.0, 0.0, 0.4, Container, Vec2::new(0.31, 0.28), 0.9);
+            k.prop("bin", 0.0, 0.0, 0.4, Container, Vec2::new(0.31, 0.28), 0.9);
             let i = loot_item("workshop", &mut k.r);
             k.item(i, 1.2, 0.0, 0.8);
         }
@@ -782,9 +781,9 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                 k.sheet([[b, y - h, z], [b * 0.8, y - h, z + w], [0.0, y, z + w], [0.0, y, z]], c * 1.3);
                 z += w + k.r.range(0.1, 0.5);
             }
-            k.prop("wooden_bucket_01", 0.8, 0.6, 0.0, Scenery, NONE, 0.0);
-            k.prop("plastic_monobloc_chair_01", 1.5, -0.8, 1.0, Scenery, NONE, 0.0);
-            k.deco("plastic_crate_02", 0.9, 1.4, 0.4);
+            k.prop("bucket", 0.8, 0.6, 0.0, Scenery, NONE, 0.0);
+            k.prop("plastic_chair", 1.5, -0.8, 1.0, Scenery, NONE, 0.0);
+            k.deco("plastic_crate", 0.9, 1.4, 0.4);
         }
         Boat => {
             let c = *k.r.pick(&[Vec3::new(0.4, 0.4, 0.38), Vec3::new(0.08, 0.17, 0.3), Vec3::new(0.35, 0.08, 0.05)]);
@@ -796,9 +795,9 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                 k.prop("lifebuoy", 2.2, 1.0, 0.0, Scenery, NONE, 0.0);
             }
             if k.r.chance(0.4) {
-                k.lift("ocean_buoy", -2.6, 0.5, 1.4, 0.0, Scenery, Vec2::splat(0.4), 1.4, 1.0);
+                k.lift("buoy", -2.6, 0.5, 1.4, 0.0, Scenery, Vec2::splat(0.4), 1.4, 1.0);
             }
-            k.prop("plastic_crate_02", 1.9, -1.4, 0.4, Scenery, NONE, 0.0);
+            k.prop("plastic_crate", 1.9, -1.4, 0.4, Scenery, NONE, 0.0);
         }
     }
 }
@@ -864,8 +863,8 @@ pub fn clutter(c: IVec2, city: &City, blast: &Blast, cover: &Cover, out: &mut Bu
             }
             if r.chance(0.07) {
                 id += 1;
-                let m = *r.pick(&["trashbag", "plastic_jerrycan", "cardboard_box_01", "plastic_crate_02", "old_tyre", "cement_bag"]);
-                let h = if m == "old_tyre" { 0.3 } else if m == "cardboard_box_01" { 0.17 } else { 0.0 };
+                let m = *r.pick(&["trash_bag", "plastic_jerrycan", "cardboard_box", "plastic_crate", "tyre", "cement_bag"]);
+                let h = if m == "tyre" { 0.3 } else { 0.0 };
                 out.props.push(Prop { id, model: m, scale: 1.0, pos: up(p, y + h), yaw: r.range(0.0, 6.28), kind: Scenery, usage: String::new() });
             } else if r.chance(0.02) {
                 id += 1;
@@ -937,7 +936,7 @@ pub fn indoors(out: &mut Built, city: &City, r: &mut Rng, p: Vec3, id: u64, who:
         1 => {
             k.bones(0.0, 0.0, 0.0, Pose::Curled);
             k.bones(0.3, 0.35, 0.3, Pose::Curled);
-            k.lift("vintage_suitcase", 0.9, 0.34, 0.0, 0.5, Scenery, NONE, 0.0, 1.0);
+            k.deco("suitcase", 0.9, 0.0, 0.5);
         }
         2 => {
             // somebody camped here
@@ -946,10 +945,10 @@ pub fn indoors(out: &mut Built, city: &City, r: &mut Rng, p: Vec3, id: u64, who:
             let q = yaw(at.yaw);
             k.out.g(Mat::Paint).block(c, Vec3::new(0.38, 0.07, 0.9), q, Vec3::new(0.13, 0.12, 0.09));
             k.item(Item::CannedFish, 0.9, 0.0, 0.4);
-            k.deco("plastic_monobloc_chair_01", 1.1, -0.5, -1.2);
+            k.deco("plastic_chair", 1.1, -0.5, -1.2);
         }
         3 => {
-            k.deco("cardboard_box_01", 0.4, 0.2, 0.3);
+            k.deco("cardboard_box", 0.4, 0.2, 0.3);
             k.junk(4, 1.2);
         }
         4 => {
@@ -957,8 +956,8 @@ pub fn indoors(out: &mut Built, city: &City, r: &mut Rng, p: Vec3, id: u64, who:
             k.item(Item::PistolAmmo, 0.6, 0.0, 0.1);
         }
         _ => {
-            k.deco("spray_paint_bottles", 0.0, 0.0, 0.0);
-            k.deco("wooden_bucket_01", 0.6, 0.3, 0.0);
+            k.deco("spray_paint", 0.0, 0.0, 0.0);
+            k.deco("bucket", 0.6, 0.3, 0.0);
             k.note(0.3, 0.0, -0.4);
         }
     }

@@ -1,9 +1,10 @@
 //! Scripted play for automated checks. Set RVK_TEST to a `;`-separated script, e.g.
 //!   RVK_TEST="go 0 0 90 -5; shot out/a; key KeyE; wait 5; state"
 //! go X Z YAW PITCH (degrees) | at PLACE YAW PITCH [back metres] | scene KIND METRES [ANGLE] | fly Y | key/hold/release NAME | click
-//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | blind/see (3D rendering off/on, for fast logic checks) | shot PATH | state. The game exits at the end.
+//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | gallery METRES MODEL... | shot PATH | state. The game exits at the end.
 use crate::player::*;
 use crate::Game;
+use crate::npc::*;
 use crate::input::Key;
 use crate::prelude::*;
 use std::collections::VecDeque;
@@ -14,10 +15,13 @@ pub struct Script {
     wait: u32,
     fly: Option<f32>,
     held: Vec<Key>,
-    pub blind: bool,
+    /// Hide the weapon and the interface.
+    pub bare: bool,
 }
 pub enum Do {
     Nothing,
+    /// Leave the world as it is.
+    Still,
     Shot(String),
     Exit,
 }
@@ -121,7 +125,29 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
                 info!("TEST look: no {}", a[1]);
             }
         }
-        "blind" | "see" => s.blind = a[0] == "blind",
+        "gallery" => {
+            // gallery METRES NAME...: put models in a row, creatures as KIND:ACT:SECONDS:TURN
+            (chunks.props, *npcs) = (vec![], vec![]);
+            let (f, r) = (pl.look().with_y(0.0).normalize(), Vec3::Y.cross(-pl.look()).normalize());
+            let n = a.len() - 2;
+            for (i, name) in a[2..].iter().enumerate() {
+                let p = pl.pos + f * a[1].parse::<f32>().unwrap() + r * (i as f32 - (n as f32 - 1.0) / 2.0) * a[1].parse::<f32>().unwrap() * 0.42;
+                let p = p.with_y(city.ground(p.xz()));
+                let part: Vec<&str> = name.split(':').collect();
+                let g = |i: usize| part.get(i).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
+                let kinds = [Kind::Draugur, Kind::Fox, Kind::Raider, Kind::Robot, Kind::Ember, Kind::Haugbui, Kind::Survivor(Who::Sigrun), Kind::Survivor(Who::Bjarki), Kind::Survivor(Who::Una), Kind::Survivor(Who::Stella), Kind::Survivor(Who::Gunnar)];
+                let yaw = (-f.x).atan2(-f.z);
+                if let Some(k) = kinds.into_iter().find(|k| format!("{k:?}").contains(part[0])) {
+                    let act = [Act::Idle, Act::Walk, Act::Run, Act::Attack, Act::Die].into_iter().find(|x| part.get(1).is_some_and(|p| format!("{x:?}") == *p)).unwrap_or(Act::Idle);
+                    npcs.push(Npc::posed(k, p, yaw + g(3).to_radians(), act, g(2)));
+                } else {
+                    let at = p + Vec3::Y * g(2);
+                    chunks.props.push(crate::buildings::Prop { id: 1, model: Box::leak(part[0].to_string().into_boxed_str()), scale: 1.0, pos: at, yaw: yaw + g(1).to_radians(), kind: crate::buildings::PropKind::Scenery, usage: String::new() });
+                }
+            }
+            s.bare = true;
+            return Do::Still;
+        }
         "wait" => s.wait = f(1) as u32,
         "shot" => {
             s.wait = 1;

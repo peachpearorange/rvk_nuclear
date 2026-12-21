@@ -147,10 +147,17 @@ pub struct Npc {
     pub act: Act,
     /// Seconds into the act.
     clock: f32,
+    /// What it did before, to blend from.
+    was: (Act, f32),
 }
 impl Npc {
+    /// Standing at p, doing this.
+    pub fn posed(kind: Kind, pos: Vec3, yaw: f32, act: Act, clock: f32) -> Npc {
+        Npc { id: 0, kind, pos, hp: 100.0, alert: 0.0, home: Vec2::ZERO, wander: Vec2::ZERO, wait: 0.0, cooldown: 0.0, windup: 0.0, dodge: 0.0, stuck: 0.0, yaw, act, clock, was: (act, clock) }
+    }
     fn act(&mut self, a: Act) {
         if self.act != a {
+            self.was = (self.act, self.clock);
             (self.act, self.clock) = (a, 0.0);
         }
     }
@@ -310,7 +317,7 @@ pub fn spawn(g: &mut Game) {
         let st = s.kind.stats();
         let p = solids.push_out(s.at.xz(), s.at.y, st.height, st.radius, 0.5);
         let y = solids.floor(city, p, s.at.y + 1.0);
-        npcs.push(Npc { id: s.id, kind: s.kind, pos: up(p, y), hp: st.hp, alert: 0.0, home: p, wander: p, wait: 0.0, cooldown: 0.0, windup: 0.0, dodge: 0.0, stuck: 0.0, yaw: s.id as f32, act: Act::Idle, clock: s.id as f32 % 7.0 });
+        npcs.push(Npc { id: s.id, hp: st.hp, home: p, wander: p, ..Npc::posed(s.kind, up(p, y), s.id as f32, Act::Idle, s.id as f32 % 7.0) });
     }
 }
 
@@ -444,14 +451,14 @@ pub fn think(g: &mut Game) {
 }
 
 /// Draw everyone, each in the pose of the moment.
-pub fn show(g: &Game, s: &mut Scene, model: &mut dyn FnMut(&'static str) -> usize) {
+pub fn show(g: &Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, bool) -> usize) {
     let mut bones = vec![];
     for n in &g.npcs {
         bones.clear();
-        let name = creatures::pose(n.kind, n.act, n.clock, n.id, &mut bones);
+        let name = creatures::pose(n.kind, n.act, n.clock, n.was, n.kind.stats().speed, &mut bones);
         let at = Mat4::from_rotation_translation(Quat::from_rotation_y(n.yaw), n.pos);
         bones.iter_mut().for_each(|b| *b = at * *b);
         let h = n.kind.stats().height;
-        s.add(model(name), n.pos + Vec3::Y * h / 2.0, h, &bones, Vec3::ONE);
+        s.add(model(name, n.pos.distance(s.eye) > 14.0), n.pos + Vec3::Y * h / 2.0, h, &bones, Vec3::ONE);
     }
 }

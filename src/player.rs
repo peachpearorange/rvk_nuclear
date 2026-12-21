@@ -319,13 +319,13 @@ pub fn target(g: &mut Game) {
 }
 fn container_name(m: &str) -> &'static str {
     match m {
-        "metal_tool_chest" => "Tool Chest",
-        "old_military_crate" => "Military Crate",
-        "wooden_crate_01" => "Wooden Crate",
-        "metal_trash_can" => "Rubbish Bin",
-        "painted_wooden_cabinet" => "Cabinet",
-        "metal_office_desk" => "Desk",
-        "electric_stove" => "Stove",
+        "tool_chest" => "Tool Chest",
+        "military_crate" => "Military Crate",
+        "crate" => "Wooden Crate",
+        "bin" => "Rubbish Bin",
+        "cabinet" => "Cabinet",
+        "desk" => "Desk",
+        "stove" => "Stove",
         _ => "Container",
     }
 }
@@ -446,7 +446,7 @@ pub fn fight(g: &mut Game) {
 }
 
 /// Point the camera and draw what the player holds.
-pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str) -> usize) {
+pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, bool) -> usize, bare: bool) {
     let Game { pl, input, mode, beams, lamp_on, dt, .. } = g;
     s.eye = if pl.dead > 0.0 { pl.pos + Vec3::Y * 0.3 } else { pl.eye() };
     s.turn = Quat::from_euler(EulerRot::YXZ, pl.yaw, pl.pitch, if pl.dead > 0.0 { 1.3 } else { 0.0 });
@@ -454,7 +454,9 @@ pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str) -
     s.fov = if !zoom { 65f32 } else if pl.weapon == Item::Rifle { 22.0 } else { 42.0 }.to_radians();
     let swing = if pl.weapon == Item::Crowbar { pl.cooldown / 0.55 } else { 0.0 };
     let m = Mat4::from_rotation_translation(s.turn, s.eye) * hold(pl.weapon, swing, pl.reload);
-    s.add(model(pl.weapon.def().model), s.eye, 2.0, &[m], Vec3::ONE);
+    if !bare {
+        s.add(model(pl.weapon.def().model, false), s.eye, 2.0, &[m], Vec3::ONE);
+    }
     if input.just_pressed(Key::KeyF) && *mode == Mode::Play {
         *lamp_on = !*lamp_on;
     }
@@ -466,7 +468,7 @@ pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str) -
         let (d, w) = (b.b - b.a, if b.laser { 0.03 } else { 0.008 });
         let c = if b.laser { srgb(1.0, 0.08, 0.04) } else { srgb(1.0, 0.85, 0.5) };
         let m = Mat4::from_scale_rotation_translation(Vec3::new(w, w, d.length()), Quat::from_rotation_arc(Vec3::Z, d.normalize()), (b.a + b.b) / 2.0);
-        s.add(model("beam"), (b.a + b.b) / 2.0, d.length(), &[m], c);
+        s.add(model("beam", false), (b.a + b.b) / 2.0, d.length(), &[m], c);
     }
     beams.retain(|b| b.left > 0.0);
 }

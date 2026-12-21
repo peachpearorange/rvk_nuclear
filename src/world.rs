@@ -241,13 +241,13 @@ fn scatter(city: &City, blast: &Blast, cover: &Cover, church: &Church, chunks: &
                     let p = m + dir.perp() * (road.w / 2.0 - 1.2) * if r.chance(0.5) { 1.0 } else { -1.0 };
                     if free(p) && road.w > 5.0 {
                         n += 1;
-                        let (model, half, h) = if r.chance(0.4) { ("covered_car", Vec2::new(0.9, 2.2), 1.4) } else { *r.pick(&[("barrel_03", Vec2::splat(0.32), 0.93), ("trashbag", Vec2::splat(0.25), 0.3), ("old_tyre", Vec2::splat(0.3), 0.3), ("wooden_crate_01", Vec2::new(0.41, 0.21), 0.34)]) };
+                        let (model, half, h) = if r.chance(0.4) { ("covered_car", Vec2::new(0.9, 2.2), 1.4) } else { *r.pick(&[("rad_barrel", Vec2::splat(0.32), 0.93), ("trash_bag", Vec2::splat(0.25), 0.3), ("tyre", Vec2::splat(0.3), 0.3), ("crate", Vec2::new(0.41, 0.21), 0.34)]) };
                         let kind = match model {
-                            "barrel_03" => PropKind::RadBarrel,
-                            "wooden_crate_01" => PropKind::Container,
+                            "rad_barrel" => PropKind::RadBarrel,
+                            "crate" => PropKind::Container,
                             _ => PropKind::Scenery,
                         };
-                        let lift = if model == "covered_car" { 0.0 } else if model == "old_tyre" { 0.3 } else { 0.0 };
+                        let lift = if model == "covered_car" { 0.0 } else if model == "tyre" { 0.3 } else { 0.0 };
                         let prop = Prop { id: n, model, scale: 1.0, pos: up(p, city.ground(p) + lift), yaw: yaw + r.range(-0.25, 0.25), kind, usage: "workshop".into() };
                         put(chunks, p, Outdoor::Prop(prop, Some((half, h))));
                     }

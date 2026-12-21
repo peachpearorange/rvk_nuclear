@@ -33,6 +33,8 @@ struct Model {
 pub struct Rigged {
     pub geo: Geo,
     pub bone: Vec<[u8; 4]>,
+    /// Clay is meshed this many times coarser. At least 1.
+    pub detail: f32,
 }
 
 #[derive(Clone, Copy)]

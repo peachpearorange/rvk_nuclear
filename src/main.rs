@@ -16,6 +16,7 @@ mod notes;
 mod npc;
 mod player;
 mod quest;
+mod sculpt;
 mod sound;
 mod testdrive;
 mod ui;
@@ -110,20 +111,21 @@ impl Game {
         npc::think(self);
         player::fight(self);
     }
-    fn draw(&mut self, gfx: &mut Gfx, models: &mut models::Models, atlas: &mut Atlas, scale: f32) {
+    fn draw(&mut self, gfx: &mut Gfx, models: &mut models::Models, atlas: &mut Atlas, scale: f32, bare: bool) {
         let mut s = Scene { half: Vec2::from(self.city.half), ..default() };
-        let mut model = |n: &'static str| models.get(gfx, n);
-        player::camera(self, &mut s, &mut model);
+        let mut model = |n: &'static str, far: bool| models.get(gfx, n, far);
+        player::camera(self, &mut s, &mut model, bare);
         npc::show(self, &mut s, &mut model);
         for p in &self.chunks.props {
-            let m = model(p.model);
-            s.props.push((m, Mat4::from_scale_rotation_translation(Vec3::splat(p.scale), Quat::from_rotation_y(p.yaw), p.pos)));
+            let m = model(p.model, false);
+            let lie = if models::LYING.contains(&p.model) { Quat::from_rotation_x(std::f32::consts::FRAC_PI_2) } else { Quat::IDENTITY };
+            s.props.push((m, Mat4::from_scale_rotation_translation(Vec3::splat(p.scale), Quat::from_rotation_y(p.yaw) * lie, p.pos)));
         }
         let mut near: Vec<_> = self.chunks.lights().filter(|l| l.at.distance(s.eye) < 80.0).copied().collect();
         near.sort_by(|a, b| a.at.distance_squared(s.eye).total_cmp(&b.at.distance_squared(s.eye)));
         s.lights.extend(near.into_iter().take(MAX_LIGHTS - s.lights.len()));
         let (w, h) = gfx.size();
-        let ui = ui::draw(self, atlas, w, h, scale);
+        let ui = if bare { vec![] } else { ui::draw(self, atlas, w, h, scale) };
         gfx.render(&mut s, &ui, atlas);
     }
 }
@@ -166,7 +168,7 @@ impl App {
         let dt = self.last.elapsed().as_secs_f32();
         self.last = Instant::now();
         g.step(gfx, dt);
-        g.draw(gfx, &mut self.models, &mut self.atlas, window.scale_factor() as f32);
+        g.draw(gfx, &mut self.models, &mut self.atlas, window.scale_factor() as f32, false);
         g.input.end();
     }
 }
@@ -253,20 +255,22 @@ fn scripted(mut g: Game, script: &str) {
     loop {
         let todo = testdrive::run(&mut script, &mut g);
         let t = Instant::now();
-        g.step(&mut gfx, 0.05);
+        if !matches!(todo, testdrive::Do::Shot(_) | testdrive::Do::Still) {
+            g.step(&mut gfx, 0.05);
+        }
         worst = worst.max(t.elapsed().as_secs_f32());
         frames += 1;
         match todo {
             testdrive::Do::Exit => break,
             testdrive::Do::Shot(path) => {
-                g.draw(&mut gfx, &mut models, &mut atlas, 1.0);
+                g.draw(&mut gfx, &mut models, &mut atlas, 1.0, script.bare);
                 let p = gfx.read();
                 let mut e = png::Encoder::new(std::fs::File::create(&path).expect("screenshot"), p.w, p.h);
                 e.set_color(png::ColorType::Rgba);
                 e.write_header().unwrap().write_image_data(&p.rgba).unwrap();
             }
             // Only screenshots need drawing.
-            testdrive::Do::Nothing => {}
+            testdrive::Do::Nothing | testdrive::Do::Still => {}
         }
         g.input.end();
     }

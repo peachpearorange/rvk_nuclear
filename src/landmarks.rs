@@ -128,13 +128,13 @@ impl Church {
         }
         let prop = |id: u64, model, s: f32, t: f32, turn: f32, kind| Prop { id: (1 << 40) + id, model, scale: 1.0, pos: up(self.at(s, t), y), yaw: yaw + turn, kind, usage: "home".into() };
         out.props.extend([
-            prop(1, "tool_cart", 8.6, 38.0, 1.57, PropKind::Bench),
-            prop(2, "sofa_01", -8.9, 36.0, -1.57, PropKind::Scenery),
-            prop(3, "woodentable_01", 0.0, 51.0, 0.0, PropKind::Scenery),
-            prop(4, "barrel_01", 2.6, 44.0, 0.0, PropKind::Scenery),
-            prop(5, "painted_wooden_cabinet", 9.0, 46.0, 1.57, PropKind::Container),
-            prop(6, "old_military_crate", -8.6, 42.0, -1.57, PropKind::Container),
-            prop(7, "armchair_01", -6.0, 47.0, -2.2, PropKind::Scenery),
+            prop(1, "workbench", 8.6, 38.0, 1.57, PropKind::Bench),
+            prop(2, "sofa", -8.9, 36.0, -1.57, PropKind::Scenery),
+            prop(3, "table", 0.0, 51.0, 0.0, PropKind::Scenery),
+            prop(4, "barrel", 2.6, 44.0, 0.0, PropKind::Scenery),
+            prop(5, "cabinet", 9.0, 46.0, 1.57, PropKind::Container),
+            prop(6, "military_crate", -8.6, 42.0, -1.57, PropKind::Container),
+            prop(7, "armchair", -6.0, 47.0, -2.2, PropKind::Scenery),
         ]);
     }
 }
@@ -272,10 +272,9 @@ impl Sites {
             let e = if nose { l } else { -l };
             out.shapes.push(Shape::Wall { a: at.xz(-R, e * 0.8), b: at.xz(R, e * 0.8), y0: y - 3.0, y1: y + 1.4 });
             out.shapes.push(Shape::Tile { p: [(-1.7, -l), (1.7, -l), (1.7, l), (-1.7, l)].map(|(a, b)| at.xz(a, b)).to_vec(), c: y - 0.8, g: Vec2::ZERO });
-            for (sx, z, model) in [(0.0, e * 0.7, "old_military_crate"), (0.1, e * 0.45, "vintage_suitcase")] {
+            for (sx, z, model) in [(0.0, e * 0.7, "military_crate"), (0.1, e * 0.45, "suitcase")] {
                 id += 1;
-                let lift = if model == "vintage_suitcase" { 0.34 } else { 0.0 };
-                out.props.push(Prop { id, model, scale: 1.0, pos: x.at(sx, -0.8 + lift, z), yaw: turn, kind: PropKind::Container, usage: "hotel".into() });
+                out.props.push(Prop { id, model, scale: 1.0, pos: x.at(sx, -0.8, z), yaw: turn, kind: PropKind::Container, usage: "hotel".into() });
             }
             if !nose {
                 // wings and tail
@@ -351,13 +350,13 @@ impl Sites {
         out.lights.push((fire + Vec3::Y * 0.8, srgb(1.0, 0.55, 0.22), 70_000.0));
         let mut id = (1u64 << 40) + 600;
         for (model, dx, dz, yaw, kind, lift) in [
-            ("stone_fire_pit", 0.0, 0.0, 0.0, PropKind::Scenery, 0.12),
-            ("plastic_monobloc_chair_01", 1.5, 0.4, -1.8, PropKind::Scenery, 0.0),
-            ("plastic_monobloc_chair_01", 0.2, 1.6, 3.0, PropKind::Scenery, 0.0),
-            ("wooden_crate_01", -1.6, 0.8, 0.4, PropKind::Container, 0.0),
-            ("tool_cart", 3.4, -1.2, 0.4, PropKind::Bench, 0.0),
+            ("fire_pit", 0.0, 0.0, 0.0, PropKind::Scenery, 0.12),
+            ("plastic_chair", 1.5, 0.4, -1.8, PropKind::Scenery, 0.0),
+            ("plastic_chair", 0.2, 1.6, 3.0, PropKind::Scenery, 0.0),
+            ("crate", -1.6, 0.8, 0.4, PropKind::Container, 0.0),
+            ("workbench", 3.4, -1.2, 0.4, PropKind::Bench, 0.0),
             ("lifebuoy", 3.4, 2.0, 0.6, PropKind::Scenery, 0.46),
-            ("barrel_01", -2.4, 2.4, 0.0, PropKind::Scenery, 0.0),
+            ("barrel", -2.4, 2.4, 0.0, PropKind::Scenery, 0.0),
         ] {
             id += 1;
             let p = f + Vec2::new(dx, dz);

@@ -105,7 +105,7 @@ impl Plugin for WorldPlugin {
         city.index_buildings();
         app.add_plugins(MaterialPlugin::<GroundMat>::default())
             .insert_resource(ClearColor(FOG))
-            .insert_resource(GlobalAmbientLight { color: Color::srgb(0.75, 0.8, 0.8), brightness: 420.0, ..default() })
+            .insert_resource(GlobalAmbientLight { color: Color::srgb(0.75, 0.8, 0.8), brightness: 650.0, ..default() })
             .insert_resource(DirectionalLightShadowMap { size: 2048 })
             .insert_resource(blast)
             .insert_resource(city)

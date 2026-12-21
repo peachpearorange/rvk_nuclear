@@ -87,4 +87,13 @@ for m in g["materials"]:
     c = m["pbrMetallicRoughness"].get("baseColorFactor", [1, 1, 1, 1]); print(m["name"], [round(x, 2) for x in c])
     y = sum(c[:3]) / 3
     m["pbrMetallicRoughness"].update(baseColorFactor=[y * .5 + .04, y * .52 + .04, y * .42 + .03, 1] if y > .1 else [.02, .02, .02, 1], metallicFactor=.5, roughnessFactor=.6)
+# The hands' skin weights add up to more than 1. three.js normalises on load, Bevy does not.
+for m in g["meshes"]:
+    for p in m["primitives"]:
+        if "WEIGHTS_0" in p["attributes"]:
+            a = g["accessors"][p["attributes"]["WEIGHTS_0"]]; v = g["bufferViews"][a["bufferView"]]
+            o = v.get("byteOffset", 0) + a.get("byteOffset", 0); stride = v.get("byteStride", 16)
+            for k in range(a["count"]):
+                w = np.frombuffer(bytes(blob[o + k * stride:o + k * stride + 16]), "<f4")
+                blob[o + k * stride:o + k * stride + 16] = (w / w.sum()).astype("<f4").tobytes()
 save(g, blob, "robot.glb")

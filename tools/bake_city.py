@@ -101,15 +101,11 @@ raw = [(p, t) for p, t in polys(isb) if world.buffer(-12).contains(p) and p.area
 H, W = dsm.shape
 seaR = raster([sea], DHX, DHY, DSTEP, W, H)
 datum = float(np.median(dsm[seaR])); dsm = dsm - datum; print("sea datum", datum)
-mask = ndimage.binary_dilation(raster([p for p, _ in raw], DHX, DHY, DSTEP, W, H), iterations=3)
-low = ndimage.percentile_filter(dsm, 15, size=13)
-valid = ~mask & (dsm - low < 2.5)
-# normalised convolution, coarse to fine, fills the masked footprints
-ground = np.full_like(dsm, np.nan)
-for s in (5, 10, 20, 45):
-    wgt = ndimage.gaussian_filter(valid.astype("f4"), s); z = ndimage.gaussian_filter(np.where(valid, dsm, 0), s) / np.maximum(wgt, 1e-6)
-    ground = np.where(np.isnan(ground) & (wgt > .12), z, ground)
-ground = ndimage.gaussian_filter(np.nan_to_num(ground), 2)
+# Roofs blur outwards into streets and yards, so masking footprints is not enough: take the low
+# envelope over ~90 m, then smooth. Real slopes survive, rooftops do not.
+low = ndimage.percentile_filter(dsm[::3, ::3], 12, size=15)
+low = ndimage.gaussian_filter(low, 2.5)
+ground = ndimage.zoom(low, (H / low.shape[0], W / low.shape[1]), order=1)
 def at(arr, x, y): return ndimage.map_coordinates(arr, [(np.asarray(y) + DHY) / DSTEP, (np.asarray(x) + DHX) / DSTEP], order=1)
 
 gx, gy = np.arange(-HX, HX + 1, STEP), np.arange(-HY, HY + 1, STEP); GX, GY = np.meshgrid(gx, gy)

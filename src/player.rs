@@ -97,6 +97,9 @@ impl Log {
 
 #[derive(Component)]
 struct ViewModel(Item);
+/// The handheld's light, on F.
+#[derive(Component)]
+struct Lamp;
 #[derive(Component)]
 pub struct Tracer(pub f32);
 #[derive(Resource)]
@@ -142,7 +145,7 @@ impl Plugin for PlayerPlugin {
         .init_resource::<Target>()
         .init_resource::<Log>()
         .add_systems(Startup, setup)
-        .add_systems(Update, (cursor, walk, radiation, health, target, interact, fight, camera, tracers).chain());
+        .add_systems(Update, (cursor, walk, radiation, health, target, interact, fight, camera, tracers, lamp).chain());
     }
 }
 
@@ -155,12 +158,13 @@ fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<A
         ColorGrading { global: ColorGradingGlobal { temperature: 0.02, tint: -0.03, post_saturation: 0.85, ..default() }, ..default() },
         Transform::default(),
         Visibility::default(),
-    ));
-    let glow = |c: LinearRgba| StandardMaterial { base_color: Color::BLACK, emissive: c, unlit: false, fog_enabled: false, ..default() };
+    ))
+    .with_child((PointLight { color: Color::srgb(0.75, 1.0, 0.8), intensity: 250_000.0, range: 22.0, ..default() }, Visibility::Hidden, Lamp));
+    let glow = |c: Color| StandardMaterial { base_color: c, unlit: true, fog_enabled: false, ..default() };
     cmd.insert_resource(Fx {
         beam: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
-        bullet: mats.add(glow(LinearRgba::rgb(900.0, 700.0, 300.0))),
-        laser: mats.add(glow(LinearRgba::rgb(4000.0, 200.0, 100.0))),
+        bullet: mats.add(glow(Color::srgb(1.0, 0.85, 0.5))),
+        laser: mats.add(glow(Color::srgb(1.0, 0.08, 0.04))),
     });
     log.say("Thirty-one years under Landakot. The air scrubbers are dead. Time to go.");
     log.say("Someone lights a fire in Hallgrímskirkja every night. Follow the tower.");
@@ -524,6 +528,11 @@ fn hold(w: Item, swing: f32, reload: f32) -> Transform {
     }
 }
 
+fn lamp(keys: Res<ButtonInput<KeyCode>>, mode: Res<Mode>, mut v: Single<&mut Visibility, With<Lamp>>) {
+    if keys.just_pressed(KeyCode::KeyF) && *mode == Mode::Play {
+        v.toggle_inherited_hidden();
+    }
+}
 fn tracers(mut cmd: Commands, mut q: Query<(Entity, &mut Tracer)>, time: Res<Time>) {
     for (e, mut t) in &mut q {
         t.0 -= time.delta_secs();

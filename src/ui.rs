@@ -68,7 +68,8 @@ fn setup(mut cmd: Commands, assets: Res<AssetServer>, mut images: ResMut<Assets<
     let map_w = MAP_H * city.half[0] / city.half[1];
     cmd.spawn((
         Node { width: percent(100), height: percent(100), position_type: PositionType::Absolute, justify_content: JustifyContent::Center, align_items: AlignItems::Center, display: Display::None, ..default() },
-        BackgroundColor(Color::srgba(0.0, 0.03, 0.015, 0.985)),
+        BackgroundColor(Color::srgb(0.0, 0.03, 0.015)),
+        GlobalZIndex(1),
         Slot::Panel,
     ))
     .with_children(|p| {

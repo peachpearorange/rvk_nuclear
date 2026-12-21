@@ -21,7 +21,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let p = in.world_position.xz;
     let m = textureSample(mask, mask_s, (p + half_size.xy) / (2.0 * half_size.xy)).rgb;
     let r = textureSample(road, tile_s, p / 5.0).rgb;
-    let c = textureSample(paved, tile_s, p / 4.0).rgb;
+    let cs = textureSample(paved, tile_s, p / 4.0).rgb;
+    let c = mix(cs, vec3(dot(cs, vec3(0.333))), 0.6);
     // Volcanic soil: greyer and darker than the source photo.
     let gs = textureSample(soil, tile_s, p / 4.0).rgb;
     let g = mix(gs, vec3(dot(gs, vec3(0.333))), 0.55) * 0.8;

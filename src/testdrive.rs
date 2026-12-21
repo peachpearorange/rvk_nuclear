@@ -1,7 +1,7 @@
 //! Scripted play for automated checks. Set RVK_TEST to a `;`-separated script, e.g.
 //!   RVK_TEST="go 0 0 90 -5; shot out/a; key KeyE; wait 5; state"
 //! go X Z YAW PITCH (degrees) | at PLACE YAW PITCH [back metres] | fly Y | key/hold/release NAME | click
-//! | face KIND | look item|box|bench|person | wait FRAMES | blind/see (3D rendering off/on, for fast logic checks) | shot PATH | state. The game exits at the end.
+//! | face KIND [metres: go there first] | look item|box|bench|person | wait FRAMES | blind/see (3D rendering off/on, for fast logic checks) | shot PATH | state. The game exits at the end.
 use crate::city::*;
 use crate::npc::*;
 use crate::player::*;
@@ -92,6 +92,10 @@ fn run(mut s: ResMut<Script>, mut keys: ResMut<ButtonInput<KeyCode>>, mut mouse:
             let n = npcs.iter().filter(|(n, _)| format!("{:?}", n.kind).starts_with(a[1])).min_by(|x, y| x.1.translation.distance(pl.pos).total_cmp(&y.1.translation.distance(pl.pos)));
             match n {
                 Some((n, t)) => {
+                    if a.len() > 2 {
+                        let at = t.translation + t.rotation * Vec3::Z * f(2);
+                        pl.pos = Vec3::new(at.x, solids.floor(&city, at.xz(), at.y + 1.0) + 0.1, at.z);
+                    }
                     aim(&mut pl, t.translation + Vec3::Y * if n.hp > 0.0 { 1.2 } else { 0.3 });
                     info!("TEST face {:?} hp {} at {:.1} m", n.kind, n.hp, t.translation.distance(pl.pos));
                 }
@@ -124,14 +128,14 @@ fn run(mut s: ResMut<Script>, mut keys: ResMut<ButtonInput<KeyCode>>, mut mouse:
 
 #[derive(serde::Deserialize)]
 enum KeyName {
-    KeyW, KeyA, KeyS, KeyD, KeyE, KeyR, KeyX, KeyM, Tab, Space, ShiftLeft, Digit1, Digit2, Digit3, Escape,
+    KeyW, KeyA, KeyS, KeyD, KeyE, KeyR, KeyX, KeyM, KeyF, Tab, Space, ShiftLeft, Digit1, Digit2, Digit3, Escape,
 }
 impl KeyName {
     fn code(&self) -> KeyCode {
         use KeyName::*;
         match self {
             KeyW => KeyCode::KeyW, KeyA => KeyCode::KeyA, KeyS => KeyCode::KeyS, KeyD => KeyCode::KeyD, KeyE => KeyCode::KeyE,
-            KeyR => KeyCode::KeyR, KeyX => KeyCode::KeyX, KeyM => KeyCode::KeyM, Tab => KeyCode::Tab, Space => KeyCode::Space,
+            KeyR => KeyCode::KeyR, KeyX => KeyCode::KeyX, KeyM => KeyCode::KeyM, KeyF => KeyCode::KeyF, Tab => KeyCode::Tab, Space => KeyCode::Space,
             ShiftLeft => KeyCode::ShiftLeft, Digit1 => KeyCode::Digit1, Digit2 => KeyCode::Digit2, Digit3 => KeyCode::Digit3, Escape => KeyCode::Escape,
         }
     }

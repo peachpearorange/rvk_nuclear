@@ -340,7 +340,10 @@ impl<'a> Plan<'a> {
         }
         let is_stair = |i: i32, j: i32| stairs.is_some_and(|(a, b)| j == b && (i == a || i == a + 1));
         // Is there a floor here at this level? (level 0 = ground, `levels` = roof)
-        let has = |s: i32, i: i32, j: i32| s == 0 || self.standing(self.cell_mid(i, j, CELL)) * self.full >= s as f32 * STOREY - if s == levels { 0.2 } else { 0.7 };
+        let intact = |s: i32, i: i32, j: i32| s == 0 || self.standing(self.cell_mid(i, j, CELL)) * self.full >= s as f32 * STOREY - if s == levels { 0.2 } else { 0.7 };
+
+        // A slab needs neighbours to hang on to, or it would float.
+        let has = |s: i32, i: i32, j: i32| intact(s, i, j) && (s == 0 || [(0, -1), (1, 0), (0, 1), (-1, 0)].iter().filter(|(a, b)| intact(s, i + a, j + b)).count() > 2);
 
         // ---- walls
         for (ei, e) in self.edges.iter().enumerate() {

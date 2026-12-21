@@ -5,15 +5,13 @@
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
     forward_io::{VertexOutput, FragmentOutput},
     mesh_view_bindings::view,
+    pbr_bindings::{base_color_texture as road, emissive_texture as paved, metallic_roughness_texture as soil},
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var mask: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var mask_s: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(102) var road: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var tile_s: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(104) var paved: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(105) var soil: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(106) var rubble: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(102) var rubble: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(107) var<uniform> half_size: vec4<f32>;
 
 fn hash2(p: vec2<f32>) -> vec2<f32> {

@@ -31,12 +31,6 @@ pub struct Ground {
     mask: Handle<Image>,
     #[texture(102)]
     #[sampler(103)]
-    road: Handle<Image>,
-    #[texture(104)]
-    paved: Handle<Image>,
-    #[texture(105)]
-    soil: Handle<Image>,
-    #[texture(106)]
     rubble: Handle<Image>,
     #[uniform(107)]
     half: Vec4,
@@ -224,12 +218,18 @@ fn setup(
     // ---- terrain
     let half = Vec2::from(city.half);
     let ground = grounds.add(GroundMat {
-        base: StandardMaterial { perceptual_roughness: 0.95, reflectance: 0.2, ..default() },
+        // Browsers allow 16 textures and Bevy uses 13, so the shader reads road, paving and soil from slots the ground
+        // has no other use for. Emissive and metallic are zero, and the shader sets colour and roughness itself.
+        base: StandardMaterial {
+            perceptual_roughness: 0.95,
+            reflectance: 0.2,
+            base_color_texture: Some(tex("road_col", true)),
+            emissive_texture: Some(tex("asphalt_col", true)),
+            metallic_roughness_texture: Some(tex("ground_col", true)),
+            ..default()
+        },
         extension: Ground {
             mask: images.add(cover.img.clone()),
-            road: tex("road_col", true),
-            paved: tex("asphalt_col", true),
-            soil: tex("ground_col", true),
             rubble: tex("rubble_col", true),
             half: half.extend(0.0).extend(0.0),
         },

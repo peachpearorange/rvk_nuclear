@@ -243,7 +243,7 @@ pub fn discover(g: &mut Game) {
             if n == crate::stories::THIRD {
                 g.pl.marks.insert(Mark::Beside);
             }
-            g.log.say(format!("FUNDIÐ: {}. +{} reynsla", n.to_uppercase(), perks::PLACE));
+            g.log.say(format!("FUNDIÐ: {}. +{} reynsla", n.to_uppercase(), g.pl.worth(perks::PLACE)));
             g.pl.learn(perks::PLACE, &mut g.log);
         }
     }
@@ -279,7 +279,7 @@ fn rows(mode: Mode, tab: usize, pl: &Player, talk: (Quest, Machine)) -> Vec<Stri
                     _ if *i == Item::ArmourPlate => format!("VÖRN {:.0}%{}", pl.plate() * 100.0 * (*n).min(3) as f32, if pl.worn { "  [Á ÞÉR]" } else { "" }),
                     _ => String::new(),
                 };
-                format!("{:<28}{:>5}  {info}", count(i, n), format!("{:.1}", d.weight * *n as f32).replace('.', ","))
+                format!("{:<28}{:>5}  {info}", count(i, n), format!("{:.1}", pl.heft(*i) * *n as f32).replace('.', ","))
             })
             .collect(),
         Mode::Craft => std::iter::once("TAKA ALLT DRASL Í SUNDUR".to_string())
@@ -691,6 +691,9 @@ fn hud(g: &Game, u: &mut Ui) {
         u.text(w / 2.0, h * 0.42, 40.0, 0.5, "DAUÐINN SÓTTI ÞIG");
     } else if free {
         u.rect(w / 2.0 - 2.5, h / 2.0 - 2.5, 5.0, 5.0, GREEN);
+        if let Some((hp, all)) = g.target.health {
+            u.text(w / 2.0, 60.0, 23.0, 0.5, &format!("LÍF {:.0}/{all:.0}", hp.ceil()));
+        }
         if pl.sneak {
             let seen = g.npcs.iter().any(|n| n.hp > 0.0 && n.alert > 0.0 && !matches!(n.kind, Kind::Survivor(_)) && !pl.friends(n.kind));
             u.text(w / 2.0, 32.0, 23.0, 0.5, if seen { "[SÉST]" } else { "[Í FELUM]" });
@@ -783,7 +786,7 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
     }
     let (x, w) = (x + 26.0, w - 52.0);
     let title = match mode {
-        Mode::Items => format!("[HLUTIR]  KORT  HÆFILEIKAR   ÞYNGD {:.0}/{:.0}   LÍF {:.0}/{:.0}   RAD {:.0}", pl.bag.weight(), pl.carry(), pl.hp, pl.max_hp(), pl.rads) + &if pl.armour() > 0.0 { format!("   VÖRN {:.0}%", pl.armour() * 100.0) } else { String::new() },
+        Mode::Items => format!("[HLUTIR]  KORT  HÆFILEIKAR   ÞYNGD {:.0}/{:.0}   LÍF {:.0}/{:.0}   RAD {:.0}", pl.load(), pl.carry(), pl.hp, pl.max_hp(), pl.rads) + &if pl.armour() > 0.0 { format!("   VÖRN {:.0}%", pl.armour() * 100.0) } else { String::new() },
         Mode::Map if crate::stories::drift(g).length() > 5.0 => " HLUTIR  [KORT]  HÆFILEIKAR   GULT: þú   SEGULTRUFLUN".into(),
         Mode::Map => " HLUTIR  [KORT]  HÆFILEIKAR   GULT: þú   RAUTT: markmið".into(),
         Mode::Perks => {

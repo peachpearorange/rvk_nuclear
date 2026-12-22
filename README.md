@@ -42,7 +42,7 @@ You are slower, and seen at half the distance, or an eighth from behind. The fir
 
 Killing things, finding named places and finishing quests give experience. Every level gives one perk to choose, on the P page. There are no skills or attributes besides.
 You can do most things from the start, but making grenades, rifles and armour plates takes a perk. Perks make you better at it or let you do more: climb higher, take junk apart anywhere, switch off robots, walk past foxes.
-Some have several levels and some need others first. All 27 are in one table in `src/perks.rs`, with what they do to numbers right below it.
+Some have several levels and some need others first. All 37 are in one table in `src/perks.rs`, with what they do to numbers right below it.
 
 ## Who is out there
 

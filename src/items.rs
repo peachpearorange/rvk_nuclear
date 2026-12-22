@@ -145,9 +145,6 @@ impl Bag {
         }
         true
     }
-    pub fn weight(&self) -> f32 {
-        self.0.iter().map(|(i, n)| i.def().weight * *n as f32).sum()
-    }
     /// Break one kind of junk, or all of it, down into components, with this many extra of each. Returns what came out.
     pub fn scrap(&mut self, only: Option<Item>, extra: u32) -> Bag {
         let mut got = Bag::default();

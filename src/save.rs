@@ -1,6 +1,7 @@
 //! One saved game, written by sleeping in a bed: a file in the home folder, or the browser's storage.
 use crate::Game;
 use crate::items::{Bag, Item};
+use crate::effects::ANOMALY;
 use crate::npc::{Kind, Who};
 use crate::perks::Perk;
 use crate::player::{Mode, OPENING};
@@ -62,6 +63,7 @@ pub fn load(g: &mut Game, s: Save) {
     (pl.bag, pl.weapon, pl.worn, pl.clip, pl.reload, pl.cooldown) = (s.bag, s.weapon, s.worn, s.clip, 0.0, 0.0);
     (g.quest, g.boxes, g.found, g.chunks.taken) = (s.quest, s.boxes, s.found, s.taken);
     (g.machine, g.rig) = (s.machine, Default::default());
+    pl.burst = s.hp <= ANOMALY;
     g.hurt = (s.hp, 0.0);
     // Everyone else comes back to where they live, except the dead.
     g.npcs.clear();

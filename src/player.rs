@@ -27,6 +27,8 @@ pub struct Player {
     pub vy: f32,
     pub grounded: bool,
     pub sneak: bool,
+    /// Health is so low that `Perk::Anomaly` has gone off.
+    pub burst: bool,
     pub yaw: f32,
     pub pitch: f32,
     pub hp: f32,
@@ -136,7 +138,7 @@ impl Player {
         bag.add(i, n);
     }
         Player {
-            pos, vy: 0.0, grounded: true, sneak: false, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(), xp: 0, perks: default(),
+            pos, vy: 0.0, grounded: true, sneak: false, burst: false, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(), xp: 0, perks: default(),
             weapon: Item::Pistol, worn: false, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
         }
     }
@@ -176,6 +178,8 @@ pub struct Target {
     /// Id of the container or body looked at.
     pub loot: Option<u64>,
     pub what: Option<Hovered>,
+    /// Health of the enemy aimed at, and what it began with, for those who can tell.
+    pub health: Option<(f32, f32)>,
 }
 #[derive(Clone)]
 pub enum Hovered {
@@ -298,7 +302,8 @@ pub fn walk(g: &mut Game) {
         }
     }
     let wet = city.water(pl.pos.xz()).is_some_and(|w| pl.pos.y < w - 0.6);
-    let speed = if run { 6.8 } else if pl.sneak && pl.perk(Perk::Quiet) < 3 { 2.1 } else { 4.2 } * if wet && pl.perk(Perk::Seal) == 0 { 0.5 } else { 1.0 } * if pl.bag.weight() > pl.carry() { 0.45 } else { 1.0 };
+    let speed = if run { 6.8 } else if pl.sneak && pl.perk(Perk::Quiet) < 3 { 2.1 } else { 4.2 } * if wet && pl.perk(Perk::Seal) == 0 { 0.5 } else { 1.0 } * if pl.load() > pl.carry() { 0.45 } else { 1.0 };
+    let speed = speed * if pl.perk(Perk::Light) > 0 && !pl.worn { 1.1 } else { 1.0 };
     // Slower uphill.
     let dir = dir.normalize_or_zero();
     let rise = if pl.grounded { ((solids.floor(city, pl.pos.xz() + dir * 0.5, pl.pos.y + 0.6) - pl.pos.y) / 0.5).clamp(0.0, 1.0) } else { 0.0 };
@@ -468,6 +473,10 @@ pub fn target(g: &mut Game) {
         return;
     }
     let (o, d) = (pl.eye(), pl.look());
+    if pl.perk(Perk::Anatomy) > 0 {
+        let hit = npcs.iter().filter(|n| n.hp > 0.0 && n.act != Act::Sleep && !matches!(n.kind, Kind::Survivor(_))).filter_map(|n| Some((n.kind.ray(n.pos, o, d, 0.0)?.0, n))).min_by(|a, b| a.0.total_cmp(&b.0));
+        target.health = hit.filter(|(t, _)| *t < 100.0 && solids.ray(city, o, d, *t).is_none()).map(|(_, n)| (n.hp, n.kind.stats().hp));
+    }
     let mut best = f32::MAX;
     let mut test = |c: Vec3, r: f32, reach: f32| {
         let along = (c - o).dot(d);
@@ -532,6 +541,9 @@ fn container_name(m: &str) -> &'static str {
 
 pub fn interact(g: &mut Game) {
     if g.mode == Mode::Play && g.input.just_pressed(Key::KeyE) && let Some(Hovered::Prop(bed)) = g.target.what.clone() && bed.kind == PropKind::Bed {
+        if g.pl.perk(Perk::Beauty) > 0 {
+            g.pl.rads = 0.0;
+        }
         let ok = crate::save::save(g);
         g.pl.blink = BLINK;
         g.log.say(if ok { "Þú sefur. Leikurinn er vistaður." } else { "Þú sefur, en ekki tókst að vista leikinn." });
@@ -657,7 +669,7 @@ pub fn fight(g: &mut Game) {
         }
     }
     if keys.just_pressed(Key::KeyG) && pl.cooldown == 0.0 && pl.bag.take(Item::Grenade, 1) {
-        fx.throw(pl.eye() + pl.look() * 0.4, pl.look() * 14.0 + Vec3::Y * 2.5);
+        fx.throw(pl.eye() + pl.look() * 0.4, pl.look() * pl.throw() + Vec3::Y * 2.5);
         snd.play(Sound::Swing, 0.4);
         pl.cooldown = 0.7;
     }
@@ -702,7 +714,7 @@ pub fn fight(g: &mut Game) {
     } else {
         snd.play(Sound::Swing, 0.4);
     }
-    pl.cooldown = w.delay;
+    pl.cooldown = pl.pace(&w);
     let (o, mut d) = (pl.eye(), pl.look());
     let t = *t;
     let spread = w.spread * if keys.button[1] { 0.35 } else { 1.0 };
@@ -736,7 +748,7 @@ pub fn fight(g: &mut Game) {
             if sly > 1.0 {
                 log.say(format!("Laumuárás: skaði × {sly}").replace('.', ","));
             }
-            n.hurt(pl.damage(&w) * sly * if head { 2.0 + pl.perk(Perk::Headshot) as f32 } else { 1.0 });
+            n.hurt(pl.damage(&w) * sly * pl.against(n.kind) * if head { 2.0 + pl.perk(Perk::Headshot) as f32 } else { 1.0 });
             snd.play(Sound::Hit, 0.6);
             if n.kind == Kind::Robot && w.ammo.is_none() {
                 snd.play(Sound::Clang, 0.4);
@@ -779,7 +791,7 @@ pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, b
     s.fov = if !zoom { 65f32 } else if pl.weapon == Item::Rifle { 22.0 } else { 42.0 }.to_radians();
     // The gun makes way for the console.
     low += pad.raised() + pl.low;
-    let swing = if pl.weapon == Item::Crowbar { pl.cooldown / 0.55 } else { 0.0 };
+    let swing = if pl.weapon == Item::Crowbar { pl.cooldown / pl.pace(&pl.weapon.weapon().unwrap()) } else { 0.0 };
     let m = Mat4::from_rotation_translation(s.turn, s.eye) * Mat4::from_translation(Vec3::Y * (pl.bob() * 0.3 - low * 0.6)) * hold(pl.weapon, swing, pl.reload, pl.kick);
     if !bare && pl.low < 1.0 {
         s.add(model(pl.weapon.def().model, false), s.eye, 2.0, &[m], Vec3::ONE);

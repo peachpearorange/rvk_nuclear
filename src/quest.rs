@@ -272,7 +272,7 @@ pub fn line(who: Who, node: u32, q: Quest, m: Machine, marks: &Marks, bag: &Bag)
 /// The fifth record can be settled twice, but counts once.
 fn record(pl: &mut Player, log: &mut Log, first: bool) {
     if first {
-        log.say(format!("VERKEFNI LOKIÐ: Fimmta platan. +{QUEST} reynsla"));
+        log.say(format!("VERKEFNI LOKIÐ: Fimmta platan. +{} reynsla", pl.worth(QUEST)));
         pl.learn(QUEST, log);
     }
 }
@@ -293,7 +293,7 @@ pub fn choose(act: Act, who: Who, q: &mut Quest, m: &mut Machine, rig: &mut Rig,
                 log.say(format!("Bætt við: {} ({n})", i.def().name));
             }
             *q = Quest::Done;
-            log.say(format!("VERKEFNI LOKIÐ: Heitt vatn. +{QUEST} reynsla"));
+            log.say(format!("VERKEFNI LOKIÐ: Heitt vatn. +{} reynsla", pl.worth(QUEST)));
             pl.learn(QUEST, log);
             return Mode::Talk(who, 0);
         }
@@ -310,7 +310,7 @@ pub fn choose(act: Act, who: Who, q: &mut Quest, m: &mut Machine, rig: &mut Rig,
             PARTS.iter().for_each(|(i, _)| _ = pl.bag.take(*i, 1));
             *m = Machine::Gone;
             rig.t = Some(0.0);
-            log.say(format!("VERKEFNI LOKIÐ: Morguninn áður. +{QUEST} reynsla"));
+            log.say(format!("VERKEFNI LOKIÐ: Morguninn áður. +{} reynsla", pl.worth(QUEST)));
             pl.learn(QUEST, log);
             log.say("Ísleifur: Farðu frá. Lengra. Og takk.");
         }

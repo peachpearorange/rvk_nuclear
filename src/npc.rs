@@ -73,7 +73,7 @@ pub enum Kind {
     Survivor(Who),
 }
 pub struct Stats {
-    hp: f32,
+    pub hp: f32,
     damage: f32,
     pub speed: f32,
     sight: f32,

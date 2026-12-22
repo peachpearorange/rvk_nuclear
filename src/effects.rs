@@ -166,6 +166,8 @@ impl Effects {
     }
 }
 
+/// Health at which `Perk::Anomaly` goes off.
+pub const ANOMALY: f32 = 20.0;
 pub const BLAST: f32 = 7.5;
 pub const BLAST_DAMAGE: f32 = 150.0;
 
@@ -209,23 +211,28 @@ pub fn step(g: &mut Game) {
             n.pos += n.vel * dt;
         }
         if n.fuse < 0.0 {
-            done.push(n.pos + Vec3::Y * 0.1);
+            let (most, reach) = pl.blast();
+            done.push((n.pos + Vec3::Y * 0.1, most, reach, pl.perk(Perk::Explosives) > 2));
         }
     }
     fx.grenades.retain(|n| n.fuse >= 0.0);
-    for at in done {
+    // Once each time you sink that low.
+    if pl.hp <= ANOMALY && pl.hp > 0.0 && !pl.burst && pl.perk(Perk::Anomaly) > 0 {
+        done.push((pl.pos + Vec3::Y, 400.0, 15.0, true));
+    }
+    pl.burst = pl.hp <= ANOMALY;
+    for (at, most, reach, safe) in done {
         fx.blast(at);
         snd.play(Sound::Boom, (1.1 - at.distance(pl.pos) / 70.0).clamp(0.15, 1.0));
         // Walls stop it; half as strong at half the distance.
-        let (most, reach) = pl.blast();
         let hurt = |p: Vec3| if p.distance(at) < reach && solids.sees(city, at + Vec3::Y * 0.2, p) { most * (1.0 - p.distance(at) / reach) } else { 0.0 };
-        if pl.perk(Perk::Explosives) < 3 {
+        if !safe {
             pl.hurt(hurt(pl.pos + Vec3::Y));
         }
         for n in npcs.iter_mut().filter(|n| n.hp > 0.0) {
             let d = hurt(n.pos + Vec3::Y);
             if d > 0.0 {
-                n.hurt(d);
+                n.hurt(d * pl.against(n.kind));
                 fx.wound(n.kind, n.pos + Vec3::Y, (n.pos - at).normalize_or(Vec3::Y));
                 if n.hp <= 0.0 {
                     pl.fell(n.kind, log);

@@ -47,8 +47,15 @@ pub const NOTES: &[Note] = &[
     n(Some(Shore), "SKILABOÐ Á BRYGGJUSTAUR", "Ekki róa út fyrir Engey í þoku.\n\nÁttavitinn fer að snúast í hringi og svo heyrist í lúðrasveit. Við eltum hljóðið í fyrradag og komum að landi á sama stað og við lögðum úr, nema þá var kominn fimmtudagur."),
     at("Þjóðleikhúsið", "TIL GESTA Á FRUMSÝNINGU", "Boðsmiðinn gildir fyrir einn í Hörpu.\n\nGestir eru beðnir að koma með tómar hendur. Varðvélmenni stöðva alla sem halda á regnhlíf, kúbeini eða skotvopni, en trufla ekki aðra gesti.\n\nHléið er tuttugu mínútur.\n\n(handskrifað) Það hefur staðið í þrjátíu og eitt ár."),
     at("Bjarnaborg", "MIÐI Á KODDA", "Rúmið er laust. Ég nota það bara þegar einhver annar sefur í því.\n\nEkki láta þér bregða þegar þú vaknar. Ég stend stundum við rúmið. Ég geri ekki neitt.\n\nEf ég kem ekki hefur einhver hitt mig.\n\nH."),
+    at(crate::cellars::FILE, "TIL PÓSTBERANS", "Ekki skilja pakkana eftir á tröppunum, þar blotnar allt. Vélmennið við dyrnar er bilað og tekur ekki við neinu.\n\nKomdu heldur með þá niður í kjallara. Ef þú heyrir suð í vélum er ég líklega með eyrnatappa. Skildu þá pakkann eftir í stiganum.\n\nHreinn"),
+    at(crate::cellars::FILE, "GAKKTU HÆGT UM", "Elsku gestur. Verkstæðið er í kjallaranum, stiginn er innst.\n\nEf þú ert hér til að skoða Gorm skaltu klappa honum á kollinn áður en þú kveikir á honum. Honum bregður svo ef það er gert í myrkri.\n\nKaffi á brúsa.\n\nAddý"),
+    at(crate::cellars::FILE, "VIÐVÖRUN", "AÐGANGUR AÐ KJALLARA BANNAÐUR. Þetta á líka við um ykkur, Hreinn og Addý.\n\nVörðurinn er kominn á sjálfstýringu og þekkir ekki muninn á vinum og innbrotsþjófum. Ég ber enga ábyrgð á útlimum sem tapast.\n\nSturla"),
 ];
 
+/// The note outside a robot maker's house.
+pub fn filed(n: usize) -> usize {
+    (0..NOTES.len()).filter(|&i| NOTES[i].place == crate::cellars::FILE).nth(n).expect("note")
+}
 /// Usually something written by whoever holds these streets.
 pub fn pick(who: Option<Faction>, r: &mut Rng) -> usize {
     let own: Vec<usize> = (0..NOTES.len()).filter(|&i| NOTES[i].place.is_empty() && NOTES[i].who == who).collect();

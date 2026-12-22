@@ -53,6 +53,10 @@ pub const PAGES: &[Page] = &[
     p("Tollhúsið", "ÓAFGREIDDAR SENDINGAR", "Gámur 402: 800 kassar af jólaskrauti\nGámur 403: varahlutir í dráttarvélar\nGámur 404: 12.000 plastflautur\n\nVið opnuðum allt í leit að mat. Það var enginn matur. Ef einhvern vantar glimmer eða kúplingu í Ferguson er nóg til."),
     p("Reykjavikurapótek", "AFGREIÐSLUKERFI", "Síðasta sala: hóstasaft (1), teygjubindi (2)\n\nÞau brutu rúðuna til að ná í verkjalyfin og skildu allt hitt eftir. Hér eru fjögur hundruð glös af lýsi sem enginn vill. Ég tek eina skeið á morgnana, til að muna bragðið af fiski sem lýsir ekki."),
     p("Hæstiréttur Íslands", "DÓMABÓK, SÍÐASTA MÁL", "Ákæruvaldið gegn veðrinu.\n\nVeðrið mætti ekki. Dómarar voru tveir og annar þeirra var húsvörðurinn, því hann fann skikkjuna.\n\nMálinu er vísað frá. Húsinu er lokað vegna dragsúgs."),
+    // Their numbers are looked up by `filed`.
+    p(crate::cellars::FILE, "FUNDARGERÐ, FIMMTUDAGUR", "Mætt í kjallarann hjá mér hér í miðbænum: ég, Addý og Sturla.\n\nAddý kom með kleinur úr Vesturbænum. Hún vill að vélmennið sitt geti spilað á harmonikku. Algjör óþarfi. Mitt á bara að ryksuga og þegja.\n\nSturla mætti seint úr Hlíðunum. Hann er enn að troða stríðsforritum í gamla þjónustudollu. Ég sagði honum að slaka á. Hann hlustaði ekki, frekar en fyrri daginn.\n\nNæsti fundur hjá Addý, ef heimurinn stendur enn.\n\nHreinn"),
+    p(crate::cellars::FILE, "DAGBÓK ADDÝJAR", "Gormur tók fyrstu skrefin í dag. Hann braut stólinn í leiðinni og bað stólinn afsökunar. Hann verður góður félagsskapur þegar gigtin versnar.\n\nHreinn hringdi úr miðbænum. Hann skilur ekki af hverju ég vil hafa sál í blikkinu. Kjallarinn hans er eins og skurðstofa.\n\nÉg hef meiri áhyggjur af Sturlu. Kjallarinn hans í Hlíðunum er orðinn að byrgi. Hann bauð mér inn um daginn en ég þorði varla niður stigann."),
+    p(crate::cellars::FILE, "ÖRYGGISYFIRLIT STURLU", "Fréttirnar versna. Fólk er fífl.\n\nFimmtudagsklúbburinn skilur þetta ekki. Hreinn situr í miðbænum og pússar tannhjól. Addý prjónar trefla á hrúgaldið sitt vestur í bæ. Þau halda að þetta sé leikur.\n\nÉg hef uppfært Vörðinn. Tók úr honum kaffikönnuna og setti naglabyssu í hægri handlegginn. Hann þekkir bara mína rödd núna.\n\nEf allt fer til fjandans verður þessi kjallari kastali. Það kemst enginn inn."),
 ];
 pub const DISKS: &[Page] = &[
     p("home", "BARNAMYNDIR 1-40", "MYND01  afmæli\nMYND02  afmæli, kakan dottin\nMYND17  fyrsti skóladagur\nMYND40  tekin út um gluggann. Himinninn er hvítur. Yfirlýst, segir forritið. Reyna aftur?"),
@@ -75,6 +79,10 @@ pub const DISKS: &[Page] = &[
     p("medical", "RÖNTGENMYND 09", "Sjúklingur: óþekktur. Kom gangandi úr Vatnsmýrinni.\n\nMyndin er alveg hvít. Tækið er ekki bilað. Það var ekki búið að kveikja á því.\n\nHann bað um plástur á vísifingur og fór."),
 ];
 
+/// The page on the screen in a robot maker's cellar.
+pub fn filed(n: usize) -> usize {
+    (0..PAGES.len()).filter(|&i| PAGES[i].place == crate::cellars::FILE).nth(n).expect("page")
+}
 /// Something that belongs in this building: its own page if it has one, unless `again`.
 fn pick(all: &[Page], b: &Building, again: bool, r: &mut Rng) -> usize {
     let fits = |f: &dyn Fn(&str) -> bool| (0..all.len()).filter(|&i| f(all[i].place)).collect::<Vec<_>>();
@@ -107,7 +115,7 @@ mod tests {
     fn every_page_has_a_place() {
         let city = City::load();
         for p in PAGES.iter().chain(DISKS) {
-            assert!(p.place.is_empty() || city.buildings.iter().any(|b| b.usage == p.place || b.name.as_deref() == Some(p.place)), "{}", p.place);
+            assert!(p.place.is_empty() || p.place == crate::cellars::FILE || city.buildings.iter().any(|b| b.usage == p.place || b.name.as_deref() == Some(p.place)), "{}", p.place);
             // It must all fit on the screen.
             let lines: usize = p.body.split('\n').map(|l| 1 + l.chars().count() / 62).sum();
             assert!(lines <= 16, "{}: {lines} lines", p.title);

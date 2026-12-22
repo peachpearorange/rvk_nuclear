@@ -94,6 +94,8 @@ pub struct City {
     pub height: Vec<f32>,
     #[serde(skip)]
     pub grid: BuildingGrid,
+    #[serde(skip)]
+    pub cellars: Vec<crate::cellars::Cellar>,
 }
 
 /// Map file coordinates are (east, north).
@@ -193,6 +195,9 @@ impl City {
     }
     /// Same triangle split as the terrain mesh, so feet and props meet the visible ground.
     pub fn ground(&self, p: Vec2) -> f32 {
+        if let Some(c) = self.cellars.iter().find(|c| c.room[0].distance_squared(p) < 200.0 && inside(&c.room, p)) {
+            return c.y - 0.1;
+        }
         let fx = ((p.x + self.half[0]) / self.step).clamp(0.0, self.nx as f32 - 1.001);
         let fz = ((p.y + self.half[1]) / self.step).clamp(0.0, self.nz as f32 - 1.001);
         let (i, j) = (fx as usize, fz as usize);

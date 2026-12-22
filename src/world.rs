@@ -133,6 +133,11 @@ pub fn make() -> (City, Blast, Cover) {
     cover.strew(&city, &blast);
     city.index_buildings();
     pile(&mut city, harpa);
+    crate::cellars::dig(&mut city, &blast);
+    for (i, (name, _)) in crate::cellars::HOUSES.iter().enumerate() {
+        let p = city.cellars[i].mid();
+        city.places.insert((*name).into(), [p.x, -p.z]);
+    }
     for name in crate::quest::PARTS.map(|p| p.1).into_iter().chain([crate::stories::FINDS[0].1, "Hljómskálinn"]) {
         let c = city.buildings[city.named(name)].centre;
         city.places.insert(name.into(), [c.x, -c.y]);
@@ -255,6 +260,40 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
                 for i in 0..(x1 - x0) as u32 {
                     let k = j * w + i;
                     g.idx.extend([k, k + w, k + 1, k + 1, k + w, k + w + 1]);
+                }
+            }
+            // Not where a cellar is: cut round it, and leave out what is inside.
+            for c in &city.cellars {
+                let (tris, old) = (std::mem::take(&mut g.idx), g.v.clone());
+                for t in tris.chunks_exact(3) {
+                    let v = [t[0], t[1], t[2]].map(|i| old[i as usize]);
+                    let q = v.map(|v| Vec3::from(v.pos));
+                    if q.iter().all(|p| p.xz().distance(c.room[0]) > 20.0) {
+                        g.idx.extend(t);
+                        continue;
+                    }
+                    let up_at = |p: Vec2| {
+                        let (a, b) = ((q[1] - q[0]).xz(), (q[2] - q[0]).xz());
+                        let (s, t) = ((p - q[0].xz()).perp_dot(b) / a.perp_dot(b), a.perp_dot(p - q[0].xz()) / a.perp_dot(b));
+                        up(p, q[0].y + (q[1].y - q[0].y) * s + (q[2].y - q[0].y) * t)
+                    };
+                    // Outside the first wall; inside that but outside the second; and so on.
+                    let mut rest = q.map(|p| p.xz()).to_vec();
+                    for k in 0..4 {
+                        let (a, b) = (c.room[k], c.room[(k + 1) % 4]);
+                        let mut n = (b - a).perp().normalize();
+                        if n.dot(c.mid().xz() - a) < 0.0 {
+                            n = -n;
+                        }
+                        let out = clip(&rest, &[(n, n.dot(a))]);
+                        for i in 1..out.len().max(1) - 1 {
+                            for p in [out[0], out[i], out[i + 1]] {
+                                g.idx.push(g.v.len() as u32);
+                                g.v.push(Vertex { pos: up_at(p).into(), ..v[0] });
+                            }
+                        }
+                        rest = clip(&rest, &[(-n, -n.dot(a))]);
+                    }
                 }
             }
             // For the distance: every fourth point, with a skirt that hides the gaps along the edge.

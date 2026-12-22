@@ -3,12 +3,14 @@ mod prelude;
 mod blast;
 mod body;
 mod buildings;
+mod cellars;
 mod city;
 mod computers;
 mod creatures;
 mod details;
 mod distance;
 mod effects;
+mod friends;
 mod geo;
 mod gfx;
 mod handheld;
@@ -25,6 +27,7 @@ mod perks;
 mod player;
 mod quest;
 mod relief;
+mod robots;
 mod save;
 mod sculpt;
 mod settle;
@@ -183,6 +186,7 @@ impl Game {
         }
         npc::show(self, &mut s, &mut model);
         timemachine::show(self, &mut s, &mut model);
+        cellars::show(self, &mut s, &mut model);
         effects::show(self, &mut s, model("grenade", false));
         for p in &self.chunks.props {
             let m = model(p.model, p.pos.distance(s.eye) > 12.0);

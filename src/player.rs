@@ -49,6 +49,12 @@ pub struct Player {
     pub perks: BTreeMap<Perk, u8>,
     /// Drugs at work and the seconds they have left, and those you can't do without.
     pub drugs: BTreeMap<Item, f32>,
+    /// Those who come along or wait for you.
+    pub friends: Vec<crate::friends::Friend>,
+    /// The way you came.
+    pub trail: Vec<Vec3>,
+    /// The robot on the drawing board.
+    pub plan: crate::robots::Bot,
     pub hooked: BTreeSet<Item>,
     /// Damage to each limb.
     pub limbs: [f32; 3],
@@ -144,7 +150,7 @@ impl Player {
         bag.add(i, n);
     }
         Player {
-            pos, vy: 0.0, grounded: true, sneak: false, burst: false, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(), xp: 0, perks: default(), drugs: default(), hooked: default(), limbs: [0.0; 3],
+            pos, vy: 0.0, grounded: true, sneak: false, burst: false, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(), xp: 0, perks: default(), drugs: default(), friends: vec![], trail: vec![], plan: crate::robots::Bot::PLAIN, hooked: default(), limbs: [0.0; 3],
             weapon: Item::Pistol, worn: false, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
         }
     }
@@ -159,6 +165,7 @@ pub enum Mode {
     Map,
     Perks,
     Craft,
+    Robots,
     Trade(Who),
     /// Loot this body, or eat it?
     Corpse(u64),
@@ -507,7 +514,7 @@ pub fn target(g: &mut Game) {
         let (c, r) = match p.kind {
             PropKind::Item(_) | PropKind::Note(_) | PropKind::Disk(_) => (p.pos + Vec3::Y * 0.1, 0.3),
             PropKind::Computer(..) => (p.pos + Vec3::Y * 0.2, 0.35),
-            PropKind::Container | PropKind::Bench | PropKind::Bed => (p.pos + Vec3::Y * 0.4, 0.65),
+            PropKind::Container | PropKind::Bench | PropKind::RobotBench | PropKind::Bed => (p.pos + Vec3::Y * 0.4, 0.65),
             _ => continue,
         };
         if p.pos.distance_squared(pl.pos) < 14.0 && test(c, r, 2.9) {
@@ -517,6 +524,7 @@ pub fn target(g: &mut Game) {
                 PropKind::Computer(..) => "E) LESA\nTölva".into(),
                 PropKind::Disk(n) => format!("E) TAKA\nDisklingur: {}", DISKS[n].title),
                 PropKind::Bench => "E) NOTA\nVinnubekkur".into(),
+                PropKind::RobotBench => "E) NOTA\nVélmennabekkur".into(),
                 PropKind::Bed => format!("E) SOFA OG VISTA\n{}", if p.model == "bed" { "Rúm" } else { "Dýna" }),
                 _ => container_name(p.model).into(),
             };
@@ -536,12 +544,13 @@ pub fn target(g: &mut Game) {
             target.loot = Some(n.id);
             target.what = Some(Hovered::Corpse(n.kind));
         } else if let Kind::Survivor(w) = n.kind
+            && !n.down
             && test(n.pos + Vec3::Y * 1.3, 0.6, 3.5)
         {
             target.prompt = format!("E) TALA\n{}", w.name());
             target.loot = None;
             target.what = Some(Hovered::Person(w));
-        } else if n.kind == Kind::Robot && n.hp > 0.0 && pl.perk(Perk::Robots) > 0 && test(n.pos + Vec3::Y * 1.2, 0.6, 3.0) {
+        } else if matches!(n.kind, Kind::Robot(_)) && n.hp > 0.0 && pl.perk(Perk::Robots) > 0 && test(n.pos + Vec3::Y * 1.2, 0.6, 3.0) {
             target.prompt = format!("E) SLÖKKVA\n{}", n.kind.name());
             target.loot = None;
             target.what = Some(Hovered::Robot(n.id));
@@ -651,9 +660,13 @@ pub fn interact(g: &mut Game) {
                 snd.play(Sound::Pick, 0.4);
             }
             PropKind::Bench => *mode = Mode::Craft,
+            PropKind::RobotBench => {
+                pl.plan = pl.bot().map_or(pl.plan, |b| b.0);
+                *mode = Mode::Robots;
+            }
             _ => {}
         },
-        Some(Hovered::Person(w)) => *mode = Mode::Talk(*w, 0),
+        Some(Hovered::Person(w)) => *mode = Mode::Talk(*w, pl.greeting(*w)),
         Some(Hovered::Meal(id)) => *mode = Mode::Corpse(*id),
         Some(Hovered::Robot(id)) => {
             if let Some(n) = npcs.iter_mut().find(|n| n.id == *id) {
@@ -800,7 +813,7 @@ pub fn fight(g: &mut Game) {
                 log.say(format!("{}: {}", n.kind.name(), limb.lamed()));
             }
             snd.play(Sound::Hit, 0.6);
-            if n.kind == Kind::Robot && w.ammo.is_none() {
+            if matches!(n.kind, Kind::Robot(_)) && w.ammo.is_none() {
                 snd.play(Sound::Clang, 0.4);
             }
             fx.wound(n.kind, at, d);

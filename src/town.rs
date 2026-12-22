@@ -50,6 +50,11 @@ pub fn dig(city: &mut City) {
     }
 }
 
+/// Where Hekla stands outside the gate, with those who are let in no further.
+pub fn hekla(city: &City) -> Vec2 {
+    let t = Town { city, c: centre(city), y: rim(city) };
+    t.at(0.0, 0.0).xz(-2.2, WALL + 7.0)
+}
 /// Who lives here, and where they stand.
 pub fn people(city: &City) -> Vec<(Who, Vec3)> {
     let t = Town { city, c: centre(city), y: rim(city) };

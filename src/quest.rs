@@ -30,6 +30,9 @@ pub enum Act {
     Shelve,
     TellOtto,
     Trade,
+    Join,
+    Wait,
+    GoHome,
     /// Off whatever you are hooked on.
     Wean,
 }
@@ -260,6 +263,24 @@ pub fn line(who: Who, node: u32, q: Quest, m: Machine, marks: &Marks, bag: &Bag)
             vec![("Og ef þú vaknar?", Go(3)), ("Ég læðist.", Bye)],
         ),
         (Who::Halldor, _) => ("Þá skaltu hlaupa. Hitt væri líka í lagi. En þá stendur enginn hér næst, og mér finnst gott að standa.", vec![("Ég læðist.", Bye)]),
+        (Who::Hekla, 0) => (
+            "Hvað vilt þú? Ef þú ætlar að selja rusl skaltu tala við hin. Ég hangi bara hérna við hliðið og reyni að gleyma því að ég þekki helminginn af fólkinu sem ég hef rænt.",
+            vec![("Varstu í Tollurunum?", Go(1)), ("Komdu með mér.", Join), ("Bless.", Bye)],
+        ),
+        (Who::Hekla, 1) => (
+            "Tollurinn hækkaði. Fyrst tókum við dósamat. Svo vopn. Svo vildi foringinn taka skóna af gömlum manni í frosti. Ég skaut foringjann í fótinn og gekk í burtu.",
+            vec![("Komdu með mér.", Join), ("Bless.", Bye)],
+        ),
+        (Who::Hekla, 10) => (
+            "Þessi borg var víst falleg einu sinni. Nú er hún bara grá. Eins gott að mér líkar grátt.",
+            vec![("Bíddu hér.", Wait), ("Farðu heim í Skrot.", GoHome), ("Höldum áfram.", Bye)],
+        ),
+        (Who::Hekla, _) => ("Þú ert á lífi. Ég var hætt að veðja á það.", vec![("Komdu með mér.", Join), ("Farðu heim í Skrot.", GoHome), ("Bíddu aðeins lengur.", Bye)]),
+        (Who::Bot(_), 10) => (
+            "RAFHLÖÐUR: 84%. RYKSÖFNUN: Í LÁGMARKI. LÍFSLÍKUR EIGANDA: ÓÁKVEÐNAR. GÓÐAN DAG.",
+            vec![("Bíddu hér.", Wait), ("Farðu heim í kjallarann.", GoHome), ("Höldum áfram.", Bye)],
+        ),
+        (Who::Bot(_), _) => ("Í BIÐSTÖÐU. VINSAMLEGAST GEFIÐ FYRIRMÆLI.", vec![("Komdu með mér.", Join), ("Farðu heim í kjallarann.", GoHome), ("Bíddu áfram.", Bye)]),
         (Who::Settler(n), 0) => {
             let (hello, ask) = SETTLERS[n as usize / 3 % SETTLERS.len()].0;
             (hello, vec![(ask, Go(1)), ("Bless.", Bye)])
@@ -347,6 +368,14 @@ pub fn choose(act: Act, who: Who, q: &mut Quest, m: &mut Machine, rig: &mut Rig,
             log.say("Búið er um sárin.");
         }
         Act::Trade => return Mode::Trade(who),
+        Act::Join => {
+            pl.call(who, true);
+            if !who.is_bot() {
+                log.say("Hekla: Jæja þá. En ef við mætum gömlu félögunum mínum skýtur þú fyrst.");
+            }
+        }
+        Act::Wait => pl.call(who, false),
+        Act::GoHome => pl.send_home(who),
         Act::Wean => {
             log.say(if pl.hooked.is_empty() { "Þú ert ekki háð neinu lyfi." } else { "Löngunin er horfin." });
             pl.hooked.clear();
@@ -371,10 +400,10 @@ mod tests {
         use Mark::*;
         let mut bag = Bag::default();
         bag.add(Item::Record, 1);
-        for who in [Who::Sigrun, Who::Bjarki, Who::Una, Who::Stella, Who::Gunnar, Who::Ragna, Who::Otto, Who::Disa, Who::Kari, Who::Isleifur, Who::Marteinn, Who::Halldor].into_iter().chain((0..30).map(Who::Settler)) {
+        for who in [Who::Sigrun, Who::Bjarki, Who::Una, Who::Stella, Who::Gunnar, Who::Ragna, Who::Otto, Who::Disa, Who::Kari, Who::Isleifur, Who::Marteinn, Who::Halldor, Who::Hekla, Who::Bot(crate::robots::Bot::PLAIN)].into_iter().chain((0..30).map(Who::Settler)) {
             for (q, m, marks) in [(Quest::FindHill, Machine::Unmet, vec![]), (Quest::GetController, Machine::Seeking, vec![Record, Beside]), (Quest::Done, Machine::Gone, vec![Record, Played, Beside, Third]), (Quest::Done, Machine::Gone, vec![Record, Dance])] {
                 let marks = Marks::from_iter(marks);
-                let (mut seen, mut todo, mut ends) = (vec![], vec![0], false);
+                let (mut seen, mut todo, mut ends) = (vec![], vec![0, 10, 20], false);
                 while let Some(n) = todo.pop() {
                     if seen.contains(&n) {
                         continue;

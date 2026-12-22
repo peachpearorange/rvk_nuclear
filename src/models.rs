@@ -1085,6 +1085,28 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
                 m.slab(Steel, v3(x, 0.392, z), v3(0.009, 0.006, r.range(0.05, 0.1)), 0.003, ry(r.range(-0.8, 0.8)), STEEL);
             }
         }
+        "robot_bench" => {
+            // A plate to stand on and a frame to hang from.
+            let c = v3(0.36, 0.05, 0.03);
+            m.cyl(Metal, [0.0, 0.0, 0.0], Y, 0.6, 0.1, Vec3::splat(0.2));
+            m.cyl(Steel, [0.0, 0.1, 0.0], Y, 0.5, 0.03, STEEL * 0.7);
+            for x in [-0.95, 0.95] {
+                m.b(Metal, [x, 1.2, -0.3], [0.035, 1.2, 0.035], 0.004, c);
+                m.b(Metal, [x, 0.03, -0.1], [0.05, 0.03, 0.4], 0.006, c * 0.7);
+                m.rod(Steel, &[[x, 1.9, -0.3], [x * 0.55, 2.36, -0.3]], 0.016, STEEL);
+                m.rod(Steel, &[[x * 0.28, 2.36, -0.12], [x * 0.28, 1.42, -0.02]], 0.007, STEEL);
+            }
+            m.b(Metal, [0.0, 2.38, -0.3], [0.99, 0.04, 0.05], 0.004, c);
+            m.b(Metal, [0.0, 2.36, -0.12], [0.32, 0.02, 0.2], 0.004, c * 0.8);
+            // Tools on one post, and the wires down to it.
+            m.b(Metal, [0.95, 1.3, -0.24], [0.13, 0.2, 0.02], 0.006, v3(0.06, 0.12, 0.2));
+            m.b(Plastic, [0.95, 1.38, -0.21], [0.09, 0.05, 0.02], 0.004, v3(0.02, 0.05, 0.03));
+            for (i, x) in [0.88, 0.93, 0.98, 1.03].into_iter().enumerate() {
+                m.cyl(Plastic, [x, 1.22, -0.22], Z, 0.013, 0.02, [v3(0.4, 0.05, 0.03), v3(0.35, 0.3, 0.05)][i % 2]);
+            }
+            m.hose(Plastic, &[[0.9, 1.12, -0.22], [0.6, 0.85, -0.2], [0.35, 1.0, -0.15], [0.14, 1.15, -0.1]], 0.009, v3(0.4, 0.05, 0.03));
+            m.hose(Plastic, &[[1.0, 1.12, -0.22], [0.75, 0.6, -0.1], [0.4, 0.7, -0.1], [0.1, 1.05, -0.1]], 0.009, BLACK);
+        }
         "workbench" => {
             let c = v3(0.36, 0.05, 0.03);
             m.b(Planks, [0.0, 0.88, 0.0], [0.64, 0.025, 0.36], 0.006, WOOD * 0.7);
@@ -1668,7 +1690,7 @@ mod tests {
     fn creatures_face_outwards() {
         creatures::ALL.into_iter().for_each(check);
     }
-    const OBJECTS: [&str; 108] = ["flask", "bleach", "pills_white", "pills_brown", "syringe_blue", "syringe_red", "inhaler", "coins", "record", "ticket", "turntable", "horn", "terminal", "floppy", "old_radio", "handheld", "atom_clock", "radio_tube", "magnet_coil", "time_arch", "time_hoop", "steel_bits", "wood_bits", "plastic_bits", "glass_bits", "copper_coil", "chips", "glue", "rags", "oil_bottle", "screws", "armour_plate", "mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
+    const OBJECTS: [&str; 109] = ["flask", "bleach", "pills_white", "pills_brown", "syringe_blue", "syringe_red", "inhaler", "coins", "record", "ticket", "turntable", "horn", "terminal", "floppy", "old_radio", "handheld", "atom_clock", "radio_tube", "magnet_coil", "time_arch", "time_hoop", "steel_bits", "wood_bits", "plastic_bits", "glass_bits", "copper_coil", "chips", "glue", "rags", "oil_bottle", "screws", "armour_plate", "mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "robot_bench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
     #[test]
     fn objects_face_outwards() {
         OBJECTS.into_iter().for_each(check);

@@ -14,7 +14,7 @@ pub const SHOPS: [(Who, &[(Item, u32)]); 4] = [
 ];
 /// Where their things are kept among the containers.
 pub fn till(w: Who) -> u64 {
-    (1 << 40) + 3700 + SHOPS.iter().position(|s| s.0 == w).expect("shop") as u64
+    (1 << 40) + 3800 + SHOPS.iter().position(|s| s.0 == w).expect("shop") as u64
 }
 pub fn stock(w: Who) -> Bag {
     Bag(SHOPS.iter().find(|s| s.0 == w).expect("shop").1.iter().copied().collect())

@@ -14,6 +14,7 @@ use crate::perks::{self, BRANCHES, Perk};
 use crate::player::*;
 use crate::prelude::*;
 use crate::quest::*;
+use crate::robots::SLOTS;
 use crate::sound::*;
 use crate::trade;
 use crate::world::*;
@@ -300,6 +301,29 @@ fn rows(mode: Mode, tab: usize, pl: &Player, talk: (Quest, Machine), shop: &Bag)
                 format!("{} {what:<30}{}", if ok { "+" } else { "-" }, r.needs.iter().map(|(i, n)| format!("{} {}/{n}", i.def().name, pl.bag.count(*i))).collect::<Vec<_>>().join("  "))
             }))
             .collect(),
+        Mode::Robots => {
+            let parts = pl.plan.parts();
+            let mut all: Vec<String> = (0..4)
+                .map(|s| {
+                    let (p, own) = (parts[s], pl.bot().is_some_and(|b| b.0.0[s] == pl.plan.0[s]));
+                    let info = if own {
+                        "[Á VÉLMENNINU]".into()
+                    } else if p.rank > pl.perk(perks::Perk::Builder) {
+                        format!("KREFST: {} {}", perks::def(perks::Perk::Builder).name, perks::roman(p.rank as usize))
+                    } else {
+                        p.needs.iter().map(|(i, n)| format!("{n} {}", i.def().name)).collect::<Vec<_>>().join("  ")
+                    };
+                    format!("{:<10}< {:<11}>  {info}", SLOTS[s].0, p.name)
+                })
+                .collect();
+            let need = crate::robots::cost(pl.plan, pl.bot().map(|b| b.0));
+            let ok = need.iter().all(|(i, n)| pl.bag.count(*i) >= *n);
+            all.push(match pl.stops() {
+                Some(s) => format!("- {s}"),
+                None => format!("{} {}   {}", if ok { "+" } else { "-" }, if pl.bot().is_some() { "BREYTA" } else { "SMÍÐA" }, need.iter().map(|(i, n)| format!("{} {}/{n}", i.def().name, pl.bag.count(*i))).collect::<Vec<_>>().join("  ")),
+            });
+            all
+        }
         Mode::Perks => BRANCHES[tab]
             .1
             .iter()
@@ -349,7 +373,7 @@ pub fn menus(g: &mut Game) {
         return;
     }
     let me = g.pl.pos.xz() + crate::stories::drift(g);
-    let Game { input: keys, mode, cur, tab, branch, hold, pl, quest, machine, rig, log, snd, chunks, last_mode: last, map, city, dt, boxes, sell, t, .. } = g;
+    let Game { input: keys, mode, cur, tab, branch, hold, pl, quest, machine, rig, log, snd, chunks, last_mode: last, map, city, dt, boxes, sell, t, npcs, .. } = g;
     if *mode != Mode::Start && keys.just_pressed(Key::Tab) || keys.just_pressed(Key::Escape) && !matches!(*mode, Mode::Play | Mode::Start) {
         *mode = if *mode == Mode::Play && pl.dead == 0.0 { Mode::Items } else { Mode::Play };
         *cur = 0;
@@ -402,6 +426,10 @@ pub fn menus(g: &mut Game) {
     }
     if let Mode::Trade(_) = *mode {
         *sell = *tab == 1;
+    }
+    if *mode == Mode::Robots && *cur < 4 {
+        let step = [(Key::KeyD, 1), (Key::ArrowRight, 1), (Key::KeyE, 1), (Key::KeyA, 2), (Key::ArrowLeft, 2)].iter().filter(|(k, _)| keys.just_pressed(*k)).map(|k| k.1).sum::<u8>();
+        pl.plan.0[*cur] = (pl.plan.0[*cur] + step) % 3;
     }
     let n = rows(*mode, *tab, pl, (*quest, *machine), counter(*mode, boxes)).len();
     // Holding the key keeps the list moving.
@@ -515,6 +543,14 @@ pub fn menus(g: &mut Game) {
                 }
                 pl.bag.add(r.makes.0, pl.makes(r.makes));
                 log.say(format!("Búið til: {}", r.makes.0.def().name));
+                snd.play(Sound::Reload, 0.5);
+            }
+        }
+        Mode::Robots if ok && *cur == 4 => {
+            if pl.assemble() {
+                // Built, or taken apart and put together again: either way it starts out whole.
+                npcs.retain(|n| n.kind.bot().is_none() || matches!(n.kind, Kind::Robot(_)));
+                log.say(format!("Tilbúið: {}", Who::Bot(pl.plan).name()));
                 snd.play(Sound::Reload, 0.5);
             }
         }
@@ -865,6 +901,7 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
             format!(" HLUTIR   KORT  [HÆFILEIKAR]   STIG {n}   REYNSLA {into}/{long}   ÓNOTAÐ {}", pl.points())
         }
         Mode::Craft => "VINNUBEKKUR".into(),
+        Mode::Robots => "VÉLMENNABEKKUR".into(),
         Mode::Trade(w) => format!("{}   ÞÚ: {} kr.   {}: {} kr.   ÞYNGD {:.0}/{:.0}", tabs(&["KAUPA", "SELJA"], g.sell as usize), pl.bag.count(Item::Krona), w.name().split([' ', ',']).next().unwrap().to_uppercase(), counter(mode, &g.boxes).count(Item::Krona), pl.load(), pl.carry()),
         Mode::Note(n) => NOTES[n].title.into(),
         Mode::Computer(n, _) => format!("TÖLVA: {}", PAGES[n].title),
@@ -878,6 +915,7 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
         Mode::Perks => "W/S eða hjól: velja   A/D: flokkur   E: læra   Q: hlutir   TAB: loka",
         Mode::Map => "Draga eða WASD: færa   Hjól: stækka   BIL: finna mig   Q: hæfileikar   TAB: loka",
         Mode::Craft => "W/S eða hjól: velja   E: búa til   TAB: loka",
+        Mode::Robots => "W/S eða hjól: velja   A/D: skipta um hlut   E: smíða   TAB: loka",
         Mode::Trade(_) => "W/S eða hjól: velja   A/D: kaupa eða selja   E: eitt   R: allt   TAB: loka",
         Mode::Note(_) => "E: leggja frá sér",
         Mode::Computer(_, Some(_)) => "E: taka disklinginn   TAB: loka",
@@ -940,6 +978,11 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
             format!("{}\n\n{}", tabs(&SECTIONS, g.tab), if list.is_empty() { "  Ekkert." } else { &list })
         }
         Mode::Perks => format!("{}\n\n{list}", tabs(&BRANCHES.map(|b| b.0), g.branch)),
+        Mode::Robots => {
+            let s = pl.plan.stats();
+            let info = if g.cur < 4 { pl.plan.parts()[g.cur].info } else { "" };
+            format!("{list}\n\n  LÍF {:.0}   SKAÐI {:.0}   HRAÐI {} m/s   SJÓN {:.0} m\n\n  {info}", s.hp, s.damage * crate::friends::FORCE, format!("{:.1}", s.speed).replace('.', ","), s.sight)
+        }
         Mode::Note(n) => NOTES[n].body.into(),
         Mode::Computer(n, d) => PAGES[n].body.to_string() + &d.map_or(String::new(), |d| format!("\n\n> DISKLINGUR Í DRIFINU: {}", DISKS[d.0].title)),
         Mode::Disk(n) => DISKS[n].body.into(),

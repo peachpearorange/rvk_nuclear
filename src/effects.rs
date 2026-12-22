@@ -100,7 +100,7 @@ impl Effects {
     }
     /// Something living, or a robot, is hit by a thing moving along `d`.
     pub fn wound(&mut self, kind: Kind, at: Vec3, d: Vec3) {
-        if kind == Kind::Robot {
+        if kind.bot().is_some() {
             self.sparks(at, -d, 14, 4.0);
             return;
         }

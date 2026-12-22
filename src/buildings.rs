@@ -29,6 +29,8 @@ pub enum PropKind {
     Container,
     Item(Item),
     Bench,
+    /// Where robots are put together.
+    RobotBench,
     Bed,
     RadBarrel,
     Note(usize),
@@ -730,6 +732,14 @@ impl<'a> Plan<'a> {
         self.doors(city, &mut r).into_iter().map(|(e, i)| (self.edges[e].at(i).lerp(self.edges[e].at(i + 1), 0.5), self.edges[e].out)).collect()
     }
     /// Edge and panel of each door.
+    /// The middle of the front door, and the way out.
+    pub fn front(&self, city: &City) -> (Vec2, Vec2) {
+        let mut r = Rng::new(self.seed + 1000);
+        r.f();
+        let (e, i) = self.doors(city, &mut r)[0];
+        let e = &self.edges[e];
+        (e.at(i).lerp(e.at(i + 1), 0.5), e.out)
+    }
     fn doors(&self, city: &City, r: &mut Rng) -> Vec<(usize, usize)> {
         // ---- doors: where the ground outside is nearest floor level and no neighbour is in the way
         let mut doors: Vec<(f32, usize, usize)> = vec![];
@@ -768,6 +778,7 @@ impl<'a> Plan<'a> {
         let (i0, i1, j0, j1) = self.range(CELL);
         let whole = |i: i32, j: i32| self.whole(i, j);
         let stairs = self.stairs();
+        let cellar = city.cellars.iter().any(|c| c.house as u64 == self.seed);
         let is_stair = |i: i32, j: i32| stairs.is_some_and(|(a, b)| j == b && (i == a || i == a + 1));
         let has = |s: i32, i: i32, j: i32| self.has(s, i, j);
 
@@ -1001,6 +1012,9 @@ impl<'a> Plan<'a> {
                 // ground floor, or the rubble on top of it
                 let k = self.corners(i, j);
                 let hs = k.map(|p| if is_stair(i, j) { 0.0 } else { self.mound(p) });
+                if cellar && is_stair(i, j) {
+                    continue;
+                }
                 if hs.iter().fold(0.0f32, |a, b| a.max(*b)) < 0.12 {
                     out.g(floor_mat).poly(&q, |_| y0 + LIFT, true, Vec3::splat(0.7) * soot);
                     out.shapes.push(Shape::Tile { p: q.clone(), c: y0, g: Vec2::ZERO });
@@ -1107,8 +1121,8 @@ impl<'a> Plan<'a> {
         if let Some((i, j)) = stairs {
             let dir = self.u;
             let (a, side) = (self.corners(i, j)[0], self.w * CELL);
-            for s in 0..levels - 1 {
-                if !(has(s, i - 1, j) && has(s + 1, i + 2, j)) {
+            for s in -(cellar as i32)..levels - 1 {
+                if s >= 0 && !(has(s, i - 1, j) && has(s + 1, i + 2, j)) {
                     break;
                 }
                 let y = y0 + s as f32 * STOREY;
@@ -1344,6 +1358,7 @@ impl<'a> Plan<'a> {
             }
         }
         self.leftovers(&furnished, [i0, i1, j0, j1], out);
+        crate::cellars::build(self, city, out);
         // What the stories need, just inside the door or on top of what is left.
         let name = self.b.name.as_deref().unwrap_or("");
         let (o, d) = open.first().map_or((self.b.centre, Vec2::X), |&(ei, i)| (self.edges[ei].at(i).lerp(self.edges[ei].at(i + 1), 0.5), -self.edges[ei].out));

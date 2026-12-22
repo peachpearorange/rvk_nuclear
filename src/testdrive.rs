@@ -8,6 +8,7 @@ use crate::Game;
 use crate::npc::*;
 use crate::input::Key;
 use crate::prelude::*;
+use crate::robots::Bot;
 use std::collections::VecDeque;
 
 #[derive(Default)]
@@ -148,9 +149,16 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
                 None => info!("TEST face: no {}", a[1]),
             }
         }
+        "door" => {
+            // door N METRES: outside the house over cellar N
+            let (p, o) = city.cellars[f(1) as usize].front;
+            let q = p + o * f(2);
+            pl.pos = up2(q, city.ground(q) + 0.1);
+            aim(pl, up2(p, pl.pos.y + 1.2));
+        }
         "look" => {
             use crate::buildings::PropKind::*;
-            let want = |k| matches!((a[1], k), ("item", Item(_)) | ("box", Container) | ("bench", Bench) | ("note", Note(_)) | ("bed", Bed)) || matches!(k, Item(i) if format!("{i:?}") == a[1]);
+            let want = |k| matches!((a[1], k), ("item", Item(_)) | ("box", Container) | ("bench", Bench) | ("robots", RobotBench) | ("note", Note(_)) | ("bed", Bed)) || matches!(k, Item(i) if format!("{i:?}") == a[1]);
             if let Some(p) = chunks.props.iter().filter(|p| want(p.kind)).min_by(|x, y| x.pos.distance(pl.pos).total_cmp(&y.pos.distance(pl.pos))) {
                 // stand next to it
                 let side = Vec2::new(p.yaw.sin(), p.yaw.cos()) * 1.4;
@@ -171,9 +179,9 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
                 let p = p.with_y(city.ground(p.xz()));
                 let part: Vec<&str> = name.split(':').collect();
                 let g = |i: usize| part.get(i).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
-                let kinds = [Kind::Draugur, Kind::Fox, Kind::Raider, Kind::Robot, Kind::Ember, Kind::Haugbui, Kind::Spider, Kind::Beetle, Kind::Survivor(Who::Sigrun), Kind::Survivor(Who::Bjarki), Kind::Survivor(Who::Una), Kind::Survivor(Who::Stella), Kind::Survivor(Who::Gunnar), Kind::Survivor(Who::Ragna), Kind::Survivor(Who::Otto), Kind::Survivor(Who::Disa), Kind::Survivor(Who::Kari), Kind::Survivor(Who::Isleifur)];
+                let kinds = [Kind::Draugur, Kind::Fox, Kind::Raider, Kind::Robot(Bot::GUARD), Kind::Robot(Bot::ROAD), Kind::Robot(Bot::MAIL), Kind::Robot(Bot::FISH), Kind::Ember, Kind::Haugbui, Kind::Spider, Kind::Beetle, Kind::Survivor(Who::Sigrun), Kind::Survivor(Who::Bjarki), Kind::Survivor(Who::Una), Kind::Survivor(Who::Stella), Kind::Survivor(Who::Gunnar), Kind::Survivor(Who::Ragna), Kind::Survivor(Who::Otto), Kind::Survivor(Who::Disa), Kind::Survivor(Who::Kari), Kind::Survivor(Who::Isleifur), Kind::Survivor(Who::Hekla)];
                 let yaw = (-f.x).atan2(-f.z);
-                if let Some(k) = kinds.into_iter().find(|k| format!("{k:?}").contains(part[0])) {
+                if let Some(k) = kinds.into_iter().find(|k| (format!("{k:?}") + if let Kind::Robot(b) = k { b.name() } else { "" }).contains(part[0])) {
                     let act = [Act::Idle, Act::Walk, Act::Run, Act::Attack, Act::Die, Act::Sleep].into_iter().find(|x| part.get(1).is_some_and(|p| format!("{x:?}") == *p)).unwrap_or(Act::Idle);
                     npcs.push(Npc::posed(k, p, yaw + g(3).to_radians(), act, g(2)));
                 } else {
@@ -191,7 +199,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
                 n.hp = 0.0;
             }
         }
-        "talk" => *mode = npcs.iter().find_map(|n| if let Kind::Survivor(w) = n.kind && format!("{w:?}") == a[1] { Some(Mode::Talk(w, 0)) } else { None }).expect("person"),
+        "talk" => *mode = npcs.iter().find_map(|n| if let Kind::Survivor(w) = n.kind && format!("{w:?}") == a[1] { Some(Mode::Talk(w, pl.greeting(w))) } else { None }).expect("person"),
         "break" => pl.limbs[f(1) as usize] = crate::body::LIMB,
         "learn" => pl.learn(f(1) as u32, &mut g.log),
         "hurt" => {
@@ -203,7 +211,12 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             s.wait = 1;
             return Do::Shot(format!("{}.png", a[1]));
         }
-        "state" => info!("TEST state t={:.1} pos {:.1} hp {:.1} rads {:.1} mode {:?} quest {:?} {:?} weapon {:?} clip {:?} xp {} {:?} target {:?} ground {:.1} bag {:?}", now, pl.pos, pl.hp, pl.rads, *mode, *quest, *machine, pl.weapon, pl.clip, pl.xp, pl.perks, target.prompt, city.ground(pl.pos.xz()), pl.bag.0),
+        "state" => {
+            info!("TEST state t={:.1} pos {:.1} hp {:.1} rads {:.1} mode {:?} quest {:?} {:?} weapon {:?} clip {:?} xp {} {:?} target {:?} ground {:.1} bag {:?}", now, pl.pos, pl.hp, pl.rads, *mode, *quest, *machine, pl.weapon, pl.clip, pl.xp, pl.perks, target.prompt, city.ground(pl.pos.xz()), pl.bag.0);
+            for n in npcs.iter().filter(|n| n.hunts || matches!(n.kind, Kind::Survivor(w) if pl.friend(w).is_some())) {
+                info!("TEST   {} {:?} hp {:.0} at {:.1}, {:.1} m away, down {}", n.kind.name(), n.act, n.hp, n.pos, n.pos.distance(pl.pos), n.down);
+            }
+        }
         x => panic!("unknown test step {x}"),
     }
     Do::Nothing

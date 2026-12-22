@@ -5,6 +5,10 @@ use crate::body::Limb;
 use crate::buildings::up;
 use crate::city::*;
 use crate::creatures;
+use crate::effects::Effects;
+use crate::friends::{self, Blow};
+use crate::geo::Solids;
+use serde::{Deserialize, Serialize};
 use crate::details::{Faction, Folk, Placed, Spot, faction};
 use crate::gfx::Scene;
 use crate::items::*;
@@ -12,13 +16,14 @@ use crate::landmarks::{Church, Sites};
 use crate::perks::Perk;
 use crate::player::*;
 use crate::quest::Mark;
+use crate::robots::Bot;
 use crate::sound::*;
 use crate::town;
 use crate::world::*;
 use crate::prelude::*;
 use std::collections::HashSet;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Who {
     Sigrun,
     Bjarki,
@@ -33,10 +38,17 @@ pub enum Who {
     Isleifur,
     Marteinn,
     Halldor,
+    /// Left Tollararnir. Can come with you.
+    Hekla,
+    /// The one you built.
+    Bot(Bot),
     /// One of the many in the small settlements.
     Settler(u16),
 }
 impl Who {
+    pub fn is_bot(self) -> bool {
+        matches!(self, Who::Bot(_))
+    }
     pub fn name(self) -> &'static str {
         match self {
             Who::Sigrun => "Sigrún, vörður Hæðarinnar",
@@ -51,6 +63,8 @@ impl Who {
             Who::Isleifur => "Ísleifur á Arnarhóli",
             Who::Marteinn => "Marteinn við Hljómskálann",
             Who::Halldor => "Halldór í klefa 4",
+            Who::Hekla => "Hekla",
+            Who::Bot(_) => "Vélmennið þitt",
             // In step with the four bodies in creatures.rs.
             Who::Settler(n) => {
                 const NAMES: [&str; 20] = ["Birta", "Hildur", "Þorsteinn", "Aron", "Lilja", "Guðrún", "Sveinn", "Tómas", "Sóley", "Steinunn", "Helgi", "Daníel", "Embla", "Ásta", "Baldur", "Jónas", "Freyja", "Erla", "Magnús", "Elías"];
@@ -64,7 +78,7 @@ pub enum Kind {
     Draugur,
     Fox,
     Raider,
-    Robot,
+    Robot(Bot),
     /// Someone who moved to the crater on purpose.
     Ember,
     /// Mound-dweller: what the crater makes of those who stay longest.
@@ -75,13 +89,13 @@ pub enum Kind {
 }
 pub struct Stats {
     pub hp: f32,
-    damage: f32,
+    pub damage: f32,
     pub speed: f32,
-    sight: f32,
+    pub sight: f32,
     /// 0 = melee
-    shoots: f32,
-    delay: f32,
-    radius: f32,
+    pub shoots: f32,
+    pub delay: f32,
+    pub radius: f32,
     pub height: f32,
 }
 impl Kind {
@@ -90,7 +104,7 @@ impl Kind {
             Kind::Draugur => "Draugur",
             Kind::Fox => "Stökkbreyttur refur",
             Kind::Raider => "Ræningi",
-            Kind::Robot => "Varðvélmenni",
+            Kind::Robot(b) => b.name(),
             Kind::Ember => "Glóðardýrkandi",
             Kind::Haugbui => "Haugbúi",
             Kind::Spider => "Stökkbreytt könguló",
@@ -104,11 +118,13 @@ impl Kind {
             Kind::Draugur => s(60.0, 11.0, 4.6, 24.0, 0.0, 1.2, 0.35, 1.8),
             Kind::Fox => s(36.0, 8.0, 6.4, 28.0, 0.0, 0.9, 0.45, 1.0),
             Kind::Raider => s(75.0, 7.0, 3.6, 38.0, 22.0, 0.9, 0.35, 1.8),
-            Kind::Robot => s(170.0, 11.0, 2.0, 32.0, 26.0, 1.5, 0.5, 1.9),
+            Kind::Robot(b) => b.stats(),
             Kind::Ember => s(65.0, 9.0, 4.3, 30.0, 0.0, 0.9, 0.35, 1.8),
             Kind::Haugbui => s(320.0, 26.0, 3.5, 30.0, 0.0, 1.8, 0.6, 2.9),
             Kind::Spider => s(45.0, 10.0, 5.2, 20.0, 0.0, 1.1, 0.45, 0.85),
             Kind::Beetle => s(55.0, 9.0, 3.8, 18.0, 0.0, 1.2, 0.4, 0.6),
+            Kind::Survivor(Who::Bot(b)) => b.stats(),
+            Kind::Survivor(Who::Hekla) => s(140.0, 9.0, 3.6, 40.0, 26.0, 0.9, 0.35, 1.8),
             Kind::Survivor(_) => s(100.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.35, 1.8),
         }
     }
@@ -124,7 +140,7 @@ impl Kind {
                 }
                 b.add(Item::Krona, 5 + (r.u() % 21) as u32);
             }
-            Kind::Robot => {
+            Kind::Robot(_) => {
                 b.add(Item::Circuitry, 2 + (r.u() % 3) as u32);
                 b.add(Item::Steel, 3 + (r.u() % 4) as u32);
                 b.add(Item::Screws, 2);
@@ -148,6 +164,13 @@ impl Kind {
             }
         }
         b
+    }
+    /// The robot it is, yours or not.
+    pub fn bot(self) -> Option<Bot> {
+        match self {
+            Kind::Robot(b) | Kind::Survivor(Who::Bot(b)) => Some(b),
+            _ => None,
+        }
     }
     /// Someone you could call a person.
     pub fn human(self) -> bool {
@@ -190,8 +213,8 @@ pub struct Npc {
     home: Vec2,
     wander: Vec2,
     wait: f32,
-    cooldown: f32,
-    windup: f32,
+    pub cooldown: f32,
+    pub windup: f32,
     /// Where it reckons the player will be when it fires.
     aim: Vec2,
     dodge: f32,
@@ -199,14 +222,22 @@ pub struct Npc {
     pub yaw: f32,
     pub act: Act,
     /// Seconds into the act.
-    clock: f32,
+    pub clock: f32,
     /// What it did before, to blend from.
     was: (Act, f32),
+    /// Metres a second, when it goes anywhere.
+    pace: f32,
+    /// After you, or someone with you.
+    pub hunts: bool,
+    /// A friend knocked out, until the fight is over.
+    pub down: bool,
+    /// Seconds of getting nowhere on the way to you.
+    pub lost: f32,
 }
 impl Npc {
     /// Standing at p, doing this.
     pub fn posed(kind: Kind, pos: Vec3, yaw: f32, act: Act, clock: f32) -> Npc {
-        Npc { id: 0, kind, pos, hp: 100.0, limbs: [0.0; 3], alert: 0.0, home: Vec2::ZERO, wander: Vec2::ZERO, wait: 0.0, cooldown: 0.0, windup: 0.0, aim: Vec2::ZERO, dodge: 0.0, stuck: 0.0, yaw, act, clock, was: (act, clock) }
+        Npc { id: 0, kind, pos, hp: 100.0, limbs: [0.0; 3], alert: 0.0, home: Vec2::ZERO, wander: Vec2::ZERO, wait: 0.0, cooldown: 0.0, windup: 0.0, aim: Vec2::ZERO, dodge: 0.0, stuck: 0.0, yaw, act, clock, was: (act, clock), pace: kind.stats().speed, hunts: false, down: false, lost: 0.0 }
     }
     pub fn act(&mut self, a: Act) {
         if self.act != a {
@@ -218,8 +249,58 @@ impl Npc {
         if matches!(self.kind, Kind::Survivor(_)) {
             return;
         }
-        self.hp -= d * if self.kind == Kind::Robot { 0.75 } else { 1.0 };
+        self.hp -= d * if matches!(self.kind, Kind::Robot(_)) { 0.75 } else { 1.0 };
         self.alert = 15.0;
+    }
+    /// One step towards a place, round whatever is in the way. `keen`: never mind how far down it is.
+    #[allow(clippy::too_many_arguments)]
+    pub fn walk(&mut self, goal: Vec2, speed: f32, keen: bool, others: &[(u64, Vec2)], city: &City, solids: &Solids, now: f32, dt: f32) {
+        let st = self.kind.stats();
+        self.pace = speed;
+        self.act(if keen && speed > 2.5 { Act::Run } else { Act::Walk });
+        let here = self.pos.xz();
+        let mut dir = (goal - here).normalize_or_zero();
+        if self.dodge != 0.0 {
+            // Blocked recently: slide round whatever it was.
+            dir = Vec2::from_angle(1.2 * self.dodge.signum()).rotate(dir);
+            self.dodge -= self.dodge.signum() * dt.min(self.dodge.abs());
+        }
+        for (id, p) in others {
+            let d = here - *p;
+            if *id != self.id && d.length_squared() < 1.2 {
+                dir += d.normalize_or_zero() * 0.6;
+            }
+        }
+        let new = slide(city, solids, self.pos, dir.normalize_or_zero() * speed * dt, st.radius, st.height);
+        let moved = new.xz().distance(here);
+        if moved < speed * dt * 0.4 {
+            self.stuck += dt;
+            if keen && self.stuck > 0.25 {
+                self.dodge = if fastrand(now + self.id as f32) < 0.5 { 1.0 } else { -1.0 };
+                self.stuck = 0.0;
+            }
+        } else {
+            self.stuck = 0.0;
+            self.yaw = dir.x.atan2(dir.y);
+        }
+        let floor = solids.floor(city, new.xz(), new.y + 0.5);
+        // Stay out of the sea, and on the roof when only strolling.
+        if !keen && floor < self.pos.y - 1.0 {
+            self.wander = self.home;
+            self.stuck += dt;
+        } else if city.water(new.xz()).is_none_or(|w| floor > w - 0.7) {
+            self.pos = new.with_y(if floor < new.y { (new.y - 9.0 * dt).max(floor) } else { floor });
+        } else {
+            self.wander = self.home;
+        }
+    }
+    /// Shoot at a place, `away` from the listener.
+    pub fn fire(&self, end: Vec3, away: f32, fx: &mut Effects, snd: &mut Sounds) {
+        let mouth = self.pos + Vec3::Y * self.kind.stats().height * 0.8;
+        let laser = self.kind.bot().is_some_and(|b| b.laser());
+        snd.play(if laser { Sound::Laser } else { Sound::Shot }, (1.0 - away / 50.0).max(0.1) * 0.5);
+        let gun = mouth - Vec3::Y * 0.2 + up((end - mouth).xz().normalize_or_zero() * 0.6, 0.0);
+        if laser { fx.laser(gun, end) } else { fx.shot(gun, (end - gun).normalize_or(Vec3::Z), end, 1.3) }
     }
     /// Put out of action by a third of what would kill it.
     pub fn lame(&self, l: Limb) -> bool {
@@ -292,7 +373,7 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
             } else if green && r.chance(0.55) {
                 (Kind::Fox, 2 + r.u() % 2)
             } else if official && r.chance(0.6) || r.chance(0.06) {
-                (Kind::Robot, 1)
+                (Kind::Robot(Bot::GUARD), 1)
             } else if r.chance(0.1) {
                 (Kind::Raider, 2 + r.u() % 2)
             } else if r.chance(0.33) {
@@ -354,7 +435,7 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
     // Set pieces.
     let harpa = city.buildings.iter().find(|b| b.name.as_deref() == Some("Harpa")).expect("Harpa");
     for o in [Vec2::new(12.0, 6.0), Vec2::new(-20.0, -4.0), Vec2::new(22.0, -14.0)] {
-        add(&mut pop, Kind::Robot, up(harpa.centre + o, city.ground(harpa.centre + o) + 0.2));
+        add(&mut pop, Kind::Robot(Bot::GUARD), up(harpa.centre + o, city.ground(harpa.centre + o) + 0.2));
     }
     let hall = city.place("Austurvöllur");
     for i in 0..5 {
@@ -381,6 +462,22 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
     add(&mut pop, Kind::Survivor(Who::Una), up(p, city.ground(p)));
     add(&mut pop, Kind::Survivor(Who::Isleifur), crate::timemachine::stand(city, sites.machine));
     add(&mut pop, Kind::Survivor(Who::Marteinn), crate::stories::stand(city, sites));
+    // The fish factory on Grandi still runs, though nobody brings it any fish.
+    for i in 0..4 {
+        let p = sites.trawler + Vec2::from_angle(i as f32 * 0.35 + 0.6) * 125.0;
+        if city.building_at(p).is_none() && city.water(p).is_none() {
+            add(&mut pop, Kind::Robot(Bot::FISH), up(p, city.ground(p)));
+        }
+    }
+    // The rest did other work before.
+    for s in &mut pop.spawns {
+        if s.kind == Kind::Robot(Bot::GUARD) && s.at.xz().distance(harpa.centre) > 90.0 {
+            s.kind = Kind::Robot(if s.at.xz().distance(sites.trawler) < 500.0 { Bot::FISH } else { [Bot::GUARD, Bot::GUARD, Bot::ROAD, Bot::MAIL][s.id as usize % 4] });
+        }
+    }
+    add(&mut pop, Kind::Robot(crate::cellars::WARD), city.cellars[2].mid());
+    let p = town::hekla(city);
+    add(&mut pop, Kind::Survivor(Who::Hekla), up(p, city.ground(p)));
     // Afterwards, so that the others keep their numbers in saved games.
     pop.spawns.retain(|s| matches!(s.kind, Kind::Survivor(_)) || s.at.xz().distance(sites.speaker) > 60.0);
     info!("{} creatures and people", pop.spawns.len());
@@ -394,7 +491,8 @@ pub fn spawn(g: &mut Game) {
         return;
     }
     npcs.retain(|n| {
-        let near = n.pos.distance(pl.pos) < if n.act == Act::Sleep { WAKEFUL + 5.0 } else { 115.0 };
+        let mate = if let Kind::Survivor(w) = n.kind { pl.friend(w) } else { None };
+        let near = mate.is_some_and(|f| f.follows) || n.pos.distance(pl.pos) < if n.act == Act::Sleep { WAKEFUL + 5.0 } else { 115.0 };
         if !near {
             pop.live.remove(&n.id);
             if n.hp <= 0.0 {
@@ -404,7 +502,7 @@ pub fn spawn(g: &mut Game) {
         near
     });
     for s in &pop.spawns {
-        if s.at.distance(pl.pos) > 95.0 || pop.dead.contains(&s.id) || !pop.live.insert(s.id) {
+        if s.at.distance(pl.pos) > 95.0 || pop.dead.contains(&s.id) || matches!(s.kind, Kind::Survivor(w) if pl.friend(w).is_some()) || !pop.live.insert(s.id) {
             continue;
         }
         let st = s.kind.stats();
@@ -412,6 +510,7 @@ pub fn spawn(g: &mut Game) {
         let y = solids.floor(city, p, s.at.y + 1.0);
         npcs.push(Npc { id: s.id, hp: st.hp, home: p, wander: p, ..Npc::posed(s.kind, up(p, y), s.id as f32, Act::Idle, s.id as f32 % 7.0) });
     }
+    friends::spawn(npcs, pl, city, solids);
     // Those asleep indoors belong to the block they are in, and are nobody at all until you are almost there.
     for s in chunks.sleepers() {
         if s.at.distance(pl.pos) > WAKEFUL || pop.dead.contains(&s.id) || pop.live.contains(&s.id) || *mode == Mode::Intro {
@@ -441,6 +540,10 @@ pub fn think(g: &mut Game) {
     let eye = pl.eye();
     let inside = solids.ceiling(pl.pos.xz(), pl.pos.y + 1.5) < pl.pos.y + 12.0;
     let others: Vec<(u64, Vec2)> = npcs.iter().filter(|n| n.hp > 0.0 && n.act != Act::Sleep).map(|n| (n.id, n.pos.xz())).collect();
+    pl.track();
+    let foes: Vec<(u64, Vec3, f32)> = npcs.iter().filter(|n| n.hunts && n.hp > 0.0).map(|n| (n.id, n.pos, n.kind.stats().height)).collect();
+    let mates: Vec<(u64, Vec3)> = npcs.iter().filter(|n| !n.down && matches!(n.kind, Kind::Survivor(w) if pl.friend(w).is_some())).map(|n| (n.id, n.pos)).collect();
+    let mut blows: Vec<Blow> = vec![];
     for n in npcs.iter_mut() {
         if n.act == Act::Sleep && n.hp > 0.0 {
             // Costs next to nothing: one distance, and a look only when that is short.
@@ -466,8 +569,13 @@ pub fn think(g: &mut Game) {
             if w == Who::Isleifur && rig.t.is_some() {
                 continue; // on his way
             }
+            let talk = matches!(*mode, Mode::Talk(x, _) if x == w);
+            if !talk && let Some(k) = pl.friends.iter().position(|f| f.who == w) {
+                blows.extend(friends::act(n, k, pl, &foes, &others, city, solids, fx, snd, now, dt));
+                continue;
+            }
             n.act(Act::Idle);
-            if matches!(*mode, Mode::Talk(x, _) if x == w) {
+            if talk {
                 let turn = (to.x.atan2(to.z) - n.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
                 n.yaw += turn.clamp(-2.5 * dt, 2.5 * dt);
             }
@@ -477,7 +585,7 @@ pub fn think(g: &mut Game) {
         n.alert = (n.alert - dt).max(0.0);
         let mouth = n.pos + Vec3::Y * st.height * 0.8;
         // Hurt one, and it takes a while to forget.
-        let host = guest && n.kind == Kind::Robot && n.home.distance(harpa) < 90.0;
+        let host = guest && matches!(n.kind, Kind::Robot(_)) && n.home.distance(harpa) < 90.0;
         let polite = (host || pl.friends(n.kind)) && n.alert < 7.5;
         if host && polite && flat < 12.0 && solids.sees(city, mouth, eye) && pl.marks.insert(Mark::Welcome) {
             snd.play(Sound::Beep, 0.4);
@@ -488,7 +596,7 @@ pub fn think(g: &mut Game) {
         if sees {
             if n.alert == 0.0 {
                 let call = match n.kind {
-                    Kind::Robot => Sound::Beep,
+                    Kind::Robot(_) => Sound::Beep,
                     Kind::Draugur | Kind::Haugbui => Sound::Growl((fastrand(now + n.id as f32) * 3.0) as u8 % 3),
                     Kind::Fox => Sound::Yap,
                     Kind::Spider | Kind::Beetle => Sound::Hiss,
@@ -499,6 +607,14 @@ pub fn think(g: &mut Game) {
             n.alert = n.alert.max(7.0);
         }
         let hunting = !polite && n.alert > 0.0 && pl.dead == 0.0;
+        n.hunts = hunting;
+        // Whoever stands nearest is the one it goes for.
+        let gap = |p: Vec3| p.xz().distance(n.pos.xz());
+        let foe = mates.iter().filter(|m| hunting && gap(m.1) < st.sight && (!sees || gap(m.1) < flat) && solids.sees(city, mouth, m.1 + Vec3::Y * 1.2)).min_by(|a, b| gap(a.1).total_cmp(&gap(b.1))).copied();
+        let (to, flat, sees) = foe.map_or((to, flat, sees), |f| (f.1 - n.pos, gap(f.1), true));
+        if foe.is_some() {
+            n.alert = n.alert.max(3.0);
+        }
         let reach = if st.shoots > 0.0 { st.shoots } else { 1.9 };
         let in_reach = hunting && sees && flat < reach && (st.shoots > 0.0 || to.y.abs() < 1.6);
         // Attack: wind up, then strike if the player is still there.
@@ -508,9 +624,24 @@ pub fn think(g: &mut Game) {
             n.yaw = to.x.atan2(to.z);
             if n.windup <= 0.0 {
                 n.cooldown = st.delay;
+                if let Some((on, p)) = foe {
+                    let seed = now + n.id as f32 * 0.37;
+                    let shaky = |l| if n.lame(l) { 0.5 } else { 1.0 };
+                    let mut hit = flat < reach + 0.5 && to.y.abs() < 1.8;
+                    if st.shoots > 0.0 {
+                        hit = fastrand(seed) < (0.75 - flat / st.shoots * 0.4) * shaky(Limb::Arm) * shaky(Limb::Head);
+                        let miss = Vec3::new(fastrand(seed + 1.0) - 0.5, fastrand(seed + 2.0) * 0.8, fastrand(seed + 3.0) - 0.5) * 2.2;
+                        n.fire(p + Vec3::Y * 1.2 + if hit { Vec3::ZERO } else { miss }, n.pos.distance(pl.pos), fx, snd);
+                    }
+                    if hit {
+                        blows.push(Blow { on, damage: st.damage, at: p + Vec3::Y * 1.2, dir: to.normalize_or(Vec3::Z) });
+                    }
+                    continue;
+                }
                 let vol = (1.0 - flat / 50.0).max(0.1) * 0.5;
                 if st.shoots > 0.0 {
-                    snd.play(if n.kind == Kind::Robot { Sound::Laser } else { Sound::Shot }, vol);
+                    let laser = matches!(n.kind, Kind::Robot(b) if b.laser());
+                    snd.play(if laser { Sound::Laser } else { Sound::Shot }, vol);
                     let seed = now + n.id as f32 * 0.37;
                     // Every part of you behind something is a part it can't hit, moving makes it harder, and changing
                     // course after it took aim harder still.
@@ -529,7 +660,7 @@ pub fn think(g: &mut Game) {
                         end = mouth + d * t;
                         fx.strike(end, solids.normal(city, mouth, d, t).unwrap_or(-d), false);
                     }
-                    if n.kind == Kind::Robot { fx.laser(gun, end) } else { fx.shot(gun, (end - gun).normalize_or(Vec3::Z), end, 1.3) }
+                    if laser { fx.laser(gun, end) } else { fx.shot(gun, (end - gun).normalize_or(Vec3::Z), end, 1.3) }
                     if hit {
                         pl.struck(st.damage, fastrand(seed + 4.0), log);
                         pl.hits.push((n.pos.xz(), 1.5));
@@ -557,7 +688,7 @@ pub fn think(g: &mut Game) {
         }
         // Walk: towards the player, or idly around home.
         let (goal, speed) = if hunting {
-            (pl.pos.xz(), st.speed)
+            (foe.map_or(pl.pos, |f| f.1).xz(), st.speed)
         } else {
             if n.wait > 0.0 {
                 n.wait -= dt;
@@ -574,41 +705,22 @@ pub fn think(g: &mut Game) {
             (n.wander, 1.3)
         };
         let speed = speed * if n.lame(Limb::Leg) { 0.5 } else { 1.0 };
-        n.act(if hunting && speed > 2.5 { Act::Run } else { Act::Walk });
-        let here = n.pos.xz();
-        let mut dir = (goal - here).normalize_or_zero();
-        if n.dodge != 0.0 {
-            // Blocked recently: slide round whatever it was.
-            dir = Vec2::from_angle(1.2 * n.dodge.signum()).rotate(dir);
-            n.dodge -= n.dodge.signum() * dt.min(n.dodge.abs());
-        }
-        for (id, p) in &others {
-            let d = here - *p;
-            if *id != n.id && d.length_squared() < 1.2 {
-                dir += d.normalize_or_zero() * 0.6;
-            }
-        }
-        let new = slide(city, solids, n.pos, dir.normalize_or_zero() * speed * dt, st.radius, st.height);
-        let moved = new.xz().distance(here);
-        if moved < speed * dt * 0.4 {
-            n.stuck += dt;
-            if hunting && n.stuck > 0.25 {
-                n.dodge = if fastrand(now + n.id as f32) < 0.5 { 1.0 } else { -1.0 };
-                n.stuck = 0.0;
+        n.walk(goal, speed, hunting, &others, city, solids, now, dt);
+    }
+    for b in blows {
+        let Some(n) = npcs.iter_mut().find(|n| n.id == b.on && n.hp > 0.0 && !n.down) else { continue };
+        fx.wound(n.kind, b.at, b.dir);
+        if matches!(n.kind, Kind::Survivor(_)) {
+            n.hp -= b.damage;
+            if n.hp <= 0.0 {
+                (n.hp, n.down, n.windup) = (1.0, true, 0.0);
+                log.say(format!("{} liggur í roti.", n.kind.name()));
             }
         } else {
-            n.stuck = 0.0;
-            n.yaw = dir.x.atan2(dir.y);
-        }
-        let floor = solids.floor(city, new.xz(), new.y + 0.5);
-        // Stay out of the sea, and on the roof when only strolling.
-        if !hunting && floor < n.pos.y - 1.0 {
-            n.wander = n.home;
-            n.stuck += dt;
-        } else if city.water(new.xz()).is_none_or(|w| floor > w - 0.7) {
-            n.pos = new.with_y(if floor < new.y { (new.y - 9.0 * dt).max(floor) } else { floor });
-        } else {
-            n.wander = n.home;
+            n.hurt(b.damage);
+            if n.hp <= 0.0 {
+                pl.fell(n.kind, log);
+            }
         }
     }
 }
@@ -618,10 +730,21 @@ pub fn show(g: &Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, bool) -
     let mut bones = vec![];
     for n in &g.npcs {
         bones.clear();
-        let name = creatures::pose(n.kind, n.act, n.clock, n.was, n.kind.stats().speed, &mut bones);
+        let name = creatures::pose(n.kind, n.act, n.clock, n.was, n.pace, &mut bones);
         let at = Mat4::from_rotation_translation(Quat::from_rotation_y(n.yaw), n.pos);
         bones.iter_mut().for_each(|b| *b = at * *b);
         let h = n.kind.stats().height;
-        s.add(model(name, n.pos.distance(s.eye) > 14.0), n.pos + Vec3::Y * h / 2.0, h, &bones, Vec3::ONE);
+        let far = n.pos.distance(s.eye) > 14.0;
+        if let Some(b) = n.kind.bot() {
+            for p in b.parts() {
+                s.add(model(p.model, far), n.pos + Vec3::Y * h / 2.0, h, &bones, b.tint());
+            }
+            if b.lamp() && n.hp > 0.0 {
+                let ahead = Quat::from_rotation_y(n.yaw) * Vec3::Z;
+                s.lights.push(crate::gfx::Light { at: n.pos + Vec3::Y * 1.7 + ahead * 0.6, color: srgb(1.0, 0.95, 0.8) * 14.0, range: 14.0, torch: false });
+            }
+            continue;
+        }
+        s.add(model(name, far), n.pos + Vec3::Y * h / 2.0, h, &bones, Vec3::ONE);
     }
 }

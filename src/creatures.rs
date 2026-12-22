@@ -150,6 +150,7 @@ fn ease(t: f32) -> f32 {
 pub const WAKING: f32 = 0.8;
 /// Name of the model, and where its bones are now.
 pub fn pose(kind: Kind, act: Act, clock: f32, was: (Act, f32), speed: f32, out: &mut Vec<Mat4>) -> &'static str {
+    let kind = kind.bot().map_or(kind, Kind::Robot);
     // Getting up takes longer than anything else.
     let t = ease(clock / if was.0 == Act::Sleep { WAKING } else { 0.18 });
     if let Kind::Spider | Kind::Beetle = kind {
@@ -163,7 +164,8 @@ pub fn pose(kind: Kind, act: Act, clock: f32, was: (Act, f32), speed: f32, out: 
     }
     let (f, name) = match kind {
         Kind::Haugbui => (&GIANT, "haugbui"),
-        Kind::Robot => (&MACHINE, "robot"),
+        // Drawn part by part.
+        Kind::Robot(_) => (&MACHINE, ""),
         Kind::Draugur => (&MAN, "draugur"),
         Kind::Raider => (&MAN, "raider"),
         Kind::Ember => (&MAN, "ember"),
@@ -176,6 +178,7 @@ pub fn pose(kind: Kind, act: Act, clock: f32, was: (Act, f32), speed: f32, out: 
         Kind::Survivor(Who::Otto) => (&MAN, "otto"),
         Kind::Survivor(Who::Disa) => (&MAN, "disa"),
         Kind::Survivor(Who::Isleifur) => (&MAN, "isleifur"),
+        Kind::Survivor(Who::Hekla) => (&MAN, "hekla"),
         Kind::Survivor(Who::Marteinn) => (&MAN, "marteinn"),
         Kind::Survivor(Who::Halldor) => (&MAN, "halldor"),
         Kind::Survivor(Who::Settler(n)) => (&MAN, ["settler_a", "settler_b", "settler_c", "settler_d"][n as usize % 4]),
@@ -209,7 +212,7 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
     let sink = leg * match kind {
         Draugur => 0.07,
         Haugbui => 0.08,
-        Robot => 0.03,
+        Robot(_) => 0.03,
         _ => 0.012,
     };
     let mut p = Pose {
@@ -231,7 +234,7 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
             let run = act == Act::Run;
             let v = if run { speed } else { 1.3 };
             let stride = leg * if run { 0.62 } else { 0.4 };
-            let w = std::f32::consts::PI * v / (2.0 * stride) * if kind == Robot { 0.8 } else { 1.0 };
+            let w = std::f32::consts::PI * v / (2.0 * stride) * if matches!(kind, Robot(_)) { 0.8 } else { 1.0 };
             let ph = [t * w, t * w + std::f32::consts::PI];
             let limp = if kind == Draugur { 0.8 } else { 1.0 };
             for i in 0..2 {
@@ -253,7 +256,7 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
             let lean = if run { 0.22 } else { 0.05 };
             p.hips += v3((ph[0]).cos() * -0.018, (ph[0] * 2.0).cos() * leg * 0.02 - leg * if run { 0.07 } else { 0.03 }, 0.0);
             // Hands that hold something keep the chest still.
-            let twist = ph[0].sin() * if matches!(kind, Raider | Robot) { 0.03 } else if run && beast { 0.07 } else { 0.13 };
+            let twist = ph[0].sin() * if matches!(kind, Raider | Robot(_) | Survivor(Who::Hekla)) { 0.03 } else if run && beast { 0.07 } else { 0.13 };
             p.turn = rx(lean + hunch * 0.3) * ry(-twist);
             p.chest = ry(twist * 2.0) * rx(hunch * 0.6 + lean * 0.4);
             p.head = ry(-twist) * rx(-hunch * 0.8 - lean);
@@ -294,7 +297,7 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
             p.head = rx(0.2 * up - 0.7 * down);
             p.foot[1].z += leg * 0.35 * down;
         }
-        Raider if act != Act::Die => {
+        Raider | Survivor(Who::Hekla) if act != Act::Die => {
             // Carried low, shouldered to shoot.
             let k = if hit >= 0.0 { ease(hit / 0.25) } else { 0.0 };
             let (a, b) = (v3(-0.02, 1.12, 0.26), v3(-0.13, 1.42, 0.3));
@@ -309,24 +312,50 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
                 p.foot[1].z -= 0.14 * k;
             }
         }
-        Raider => {
+        Raider | Survivor(Who::Hekla) => {
             // Drops it.
             let b = ease(t / 0.5);
             p.held = v3(-0.35 * b - 0.02, 1.12 + (0.05 - 1.12) * b * b, 0.3);
             p.aim = ry(0.75 + b) * rx(0.42 * (1.0 - b)) * rz(1.5 * b);
         }
-        Robot if act != Act::Die => {
-            // The right arm is the gun.
+        Robot(b) => {
             let k = if hit >= 0.0 { ease(hit / 0.3) } else { 0.0 };
-            for i in 0..2 {
-                let s = side(f.shoulder, i);
-                p.hand[i] = s + side(v3(0.08, -arm * 0.62, arm * 0.55), i) + v3(0.0, p.hips.y, 0.0);
-                p.elbow[i] = side(v3(0.8, -0.6, -0.6), i);
+            if act != Act::Die {
+                for i in 0..2 {
+                    let s = side(f.shoulder, i);
+                    p.hand[i] = s + side(v3(0.08, -arm * 0.62, arm * 0.55), i) + v3(0.0, p.hips.y, 0.0);
+                    p.elbow[i] = side(v3(0.8, -0.6, -0.6), i);
+                    if b.saws() {
+                        // Up, then down.
+                        let down = ease((hit - 0.28) / 0.16);
+                        p.hand[i] = p.hand[i].lerp(s + side(v3(0.0, arm * 0.5, arm * 0.5), i), k).lerp(s + side(v3(-0.2, -arm * 0.3, arm * 0.85), i), down);
+                    }
+                }
+                if !b.saws() {
+                    // The right arm is the gun.
+                    p.hand[1] = p.hand[1].lerp(side(f.shoulder, 1) + v3(-0.02, -0.05, arm * 0.93), k);
+                }
+                p.palm = [Quat::IDENTITY; 2];
+                p.chest = Quat::IDENTITY;
+                p.head = ry((t * 0.8).sin() * 0.5 * (1.0 - k));
             }
-            p.hand[1] = p.hand[1].lerp(side(f.shoulder, 1) + v3(-0.02, -0.05, arm * 0.93), k);
-            p.palm = [Quat::IDENTITY; 2];
-            p.chest = Quat::IDENTITY;
-            p.head = ry((t * 0.8).sin() * 0.5 * (1.0 - k));
+            if b.tracks() || b.hovers() {
+                // Nothing under it takes steps.
+                let (low, tip) = if act == Act::Die { (ease(t / 0.4), ease((t - 0.1) / 0.5)) } else { (0.0, 0.0) };
+                let lift = if b.hovers() { (0.1 + (t * 2.1).sin() * 0.03) * (1.0 - low) - 0.4 * low } else { 0.0 };
+                let lean = if b.hovers() && act == Act::Run { 0.2 } else { 0.0 };
+                p.hips = v3(0.0, lift, 0.0);
+                p.turn = rx(lean) * if b.hovers() { rz(0.9 * tip) } else { Quat::IDENTITY };
+                if act == Act::Die {
+                    p.chest = rx(0.55 * tip);
+                    p.head = rx(0.5 * tip);
+                    for i in 0..2 {
+                        p.hand[i] = side(v3(f.shoulder.x + 0.1, f.shoulder.y - arm * 0.9, arm * 0.45), i) - v3(0.0, 0.35 * low, 0.0);
+                    }
+                } else {
+                    p.hand.iter_mut().for_each(|h| h.y += lift + leg * 0.03);
+                }
+            }
         }
         Survivor(_) if act == Act::Idle => {
             // Everyone stands their own way.
@@ -843,6 +872,7 @@ fn citizen(detail: f32, name: &str) -> [Rigged; 2] {
         "otto" => (Face { skin: PALE * v3(0.98, 0.9, 0.88), heavy: 0.1, nose: 0.9, old: 1.0, eye: v3(0.12, 0.2, 0.26) }, 0.5, v3(0.32, 0.31, 0.29), v3(0.3, 0.23, 0.06), v3(0.12, 0.13, 0.15), v3(0.09, 0.08, 0.06), 0.72),
         "disa" => (Face { skin: PALE * v3(1.0, 0.92, 0.9), heavy: 0.3, nose: 0.1, old: 0.25, eye: v3(0.09, 0.16, 0.24) }, 0.0, v3(0.34, 0.24, 0.1), v3(0.08, 0.16, 0.19), v3(0.32, 0.3, 0.26), v3(0.07, 0.075, 0.1), 0.8),
         "isleifur" => (Face { skin: PALE * v3(1.0, 0.9, 0.85), heavy: 0.0, nose: 0.8, old: 0.8, eye: v3(0.1, 0.2, 0.3) }, 0.35, v3(0.5, 0.49, 0.45), v3(0.44, 0.43, 0.38), v3(0.16, 0.08, 0.06), v3(0.08, 0.075, 0.07), 0.58),
+        "hekla" => (Face { skin: PALE * v3(0.92, 0.82, 0.78), heavy: 0.25, nose: 0.35, old: 0.3, eye: v3(0.1, 0.15, 0.16) }, 0.0, v3(0.05, 0.03, 0.02), v3(0.09, 0.1, 0.07), v3(0.25, 0.08, 0.05), v3(0.06, 0.06, 0.065), 0.8),
         "marteinn" => (Face { skin: PALE * v3(1.0, 0.88, 0.82), heavy: 0.5, nose: 0.7, old: 1.0, eye: v3(0.12, 0.16, 0.2) }, 0.3, v3(0.42, 0.41, 0.39), v3(0.3, 0.05, 0.05), v3(0.07, 0.07, 0.09), v3(0.05, 0.05, 0.06), 0.7),
         "halldor" => (Face { skin: PALE * v3(0.75, 0.8, 0.8), heavy: 0.0, nose: 0.5, old: 0.9, eye: v3(0.3, 0.32, 0.32) }, 0.5, v3(0.2, 0.19, 0.18), v3(0.3, 0.3, 0.28), v3(0.13, 0.14, 0.17), v3(0.13, 0.14, 0.17), 0.6),
         "settler_a" => (Face { skin: PALE * v3(0.95, 0.85, 0.8), heavy: 0.1, nose: 0.3, old: 0.35, eye: v3(0.1, 0.14, 0.1) }, 0.0, v3(0.16, 0.05, 0.02), v3(0.2, 0.13, 0.04), v3(0.16, 0.2, 0.24), v3(0.06, 0.07, 0.09), 0.62),
@@ -891,7 +921,7 @@ fn citizen(detail: f32, name: &str) -> [Rigged; 2] {
         "ragna" | "settler_b" => {
             h.ball([0.0, 0.11, -0.085], [0.045, 0.045, 0.045]);
         }
-        "disa" | "settler_a" => {
+        "disa" | "settler_a" | "hekla" => {
             for s in [-1.0, 1.0] {
                 h.cap([s * 0.066, 0.03, -0.05], [s * 0.075, -0.09, -0.03], 0.024, 0.02).k(0.02);
                 h.cap([s * 0.075, -0.1, -0.03], [s * 0.085, -0.2, 0.02], 0.02, 0.012).k(0.01);
@@ -940,6 +970,10 @@ fn citizen(detail: f32, name: &str) -> [Rigged; 2] {
                 m.lathe(Mat::Gloss, at + v3(s * 0.032, 0.062, 0.072), v3(s * 0.25, 0.5, 1.0), &[[0.021, 0.014], [0.0, 0.016]], 16, v3(0.01, 0.03, 0.02));
             }
             m.bind(HEAD);
+        }
+        "hekla" => {
+            carbine(&mut m);
+            m.bind(HELD);
         }
         _ => {}
     }
@@ -1415,11 +1449,108 @@ fn haugbui(detail: f32) -> [Rigged; 2] {
     [m, open]
 }
 
-fn robot(detail: f32) -> [Rigged; 2] {
+/// One part of a robot. All of them fit the same skeleton, so any four make a whole.
+fn bot(detail: f32, part: &str) -> [Rigged; 2] {
     let (mut m, open) = (Rigged { detail, ..default() }, Rigged::default());
-    let f = &MACHINE;
-    let (paint, dark, steel) = (v3(0.3, 0.34, 0.33), v3(0.05, 0.05, 0.05), Vec3::splat(0.22));
-    let red = v3(0.42, 0.06, 0.03);
+    match part {
+        "bot_feet" | "bot_tracks" | "bot_hover" => bot_base(&mut m, part),
+        "bot_light" | "bot_body" | "bot_heavy" => bot_body(&mut m, part),
+        "bot_dome" | "bot_lens" | "bot_lamp" => bot_head(&mut m, part),
+        _ => bot_arms(&mut m, part),
+    }
+    [m, open]
+}
+const BOT: [Vec3; 4] = [v3(0.3, 0.34, 0.33), v3(0.05, 0.05, 0.05), v3(0.22, 0.22, 0.22), v3(0.42, 0.06, 0.03)];
+fn joint_ball(m: &mut Rigged, p: Vec3, r: f32, c: Vec3) {
+    m.lathe(Mat::Steel, p, Vec3::Y, &(0..=8).map(|i| i as f32 / 8.0 * std::f32::consts::PI).map(|a| [(r * a.sin()).max(0.0), -r * a.cos()]).collect::<Vec<_>>(), 14, c);
+}
+fn bot_base(m: &mut Rigged, part: &str) {
+    let ([paint, dark, steel, red], f) = (BOT, &MACHINE);
+    m.lathe(Mat::Steel, v3(0.0, 0.74, 0.0), Vec3::Y, &[[0.0, -0.07], [0.12, -0.07], [0.2, 0.0], [0.2, 0.1], [0.23, 0.15]], 24, dark * 2.2);
+    m.bind(HIPS);
+    if part == "bot_tracks" {
+        // A turning post between two belts.
+        m.lathe(Mat::Steel, v3(0.0, 0.3, 0.0), Vec3::Y, &[[0.0, 0.0], [0.16, 0.0], [0.13, 0.06], [0.1, 0.38], [0.0, 0.4]], 20, dark * 2.0);
+        m.slab(Mat::Metal, v3(0.0, 0.25, 0.0), v3(0.2, 0.09, 0.34), 0.03, Quat::IDENTITY, paint * 0.8);
+        m.slab(Mat::Metal, v3(0.0, 0.24, 0.38), v3(0.33, 0.07, 0.02), 0.01, rx(-0.35), red);
+        for s in [-1.0, 1.0] {
+            let x = s * 0.3;
+            // The belt runs round a small wheel at either end.
+            let ring: Vec<(Vec3, f32)> = (0..28).map(|i| {
+                let a = i as f32 / 28.0 * std::f32::consts::TAU;
+                (v3(x, 0.17 + a.sin() * 0.15, a.cos().signum() * 0.27 + a.cos() * 0.15), a)
+            }).collect();
+            for k in 0..28 {
+                let (a, b) = (ring[k].0, ring[(k + 1) % 28].0);
+                m.slab(Mat::Plastic, (a + b) / 2.0, v3(0.085, 0.016, a.distance(b) / 2.0 + 0.004), 0.005, arc(Vec3::Z, b - a), dark);
+            }
+            for i in 0..9 {
+                for y in [0.0, 0.34] {
+                    m.slab(Mat::Plastic, v3(x, y + if y == 0.0 { 0.004 } else { -0.004 }, -0.28 + i as f32 * 0.07), v3(0.09, 0.012, 0.011), 0.004, Quat::IDENTITY, dark * 0.8);
+                }
+            }
+            for z in [-0.27, -0.09, 0.09, 0.27] {
+                m.lathe(Mat::Steel, v3(x - 0.075, 0.16, z), Vec3::X, &[[0.0, 0.0], [0.1, 0.0], [0.11, 0.01], [0.11, 0.14], [0.1, 0.15], [0.0, 0.15]], 16, steel);
+                m.lathe(Mat::Metal, v3(x + s * 0.075, 0.16, z), Vec3::X * s, &[[0.05, 0.0], [0.045, 0.02], [0.0, 0.022]], 12, red);
+            }
+            m.slab(Mat::Metal, v3(x, 0.36, 0.0), v3(0.1, 0.012, 0.34), 0.008, Quat::IDENTITY, paint);
+        }
+        m.bind(HIPS);
+        return;
+    }
+    if part == "bot_hover" {
+        // One big fan in a hoop, and the light under it.
+        m.lathe(Mat::Metal, v3(0.0, 0.42, 0.0), Vec3::Y, &[[0.3, 0.0], [0.33, 0.02], [0.33, 0.13], [0.3, 0.15], [0.29, 0.13], [0.29, 0.02], [0.3, 0.0]], 32, paint);
+        m.lathe(Mat::Metal, v3(0.0, 0.47, 0.0), Vec3::Y, &[[0.331, 0.0], [0.336, 0.004], [0.336, 0.03], [0.331, 0.034]], 32, red);
+        m.lathe(Mat::Steel, v3(0.0, 0.42, 0.0), Vec3::Y, &[[0.0, 0.0], [0.05, 0.02], [0.07, 0.1], [0.08, 0.28], [0.0, 0.3]], 16, dark * 2.0);
+        for i in 0..6 {
+            let q = ry(i as f32 * 1.0472);
+            m.slab(Mat::Steel, v3(0.0, 0.5, 0.0) + q * v3(0.0, 0.0, 0.17), v3(0.045, 0.004, 0.12), 0.002, q * rz(0.4), steel);
+            if i % 2 == 0 {
+                m.pipe(Mat::Steel, &[v3(0.0, 0.66, 0.0) + q * v3(0.0, 0.0, 0.1), v3(0.0, 0.56, 0.0) + q * v3(0.0, 0.0, 0.3)], 0.014, 8, steel);
+            }
+        }
+        m.lathe(Mat::Glow, v3(0.0, 0.415, 0.0), Vec3::NEG_Y, &[[0.045, 0.0], [0.03, 0.012], [0.0, 0.016]], 14, v3(0.2, 0.9, 1.6));
+        m.bind(HIPS);
+        return;
+    }
+    for i in 0..2 {
+        let r = |v: Vec3| side(v, i);
+        let (h, k, a) = (r(f.hip), r(f.knee), r(f.ankle));
+        joint_ball(m, h, 0.085, dark * 2.0);
+        m.lathe(Mat::Steel, h, k - h, &[[0.05, 0.05], [0.055, 0.28]], 12, steel);
+        m.slab(Mat::Metal, h.lerp(k, 0.5) + v3(0.0, 0.0, 0.03), v3(0.075, 0.1, 0.055), 0.02, arc(Vec3::NEG_Y, k - h), paint * 0.9);
+        m.bind(THIGH + i as u8);
+        m.lathe(Mat::Steel, k - Vec3::X * 0.075, Vec3::X, &[[0.0, 0.0], [0.062, 0.0], [0.066, 0.01], [0.066, 0.14], [0.062, 0.15], [0.0, 0.15]], 16, dark * 2.4);
+        m.lathe(Mat::Metal, k + v3(0.0, -0.03, 0.0), a - k, &[[0.06, 0.0], [0.085, 0.04], [0.105, 0.2], [0.1, 0.25], [0.0, 0.25]], 16, paint);
+        m.pipe(Mat::Steel, &[k + v3(0.0, 0.0, -0.05), a + v3(0.0, 0.03, -0.09)], 0.014, 8, Vec3::splat(0.35));
+        m.bind(SHIN + i as u8);
+        m.slab(Mat::Metal, a + v3(0.0, -0.075, 0.05), v3(0.105, 0.045, 0.19), 0.025, Quat::IDENTITY, paint * 0.75);
+        m.slab(Mat::Plastic, a + v3(0.0, -0.118, 0.05), v3(0.11, 0.014, 0.195), 0.006, Quat::IDENTITY, dark);
+        joint_ball(m, a + v3(0.0, -0.02, 0.0), 0.06, steel);
+        m.slab(Mat::Metal, a + v3(0.0, -0.045, 0.19), v3(0.1, 0.03, 0.04), 0.015, rx(0.5), red);
+        m.bind(FOOT + i as u8);
+    }
+}
+fn bot_body(m: &mut Rigged, part: &str) {
+    let [paint, dark, steel, red] = BOT;
+    if part == "bot_light" {
+        // A spine and a few ribs, with the works on show.
+        m.lathe(Mat::Steel, v3(0.0, 0.88, 0.0), Vec3::Y, &(0..=18).flat_map(|i| { let y = i as f32 * 0.037; [[0.05, y], [0.036, y + 0.018]] }).collect::<Vec<_>>(), 12, dark * 2.4);
+        for (y, r) in [(1.05, 0.17), (1.17, 0.2), (1.29, 0.22), (1.41, 0.21)] {
+            m.pipe(Mat::Steel, &(0..=20).map(|i| i as f32 / 20.0 * std::f32::consts::TAU).map(|a| v3(a.sin() * r, y, a.cos() * r * 0.75)).collect::<Vec<_>>(), 0.012, 7, steel);
+        }
+        m.pipe(Mat::Steel, &[v3(-0.36, 1.4, 0.0), v3(0.36, 1.4, 0.0)], 0.03, 10, steel);
+        m.slab(Mat::Metal, v3(0.0, 1.5, 0.0), v3(0.19, 0.05, 0.13), 0.02, Quat::IDENTITY, paint);
+        m.slab(Mat::Metal, v3(0.0, 1.2, 0.0), v3(0.1, 0.1, 0.085), 0.015, Quat::IDENTITY, paint * 0.8);
+        m.slab(Mat::Metal, v3(0.0, 1.2, 0.087), v3(0.07, 0.03, 0.006), 0.003, Quat::IDENTITY, red);
+        m.lathe(Mat::Glow, v3(0.05, 1.26, 0.085), Vec3::Z, &[[0.014, 0.0], [0.0, 0.01]], 10, v3(1.2, 0.5, 0.08));
+        for s in [-1.0, 1.0] {
+            m.pipe(Mat::Plastic, &curve(&[v3(s * 0.07, 1.12, 0.03), v3(s * 0.13, 1.06, 0.05), v3(s * 0.09, 0.98, 0.03), v3(s * 0.04, 0.92, 0.0)], 4), 0.012, 7, [red, dark][(s > 0.0) as usize]);
+        }
+        m.bind(CHEST);
+        return;
+    }
     // Boiler of a body.
     m.lathe(Mat::Metal, v3(0.0, 0.95, 0.0), Vec3::Y, &[[0.0, -0.06], [0.2, -0.06], [0.25, -0.02], [0.29, 0.1], [0.305, 0.3], [0.3, 0.46], [0.26, 0.56], [0.19, 0.61], [0.17, 0.615]], 32, paint);
     for y in [0.98, 1.22, 1.44] {
@@ -1450,7 +1581,54 @@ fn robot(detail: f32) -> [Rigged; 2] {
         m.lathe(Mat::Steel, v3(s * 0.1, 1.18, -0.43), Vec3::Y, &[[0.0, 0.0], [0.045, 0.0], [0.05, 0.02], [0.05, 0.24], [0.03, 0.28], [0.0, 0.29]], 14, v3(0.32, 0.26, 0.1));
         m.pipe(Mat::Plastic, &curve(&[v3(s * 0.1, 1.47, -0.43), v3(s * 0.13, 1.56, -0.36), v3(s * 0.19, 1.55, -0.2), v3(s * 0.2, 1.49, -0.12)], 4), 0.016, 8, dark);
     }
+    if part == "bot_heavy" {
+        // Slabs of plate bolted on all round.
+        for (z, back) in [(1.0, false), (-1.0, true)] {
+            for x in [-1.0, 1.0] {
+                let q = ry(x * z * 0.5 + if back { std::f32::consts::PI } else { 0.0 });
+                m.slab(Mat::Metal, v3(x * 0.17, 1.27, z * 0.34), v3(0.17, 0.23, 0.022), 0.012, q * rx(-0.06), paint * 0.85);
+                for y in [1.1, 1.44] {
+                    m.lathe(Mat::Steel, v3(x * 0.17, y, z * 0.36) + q * v3(0.11, 0.0, 0.0), q * Vec3::Z, &[[0.018, 0.0], [0.016, 0.012], [0.0, 0.015]], 6, steel);
+                }
+            }
+        }
+        for s in [-1.0, 1.0] {
+            m.slab(Mat::Metal, v3(s * 0.4, 1.53, 0.0), v3(0.13, 0.03, 0.17), 0.02, rz(s * -0.3), paint);
+            m.slab(Mat::Metal, v3(s * 0.5, 1.45, 0.0), v3(0.022, 0.08, 0.17), 0.012, rz(s * 0.15), red);
+        }
+        m.slab(Mat::Metal, v3(0.0, 0.96, 0.29), v3(0.2, 0.08, 0.022), 0.01, rx(0.25), paint * 0.7);
+    }
     m.bind(CHEST);
+}
+fn bot_head(m: &mut Rigged, part: &str) {
+    let [paint, dark, steel, red] = BOT;
+    if part == "bot_lens" {
+        // One great eye on a stalk.
+        m.lathe(Mat::Steel, v3(0.0, 1.53, 0.0), Vec3::Y, &[[0.1, 0.0], [0.05, 0.03], [0.045, 0.14], [0.06, 0.16]], 16, dark * 2.0);
+        m.lathe(Mat::Metal, v3(0.0, 1.75, -0.13), Vec3::Z, &[[0.0, 0.0], [0.08, 0.0], [0.11, 0.03], [0.115, 0.17], [0.135, 0.19], [0.135, 0.27], [0.12, 0.28], [0.11, 0.25]], 28, paint);
+        m.lathe(Mat::Gloss, v3(0.0, 1.75, 0.09), Vec3::Z, &[[0.115, 0.0], [0.1, 0.02], [0.06, 0.035], [0.0, 0.04]], 24, v3(0.02, 0.012, 0.03));
+        m.lathe(Mat::Glow, v3(0.0, 1.75, 0.126), Vec3::Z, &[[0.03, 0.0], [0.02, 0.006], [0.0, 0.009]], 14, v3(2.6, 0.16, 0.05));
+        m.lathe(Mat::Metal, v3(0.0, 1.75, 0.03), Vec3::Z, &[[0.137, 0.03], [0.142, 0.035], [0.142, 0.055], [0.137, 0.06]], 28, red);
+        for s in [-1.0, 1.0] {
+            m.pipe(Mat::Steel, &[v3(s * 0.05, 1.84, -0.08), v3(s * 0.11, 2.02, -0.13)], 0.004, 6, steel);
+        }
+        m.bind(HEAD);
+        return;
+    }
+    if part == "bot_lamp" {
+        // A floodlight for a face.
+        m.lathe(Mat::Steel, v3(0.0, 1.54, 0.0), Vec3::Y, &[[0.14, 0.0], [0.14, 0.05], [0.07, 0.06]], 20, dark * 2.0);
+        m.slab(Mat::Metal, v3(0.0, 1.71, -0.01), v3(0.21, 0.115, 0.1), 0.03, Quat::IDENTITY, paint);
+        m.slab(Mat::Metal, v3(0.0, 1.84, 0.03), v3(0.22, 0.012, 0.13), 0.008, rx(0.12), red);
+        m.lathe(Mat::Steel, v3(-0.065, 1.71, 0.08), Vec3::Z, &[[0.1, 0.0], [0.1, 0.05], [0.09, 0.05], [0.075, 0.03]], 24, steel);
+        m.lathe(Mat::Glow, v3(-0.065, 1.71, 0.09), Vec3::Z, &[[0.088, 0.012], [0.06, 0.026], [0.0, 0.034]], 24, v3(2.4, 2.2, 1.6));
+        m.lathe(Mat::Glow, v3(0.12, 1.74, 0.09), Vec3::Z, &[[0.026, 0.0], [0.02, 0.014], [0.0, 0.02]], 12, v3(2.6, 0.16, 0.05));
+        for i in 0..4 {
+            m.slab(Mat::Paint, v3(0.12, 1.68 - i as f32 * 0.016, 0.091), v3(0.045, 0.004, 0.002), 0.001, Quat::IDENTITY, dark * 0.4);
+        }
+        m.bind(HEAD);
+        return;
+    }
     // Head: a dome with one long eye.
     m.lathe(Mat::Steel, v3(0.0, 1.555, 0.0), Vec3::Y, &[[0.13, 0.0], [0.13, 0.05]], 24, dark * 2.0);
     m.lathe(Mat::Metal, v3(0.0, 1.6, 0.0), Vec3::Y, &[[0.0, 0.0], [0.175, 0.0], [0.19, 0.015], [0.19, 0.075]], 32, paint);
@@ -1461,24 +1639,35 @@ fn robot(detail: f32) -> [Rigged; 2] {
     m.pipe(Mat::Steel, &[v3(0.12, 1.75, -0.08), v3(0.13, 1.96, -0.1)], 0.004, 6, steel);
     m.lathe(Mat::Glow, v3(0.13, 1.95, -0.1), Vec3::Y, &[[0.0, 0.0], [0.011, 0.008], [0.0, 0.022]], 8, v3(1.8, 0.12, 0.04));
     m.bind(HEAD);
-    m.lathe(Mat::Steel, v3(0.0, 0.74, 0.0), Vec3::Y, &[[0.0, -0.07], [0.12, -0.07], [0.2, 0.0], [0.2, 0.1], [0.23, 0.15]], 24, dark * 2.2);
-    m.bind(HIPS);
-    let ball = |m: &mut Rigged, p: Vec3, r: f32, c: Vec3| m.lathe(Mat::Steel, p, Vec3::Y, &(0..=8).map(|i| i as f32 / 8.0 * std::f32::consts::PI).map(|a| [r * a.sin(), -r * a.cos()]).collect::<Vec<_>>(), 14, c);
+}
+fn bot_arms(m: &mut Rigged, part: &str) {
+    let ([paint, dark, steel, red], f) = (BOT, &MACHINE);
     for i in 0..2 {
         let r = |v: Vec3| side(v, i);
         let (s, e, w) = (r(f.shoulder), r(f.elbow), r(f.wrist));
-        ball(&mut m, s, 0.095, dark * 2.0);
+        joint_ball(m, s, 0.095, dark * 2.0);
         m.lathe(Mat::Metal, s + r(v3(0.02, 0.02, 0.0)), r(v3(1.0, 0.75, 0.0)), &[[0.125, 0.0], [0.12, 0.05], [0.085, 0.09], [0.0, 0.105]], 20, paint);
         // Ribbed hose arms.
         let ribs = |a: Vec3, b: Vec3, r: f32| (0..=14).flat_map(move |i| { let l = a.distance(b); [[r, (i as f32 - 0.3) / 14.0 * l], [r * 0.82, (i as f32 + 0.2) / 14.0 * l]] }).collect::<Vec<_>>();
         m.lathe(Mat::Plastic, s, e - s, &ribs(s, e, 0.052), 12, dark);
         m.bind(ARM + i as u8);
-        ball(&mut m, e, 0.068, steel);
+        joint_ball(m, e, 0.068, steel);
         let d = (w - e).normalize();
         m.lathe(Mat::Metal, e + d * 0.03, d, &[[0.055, 0.0], [0.075, 0.02], [0.082, 0.2], [0.07, 0.27], [0.0, 0.275]], 18, paint);
         m.lathe(Mat::Metal, e + d * 0.12, d, &[[0.078, 0.0], [0.0835, 0.0], [0.085, 0.03], [0.079, 0.03]], 18, red);
         m.bind(FORE + i as u8);
-        if i == 0 {
+        if part == "bot_saws" {
+            // A blade on either hand, upright.
+            m.lathe(Mat::Steel, w - d * 0.02, d, &[[0.05, 0.0], [0.05, 0.05], [0.03, 0.06], [0.03, 0.1], [0.0, 0.1]], 12, steel);
+            let (c, x) = (w + d * 0.17, d.cross(Vec3::Z).cross(d).normalize().cross(d).normalize());
+            let teeth: Vec<[f32; 2]> = vec![[0.0, -0.005], [0.125, -0.004], [0.13, 0.0], [0.125, 0.004], [0.0, 0.005]];
+            m.lathe(Mat::Steel, c, x, &teeth, 28, Vec3::splat(0.42));
+            for k in 0..14 {
+                let a = Quat::from_axis_angle(x, k as f32 * 0.4488);
+                m.slab(Mat::Steel, c + a * (d * 0.134), v3(0.004, 0.013, 0.013), 0.002, Quat::from_mat3(&Mat3::from_cols(x, a * d, x.cross(a * d))) * rx(0.785), Vec3::splat(0.35));
+            }
+            m.lathe(Mat::Metal, c - x * 0.02, x, &[[0.0, 0.0], [0.035, 0.0], [0.035, 0.04], [0.0, 0.04]], 12, red);
+        } else if i == 0 {
             // Clamp.
             m.lathe(Mat::Steel, w - d * 0.02, d, &[[0.035, 0.0], [0.035, 0.05], [0.055, 0.06], [0.055, 0.085], [0.0, 0.085]], 12, steel);
             let u = d.cross(Vec3::Z).normalize();
@@ -1487,6 +1676,15 @@ fn robot(detail: f32) -> [Rigged; 2] {
                 let b = w + d * 0.06;
                 m.pipe(Mat::Steel, &[b + o * 0.04, b + o * 0.085 + d * 0.06, b + o * 0.075 + d * 0.12, b + o * 0.02 + d * 0.17], 0.013, 6, steel);
             }
+        } else if part == "bot_nails" {
+            // Short and square, with a drum of nails.
+            m.lathe(Mat::Steel, w - d * 0.02, d, &[[0.055, 0.0], [0.055, 0.05], [0.0, 0.05]], 12, steel);
+            let up = d.cross(Vec3::Z).normalize();
+            let q = Quat::from_mat3(&Mat3::from_cols(up, d.cross(up), d));
+            m.slab(Mat::Metal, w + d * 0.11, v3(0.04, 0.035, 0.09), 0.01, q, paint * 0.8);
+            m.pipe(Mat::Steel, &[w + d * 0.18, w + d * 0.29], 0.014, 10, dark * 2.0);
+            m.lathe(Mat::Steel, w + d * 0.26, d, &[[0.022, 0.0], [0.022, 0.03], [0.012, 0.031]], 12, dark * 1.4);
+            m.lathe(Mat::Metal, w + d * 0.1 + q * v3(0.0, -0.035, 0.0), q * Vec3::NEG_Y, &[[0.0, 0.0], [0.062, 0.0], [0.062, 0.05], [0.0, 0.05]], 16, red);
         } else {
             // Laser.
             m.lathe(Mat::Steel, w - d * 0.02, d, &[[0.055, 0.0], [0.055, 0.04], [0.03, 0.05], [0.03, 0.2], [0.042, 0.21], [0.042, 0.25], [0.02, 0.25], [0.018, 0.23], [0.0, 0.23]], 14, dark * 1.6);
@@ -1496,22 +1694,7 @@ fn robot(detail: f32) -> [Rigged; 2] {
             }
         }
         m.bind(HAND + i as u8);
-        let (h, k, a) = (r(f.hip), r(f.knee), r(f.ankle));
-        ball(&mut m, h, 0.085, dark * 2.0);
-        m.lathe(Mat::Steel, h, k - h, &[[0.05, 0.05], [0.055, 0.28]], 12, steel);
-        m.slab(Mat::Metal, h.lerp(k, 0.5) + v3(0.0, 0.0, 0.03), v3(0.075, 0.1, 0.055), 0.02, arc(Vec3::NEG_Y, k - h), paint * 0.9);
-        m.bind(THIGH + i as u8);
-        m.lathe(Mat::Steel, k - Vec3::X * 0.075, Vec3::X, &[[0.0, 0.0], [0.062, 0.0], [0.066, 0.01], [0.066, 0.14], [0.062, 0.15], [0.0, 0.15]], 16, dark * 2.4);
-        m.lathe(Mat::Metal, k + v3(0.0, -0.03, 0.0), a - k, &[[0.06, 0.0], [0.085, 0.04], [0.105, 0.2], [0.1, 0.25], [0.0, 0.25]], 16, paint);
-        m.pipe(Mat::Steel, &[k + v3(0.0, 0.0, -0.05), a + v3(0.0, 0.03, -0.09)], 0.014, 8, Vec3::splat(0.35));
-        m.bind(SHIN + i as u8);
-        m.slab(Mat::Metal, a + v3(0.0, -0.075, 0.05), v3(0.105, 0.045, 0.19), 0.025, Quat::IDENTITY, paint * 0.75);
-        m.slab(Mat::Plastic, a + v3(0.0, -0.118, 0.05), v3(0.11, 0.014, 0.195), 0.006, Quat::IDENTITY, dark);
-        ball(&mut m, a + v3(0.0, -0.02, 0.0), 0.06, steel);
-        m.slab(Mat::Metal, a + v3(0.0, -0.045, 0.19), v3(0.1, 0.03, 0.04), 0.015, rx(0.5), red);
-        m.bind(FOOT + i as u8);
     }
-    [m, open]
 }
 
 // ------------------------------------------------------------------------------------ the fox
@@ -2097,12 +2280,12 @@ pub fn build(name: &str, detail: f32) -> Option<[Rigged; 2]> {
         "una" => una(detail),
         "stella" => stella(detail),
         "gunnar" => gunnar(detail),
-        "ragna" | "otto" | "disa" | "kari" | "isleifur" | "marteinn" | "halldor" | "settler_a" | "settler_b" | "settler_c" | "settler_d" => citizen(detail, name),
+        "ragna" | "otto" | "disa" | "kari" | "hekla" | "isleifur" | "marteinn" | "halldor" | "settler_a" | "settler_b" | "settler_c" | "settler_d" => citizen(detail, name),
         "raider" => raider(detail),
         "draugur" => draugur(detail),
         "ember" => ember(detail),
         "haugbui" => haugbui(detail),
-        "robot" => robot(detail),
+        _ if name.starts_with("bot_") => bot(detail, name),
         "fox" => fox(detail),
         "knight" => knight(detail),
         "spider" => spider(detail),
@@ -2110,4 +2293,4 @@ pub fn build(name: &str, detail: f32) -> Option<[Rigged; 2]> {
         _ => return None,
     })
 }
-pub const ALL: [&str; 25] = ["marteinn", "halldor", "sigrun", "bjarki", "una", "stella", "gunnar", "ragna", "otto", "disa", "kari", "isleifur", "settler_a", "settler_b", "settler_c", "settler_d", "raider", "draugur", "ember", "haugbui", "robot", "fox", "knight", "spider", "beetle"];
+pub const ALL: [&str; 37] = ["marteinn", "halldor", "sigrun", "bjarki", "una", "stella", "gunnar", "ragna", "otto", "disa", "kari", "hekla", "isleifur", "settler_a", "settler_b", "settler_c", "settler_d", "raider", "draugur", "ember", "haugbui", "bot_feet", "bot_tracks", "bot_hover", "bot_light", "bot_body", "bot_heavy", "bot_dome", "bot_lens", "bot_lamp", "bot_laser", "bot_nails", "bot_saws", "fox", "knight", "spider", "beetle"];

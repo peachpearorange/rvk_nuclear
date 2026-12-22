@@ -14,7 +14,7 @@ pub enum Perk {
     // survival
     RadResist, Seal, Glow, Stomach, Medic, Animals, Beauty, Anatomy, Cannibal, Chemist,
     // cunning
-    Scrapper, Ammo, Gunsmith, Armourer, Robots, Finder, Explorer, Quiet, Learner, Haggle,
+    Scrapper, Ammo, Gunsmith, Armourer, Robots, Builder, Finder, Explorer, Quiet, Learner, Haggle,
 }
 use Perk::*;
 
@@ -76,7 +76,8 @@ pub const BRANCHES: [(&str, &[Def]); 4] = [
         d(Ammo, "Skotfæragerð", &[(Scrapper, 1)], &["Tvöfalt fleiri skot úr sama efni."]),
         d(Gunsmith, "Byssusmiður", &[(Scrapper, 1)], &["Þú getur smíðað veiðiriffil."]),
         d(Armourer, "Brynjusmiður", &[(Scrapper, 1), (Tough, 1)], &["Þú getur smíðað brynplötur.", "Hver brynplata ver 16 % í stað 12 %."]),
-        d(Robots, "Vélamál", &[(Scrapper, 1)], &["Þú getur slökkt á varðvélmennum ef þú kemst alveg að þeim, og þú skaðar þau 25 % meira."]),
+        d(Robots, "Vélamál", &[(Scrapper, 1)], &["Þú getur slökkt á vélmennum ef þú kemst alveg að þeim, og þú skaðar þau 25 % meira."]),
+        d(Builder, "Vélmennasmíð", &[(Robots, 1)], &["Þú getur smíðað belti, ketil, kastara og sagir á vélmenni.", "Þú getur líka smíðað svifbúnað, brynvörn, linsu og leysi."]),
         d(Finder, "Fundvísi", &[], &["Einn hlutur í viðbót í hverri hirslu.", "Tveir hlutir í viðbót í hverri hirslu."]),
         d(Explorer, "Landkönnuður", &[(Finder, 1)], &["Kortið sýnir merka staði sem þú hefur ekki fundið."]),
         d(Haggle, "Prútt", &[], &["Þú borgar minna og færð meira fyrir það sem þú selur.", "Þú borgar enn minna og færð enn meira."]),
@@ -100,7 +101,7 @@ impl Kind {
             Kind::Fox | Kind::Spider | Kind::Beetle => 15,
             Kind::Draugur => 20,
             Kind::Ember | Kind::Raider => 25,
-            Kind::Robot => 50,
+            Kind::Robot(_) => 50,
             Kind::Haugbui => 100,
             Kind::Survivor(_) => 0,
         }
@@ -184,7 +185,7 @@ impl Player {
     pub fn against(&self, k: Kind) -> f32 {
         match k {
             Kind::Fox | Kind::Spider | Kind::Beetle if self.perk(Hunter) > 0 => 1.5,
-            Kind::Robot if self.perk(Robots) > 0 => 1.25,
+            Kind::Robot(_) if self.perk(Robots) > 0 => 1.25,
             _ => 1.0,
         }
     }
@@ -320,7 +321,7 @@ mod tests {
         pl.bag.add(Item::ArmourPlate, 1);
         pl.worn = true;
         let all = |pl: &Player| {
-            [pl.damage(&gun), pl.damage(&Item::Crowbar.weapon().unwrap()), pl.blast().0, pl.blast().1, pl.soft(), pl.carry(), pl.handling(), pl.exposed(), pl.noticed(true), pl.climbs(), pl.max_hp(), pl.dose(Item::MedKit).0, pl.dose(Item::Rations).1, pl.makes((Item::RifleAmmo, 5)) as f32, pl.pace(&Item::Crowbar.weapon().unwrap()), pl.throw(), pl.heft(Item::MedKit), pl.against(Kind::Fox), pl.against(Kind::Robot), pl.worth(20) as f32, pl.luck().0, pl.luck().1, pl.breaks(), pl.lasts(Item::Steam), pl.price(Item::MedKit).0 as f32, pl.price(Item::MedKit).1 as f32]
+            [pl.damage(&gun), pl.damage(&Item::Crowbar.weapon().unwrap()), pl.blast().0, pl.blast().1, pl.soft(), pl.carry(), pl.handling(), pl.exposed(), pl.noticed(true), pl.climbs(), pl.max_hp(), pl.dose(Item::MedKit).0, pl.dose(Item::Rations).1, pl.makes((Item::RifleAmmo, 5)) as f32, pl.pace(&Item::Crowbar.weapon().unwrap()), pl.throw(), pl.heft(Item::MedKit), pl.against(Kind::Fox), pl.against(Kind::Robot(crate::robots::Bot::GUARD)), pl.worth(20) as f32, pl.luck().0, pl.luck().1, pl.breaks(), pl.lasts(Item::Steam), pl.price(Item::MedKit).0 as f32, pl.price(Item::MedKit).1 as f32]
         };
         let plain = all(&pl);
         assert_eq!(plain, [24.0, 22.0, 150.0, 7.5, 0.88, 80.0, 1.6, 1.0, 0.5, 2.1, 100.0, 60.0, 6.0, 5.0, 0.55, 14.0, 1.0, 1.0, 1.0, 20.0, 0.05, 2.0, 1.0, 10.0, 60.0, 20.0]);

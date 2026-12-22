@@ -42,7 +42,7 @@ You are slower, and seen at half the distance, or an eighth from behind. The fir
 
 Killing things, finding named places and finishing quests give experience. Every level gives one perk to choose, on the P page. There are no skills or attributes besides.
 You can do most things from the start, but making grenades, rifles and armour plates takes a perk. Perks make you better at it or let you do more: climb higher, take junk apart anywhere, switch off robots, walk past foxes.
-Some have several levels and some need others first. All 44 are in one table in `src/perks.rs`, with what they do to numbers right below it.
+Some have several levels and some need others first. All 45 are in one table in `src/perks.rs`, with what they do to numbers right below it.
 
 Eating the dead is one of them: sneak up to the body of a person and press E, and you choose between searching it and eating it.
 
@@ -55,6 +55,14 @@ One hit in twenty does double damage. Head, arms and legs can be crippled, their
 ## Shops
 
 Ragna and Dísa in Skrot, Stella on Grandi and Bjarki buy and sell for krónur, which lie in containers and in raiders' pockets. They have new stock after you have slept.
+
+## Companions and robots
+
+Hekla, who used to be a Tollman, stands outside the gate of Skrot and comes along if you ask. So does a robot you build. One person and one robot can follow you at a time. They fight what is after you, are knocked out rather than killed, and wait or go home when told.
+
+Three houses have a cellar where someone once built robots: Hreinn's in the centre, Addý's in Vesturbær and Sturla's in Hlíðar. A dead robot stands in front of each. On the robot workbench inside you choose undercarriage, body, head and arms, each of three kinds, made from the same components as everything else. The better parts take the perk Vélmennasmíð. You have one robot, and can change its parts at any of the benches.
+
+The robots that roam the city are put together from the same parts: guards, road robots with ploughs, hovering mail robots and the filleting robots on Grandi.
 
 ## Who is out there
 
@@ -71,7 +79,7 @@ Ragna and Dísa in Skrot, Stella on Grandi and Bjarki buy and sell for krónur, 
 
 - **Settlers**: small groups with no colours, on rooftops, in broken houses, in shacks and walled streets. Friendly. Raiders live the same way, and shoot.
 
-Also draugar, foxes and sentry robots. In some houses draugar, mutated spiders or mutated beetles lie dormant until you walk in on them. They do not exist until you are within 30 m, and then cost one distance check a frame. Cairns with orange rags mark safe paths.
+Also draugar, foxes and robots. In some houses draugar, mutated spiders or mutated beetles lie dormant until you walk in on them. They do not exist until you are within 30 m, and then cost one distance check a frame. Cairns with orange rags mark safe paths.
 
 Some things are not in any list of quests: Harpa's robots leave guests with a ticket and empty hands alone, somebody owns the bed in Bjarnaborg,
 and the map is wrong near Tjörnin.
@@ -93,7 +101,9 @@ and the map is wrong near Tjörnin.
    gardens, graves, shrines, wrecks, settlements, raider forts. Some settlements and all forts are streets
    shut at both ends with trash walls between houses that still stand, and barricades reach from house to house.
    `src/settle.rs` builds the settlements in, on and against houses: ramps up to a flat roof or a broken floor, patched floors
-   and roofs, shacks, trash walls where the house is open, planks to the next roof, and two-storey rows of shacks. `src/town.rs` builds Skrot, `src/timemachine.rs` the time machine, `src/stories.rs` the smaller stories tied to one place, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read, `src/computers.rs` what is on the computers and floppy disks.
+   and roofs, shacks, trash walls where the house is open, planks to the next roof, and two-storey rows of shacks. `src/town.rs` builds Skrot, `src/cellars.rs` the robot makers' cellars, `src/timemachine.rs` the time machine, `src/stories.rs` the smaller stories tied to one place, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read, `src/computers.rs` what is on the computers and floppy disks.
+
+`src/robots.rs` has the robot parts and what they do, `src/friends.rs` how companions follow and fight.
 
 ## How it is drawn
 
@@ -112,7 +122,7 @@ and the map is wrong near Tjörnin.
 `tools/fetch_assets.py` rebuilds the textures. None of the tools are needed to play.
 
 `cargo test` checks the blast curve, that doors and stairs are walkable, that every piece of slab in a ruin has a wall under it, that no hill comes up
-through a floor, that scenes are dense, clear of walls and cheap enough to draw, that nearly everyone in the settlements can be reached on foot, that computers and sleepers are where they should be, that the bus in the opening can be walked through, that what the smaller stories need can be walked to, and crafting, and that every model can be built. `src/testdrive.rs` plays the game
+through a floor, that scenes are dense, clear of walls and cheap enough to draw, that nearly everyone in the settlements can be reached on foot, that computers and sleepers are where they should be, that the robot cellars can be walked down into, that companions keep up indoors, that the bus in the opening can be walked through, that what the smaller stories need can be walked to, and crafting, and that every model can be built. `src/testdrive.rs` plays the game
 from a script in `RVK_TEST`.
 
 Every push builds the web version and puts it on GitHub Pages (`.github/workflows/pages.yml`). To try it locally: `trunk serve --release`.

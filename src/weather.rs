@@ -1,7 +1,6 @@
 //! Changing weather. Everything about it that the shaders need is in `Air`.
 use crate::Game;
 use crate::city::Rng;
-use crate::player::Mode;
 use crate::prelude::*;
 use crate::sound::{GUSTS, Sound};
 
@@ -32,7 +31,8 @@ pub struct Air {
     /// Snow lying on the ground.
     pub white: f32,
     pub flash: f32,
-    pub pad: Vec2,
+    /// How far the wind has carried the clouds.
+    pub drift: Vec2,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -106,7 +106,7 @@ const BLEND: f32 = 14.0;
 pub fn change(g: &mut Game) {
     let dt = g.dt;
     let Game { sky: w, log, snd, solids, pl, mode, .. } = g;
-    if *mode != Mode::Play {
+    if !mode.live() {
         return;
     }
     w.left -= dt;
@@ -147,7 +147,7 @@ pub fn change(g: &mut Game) {
         rainfall: (old.rainfall + (wind + Vec3::NEG_Y * 13.0) * dt / boxes).fract(),
         snowfall: (old.snowfall + (wind + Vec3::NEG_Y * 1.5) * dt / boxes).fract(),
         flash: (old.flash - dt * 4.0).max(0.0),
-        pad: Vec2::ZERO,
+        drift: old.drift + wind.xz() * dt * 0.0025,
     };
     // `light` must not feed on its own flash when the next change starts from here.
     if w.since == 0.0 {

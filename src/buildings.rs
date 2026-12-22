@@ -373,15 +373,7 @@ impl<'a> Plan<'a> {
     /// Rubble depth on the ground floor.
     fn mound(&self, p: Vec2) -> f32 {
         let lost = (1.15 - self.standing(p) * 1.7).clamp(0.0, 1.0);
-        let n = self.b.poly.len();
-        let edge = (0..n)
-            .map(|i| {
-                let (a, b) = (self.b.poly[i], self.b.poly[(i + 1) % n]);
-                let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
-                p.distance(a.lerp(b, t))
-            })
-            .fold(f32::MAX, f32::min);
-        lost * (0.55 * self.b.levels as f32 + 0.4).min(3.2) * (0.35 + 1.1 * noise(p / 2.6, self.seed + 1)) * (edge / 2.4).clamp(0.06, 1.0)
+        lost * (0.55 * self.b.levels as f32 + 0.4).min(3.2) * (0.35 + 1.1 * noise(p / 2.6, self.seed + 1)) * (edge(&self.b.poly, p) / 2.4).clamp(0.06, 1.0)
     }
 
     pub fn near(&self, city: &City, blast: &Blast, cover: &Cover, out: &mut Built) {
@@ -465,13 +457,12 @@ impl<'a> Plan<'a> {
                     let y = s as f32 * STOREY;
                     let h = (top - y).min(STOREY);
                     let k = Rng::new(self.seed * 911 + ei as u64 * 131 + i as u64 * 17 + s as u64).f();
-                    let tall_glass = self.b.mat == "glass";
                     let (skin, tint) = if s == 0 { (self.base_skin, self.base) } else { (self.skin, self.tint) };
                     let open = |far: f32| city.building_at(a.lerp(b, 0.5) + e.out * far).is_none();
                     let front = self.shop && s == 0 && open(2.5);
                     let (ww, sill, head) = if door && s == 0 {
                         (1.2, 0.0, 2.15)
-                    } else if tall_glass || self.win == Win::Glass {
+                    } else if self.win == Win::Glass {
                         (w - 0.25, 0.1, 2.9)
                     } else if front && w > 1.4 {
                         (w - 0.4, 0.4, 2.55)
@@ -515,7 +506,7 @@ impl<'a> Plan<'a> {
                         }
                         self.between(out, skin, p, q, [inn; 2], y + head, y + h, tint, inner, grey);
                         // cracks run from the corners of openings; higher up they are too thin to see
-                        if s < 5 && skin == Mat::Plaster && !tall_glass && h >= STOREY {
+                        if s < 5 && skin == Mat::Plaster && h >= STOREY {
                             let mut q = Rng::new(self.seed * 79 + ei as u64 * 137 + i as u64 * 11 + s as u64);
                             let (u, n) = (up((b - a) / w, 0.0), up(e.out * 0.012, 0.0));
                             for (c, sx, yy, sy) in [(p, -1.0, head, 1.0), (q2, 1.0, head, 1.0), (p, -1.0, sill, -1.0), (q2, 1.0, sill, -1.0)] {
@@ -541,7 +532,7 @@ impl<'a> Plan<'a> {
                         let g = out.g(Mat::Concrete);
                         let (l, t) = (y0 + y + sill, y0 + y + head);
                         g.face(up(p + inn, t), up(q + inn, t), up(q, t), up(p, t), grey);
-                        if !tall_glass && !door && !gone {
+                        if !door && !gone {
                             // What is left of the window: bars, and on wooden houses a casing round them.
                             let turn = Quat::from_rotation_y(-(b - a).y.atan2((b - a).x));
                             let dark = self.win == Win::Glass || front && self.win != Win::Cross;
@@ -606,15 +597,7 @@ impl<'a> Plan<'a> {
                             let mid = (a + b + o) / 2.0;
                             out.shapes.push(Shape::Box { at: mid, half: Vec2::new(a.distance(b) / 2.0, 0.55), rot: yaw_rot(-(b - a).y.atan2((b - a).x)), y0: y - 0.18, y1: y });
                         }
-                        if tall_glass {
-                            // Harpa's steel honeycomb, glass long gone
-                            let o = e.out * 0.15;
-                            let (c, st) = ((l + t) / 2.0, Vec3::splat(0.25));
-                            let m = p.lerp(q, 0.5) + o;
-                            for (x, yy) in [(p, l), (q, l), (p, t), (q, t)] {
-                                out.g(Mat::Rust).bar(up(x + o, yy), up(m + (x - p.lerp(q, 0.5)) * 0.4, c), 0.06, st);
-                            }
-                        } else if !door && s < 2 && k > 0.3 && k < 0.42 {
+                        if !door && s < 2 && k > 0.3 && k < 0.42 {
                             // boarded up
                             for n in 0..4 {
                                 let yy = l + 0.2 + n as f32 * (head - sill - 0.3) / 3.5;
@@ -832,7 +815,7 @@ impl<'a> Plan<'a> {
 
         // ---- inner walls: the same rooms on every floor
         let mut inner_walls: Vec<(i32, Vec2, Vec2)> = vec![];
-        if self.b.area > 40.0 && self.b.usage != "workshop" && self.b.mat != "glass" {
+        if self.b.area > 40.0 && self.b.usage != "workshop" {
             let mut parts = vec![];
             let hall = matches!(&*self.b.usage, "shop" | "food" | "bar" | "church");
             let big = if hall { 6 } else { 3 + (r.u() % 2) as i32 };
@@ -1007,6 +990,14 @@ impl<'a> Plan<'a> {
                 }
             }
         }
+        // Something Ísleifur wants, just inside the door or on top of what is left.
+        if let Some((item, _)) = crate::quest::PARTS.iter().find(|p| self.b.name.as_deref() == Some(p.1)) {
+            let (o, d) = open.first().map_or((self.b.centre, Vec2::X), |&(ei, i)| (self.edges[ei].at(i).lerp(self.edges[ei].at(i + 1), 0.5), -self.edges[ei].out));
+            // Nothing lying over it.
+            let clear = |p: &Vec2| inside(&self.b.poly, *p) && !out.geo.iter().chain(&out.small).flat_map(|g| &g.blocks).any(|(c, h, _)| (c.y - y0 - self.mound(*p)).abs() < 2.0 && c.xz().distance(*p) < h.length() + 0.25);
+            let p = (3..20).flat_map(|k| [0.0, 0.5, -0.5, 1.0, -1.0].map(|a| o + Vec2::from_angle(a).rotate(d) * k as f32 * 0.4)).find(clear).unwrap_or(o + d * 1.7);
+            out.props.push(item_prop((1 << 40) + 90 + *item as u64, *item, up(p, y0 + self.mound(p) + 0.03), 0.4));
+        }
     }
 
     /// Wall slab with collision, `inn` thick at either end; the side it starts from is on the right of a to b. Heights are relative to the ground floor.
@@ -1117,6 +1108,7 @@ const OFFICE: &[Furniture] = &[
 const WORK: &[Furniture] = &[
     f("tool_chest", 0.36, 0.18, 0.4, 0.0, Container),
     f("tool_chest", 0.36, 0.18, 0.4, 0.0, Container),
+    f("workbench", 0.66, 0.38, 0.96, 0.0, Bench),
     f("workbench", 0.66, 0.38, 0.96, 0.0, Bench),
     f("barrel", 0.28, 0.28, 0.87, 0.0, Scenery),
     f("crate", 0.41, 0.21, 0.34, 0.34, Container),

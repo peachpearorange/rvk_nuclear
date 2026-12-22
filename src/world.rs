@@ -114,11 +114,31 @@ pub fn make() -> (City, Blast, Cover) {
         let m = cover.at(p);
         1.0 - 0.88 * m.x - 0.7 * m.y * (1.0 - m.x)
     });
-    let blast = simulate(&mut city);
+    let mut blast = simulate(&mut city);
+    // Glass does not stand up to this, whatever the sums say.
+    let harpa = city.named("Harpa");
+    blast.damage[harpa].amount = 1.6;
     town::dig(&mut city);
     cover.strew(&city, &blast);
     city.index_buildings();
+    pile(&mut city, harpa);
+    for (_, name) in crate::quest::PARTS {
+        let c = city.buildings[city.named(name)].centre;
+        city.places.insert(name.into(), [c.x, -c.y]);
+    }
     (city, blast, cover)
+}
+/// Turn a building into a hill of itself.
+fn pile(city: &mut City, i: usize) {
+    let half = Vec2::from(city.half);
+    let poly = &city.buildings[i].poly;
+    for (k, h) in city.height.iter_mut().enumerate() {
+        let p = Vec2::new((k % city.nx) as f32, (k / city.nx) as f32) * city.step - half;
+        if inside(poly, p) {
+            let t = (edge(poly, p) / 19.0).min(1.0);
+            *h += 9.0 * t * (2.0 - t) * (0.55 + 0.75 * noise(p / 8.0, 5)) + 1.1 * noise(p / 3.1, 6);
+        }
+    }
 }
 pub fn chunk_of(p: Vec2) -> IVec2 {
     (p / CHUNK).floor().as_ivec2()
@@ -132,11 +152,11 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
     let mut chunks = Chunks::default();
     let half = Vec2::from(city.half);
     for (i, b) in city.buildings.iter().enumerate() {
-        if b.name.as_deref() != Some("Hallgrímskirkja") {
+        if !matches!(b.name.as_deref(), Some("Hallgrímskirkja" | "Harpa")) {
             chunks.map.entry(chunk_of(b.centre)).or_default().buildings.push(i);
         }
     }
-    scatter(city, blast, cover, church, &mut chunks);
+    scatter(city, blast, cover, church, sites, &mut chunks);
     let keep_off = |p: Vec2| p.distance(church.at(0.0, 30.0)) < 44.0 || p.distance(blast.zero) < blast.crater_r * 1.3 || p.distance(city.place("Sólfar")) < 11.0 || sites.taken(p) || town::taken(city, p) || p.distance(kiosk_at(city)) < 7.0;
     let scenes = details::plan(city, blast, cover, &keep_off);
     info!("{} scenes", scenes.len());
@@ -242,7 +262,7 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     gfx.add_static([&g, &none, &none, &none], false, false);
 
     // Landmarks are few and must show on the skyline, so they are always at full detail.
-    for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b)] {
+    for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b), &|b: &mut Built| glass_hill(city, b), &|b: &mut Built| crate::timemachine::build(city, sites.machine, b)] {
         let mut b = Built::default();
         build(&mut b);
         gfx.add_static([&b.geo[0], &b.geo[1], &b.small[0], &b.small[1]], false, true);
@@ -265,11 +285,11 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
 }
 
 /// Street furniture, wrecks, trees and roadside junk.
-fn scatter(city: &City, blast: &Blast, cover: &Cover, church: &Church, chunks: &mut Chunks) {
+fn scatter(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites: &Sites, chunks: &mut Chunks) {
     let mut r = Rng::new(4242);
     let mut n = 1u64 << 41;
     let put = |chunks: &mut Chunks, p: Vec2, o: Outdoor| chunks.map.entry(chunk_of(p)).or_default().outdoor.push(o);
-    let free = |p: Vec2| city.building_at(p).is_none() && city.water(p).is_none() && p.distance(blast.zero) > blast.crater_r * 1.5 && p.distance(church.at(0.0, 30.0)) > 42.0 && !town::taken(city, p);
+    let free = |p: Vec2| city.building_at(p).is_none() && city.water(p).is_none() && p.distance(blast.zero) > blast.crater_r * 1.5 && p.distance(church.at(0.0, 30.0)) > 42.0 && !town::taken(city, p) && !sites.taken(p);
     let psi = |p: Vec2| overpressure(p.distance(blast.zero));
     let all = streets::junctions(city);
     let crossing: std::collections::HashSet<IVec2> = all.iter().map(|j| (j.0 / 14.0).round().as_ivec2()).collect();
@@ -490,10 +510,10 @@ impl Chunks {
     pub fn lights(&self) -> impl Iterator<Item = &Light> {
         self.lights.iter().chain(self.map.values().filter_map(|i| i.near.as_ref()).flat_map(|n| &n.1))
     }
-    /// Put the pump controller on the floor of Harpa.
+    /// Put the pump controller on what is left of Harpa.
     pub fn add_quest_item(&mut self, city: &City) {
-        let b = city.buildings.iter().find(|b| b.name.as_deref() == Some("Harpa")).expect("Harpa");
-        let p = up(b.centre, b.base + 0.14);
-        self.map.entry(chunk_of(b.centre)).or_default().props.push(item_prop((1 << 40) + 99, Item::PumpController, p, 0.4));
+        let c = city.buildings[city.named("Harpa")].centre;
+        let p = up(c, city.ground(c) + 0.14);
+        self.map.entry(chunk_of(c)).or_default().props.push(item_prop((1 << 40) + 99, Item::PumpController, p, 0.4));
     }
 }

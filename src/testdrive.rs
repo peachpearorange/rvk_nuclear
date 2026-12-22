@@ -33,7 +33,7 @@ impl Script {
 
 /// Runs before each frame, in place of a keyboard and mouse.
 pub fn run(s: &mut Script, g: &mut Game) -> Do {
-    let Game { input: keys, pl, chunks, city, solids, quest, scenes, sites, mode, target, npcs, t: now, .. } = g;
+    let Game { input: keys, pl, chunks, city, solids, quest, machine, scenes, sites, mode, target, npcs, t: now, .. } = g;
     for k in s.held.drain(..) {
         keys.set(k, false);
     }
@@ -76,6 +76,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             let p = match a[1] {
                 "plane" => sites.plane,
                 "trawler" => sites.trawler,
+                "machine" => sites.machine,
                 "town" => crate::town::centre(city),
                 k => scenes.iter().filter(|s| format!("{:?}{}", s.scene, s.who.map_or(String::new(), |w| format!("{w:?}"))).starts_with(k)).map(|s| s.p).min_by(|x, y| x.distance(pl.pos.xz()).total_cmp(&y.distance(pl.pos.xz()))).expect("scene"),
             };
@@ -142,7 +143,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
                 let p = p.with_y(city.ground(p.xz()));
                 let part: Vec<&str> = name.split(':').collect();
                 let g = |i: usize| part.get(i).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
-                let kinds = [Kind::Draugur, Kind::Fox, Kind::Raider, Kind::Robot, Kind::Ember, Kind::Haugbui, Kind::Survivor(Who::Sigrun), Kind::Survivor(Who::Bjarki), Kind::Survivor(Who::Una), Kind::Survivor(Who::Stella), Kind::Survivor(Who::Gunnar), Kind::Survivor(Who::Ragna), Kind::Survivor(Who::Otto), Kind::Survivor(Who::Disa), Kind::Survivor(Who::Kari)];
+                let kinds = [Kind::Draugur, Kind::Fox, Kind::Raider, Kind::Robot, Kind::Ember, Kind::Haugbui, Kind::Survivor(Who::Sigrun), Kind::Survivor(Who::Bjarki), Kind::Survivor(Who::Una), Kind::Survivor(Who::Stella), Kind::Survivor(Who::Gunnar), Kind::Survivor(Who::Ragna), Kind::Survivor(Who::Otto), Kind::Survivor(Who::Disa), Kind::Survivor(Who::Kari), Kind::Survivor(Who::Isleifur)];
                 let yaw = (-f.x).atan2(-f.z);
                 if let Some(k) = kinds.into_iter().find(|k| format!("{k:?}").contains(part[0])) {
                     let act = [Act::Idle, Act::Walk, Act::Run, Act::Attack, Act::Die].into_iter().find(|x| part.get(1).is_some_and(|p| format!("{x:?}") == *p)).unwrap_or(Act::Idle);
@@ -165,7 +166,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             s.wait = 1;
             return Do::Shot(format!("{}.png", a[1]));
         }
-        "state" => info!("TEST state t={:.1} pos {:.1} hp {:.1} rads {:.1} mode {:?} quest {:?} weapon {:?} clip {:?} target {:?} ground {:.1} bag {:?}", now, pl.pos, pl.hp, pl.rads, *mode, *quest, pl.weapon, pl.clip, target.prompt, city.ground(pl.pos.xz()), pl.bag.0),
+        "state" => info!("TEST state t={:.1} pos {:.1} hp {:.1} rads {:.1} mode {:?} quest {:?} {:?} weapon {:?} clip {:?} target {:?} ground {:.1} bag {:?}", now, pl.pos, pl.hp, pl.rads, *mode, *quest, *machine, pl.weapon, pl.clip, target.prompt, city.ground(pl.pos.xz()), pl.bag.0),
         x => panic!("unknown test step {x}"),
     }
     Do::Nothing

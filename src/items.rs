@@ -14,6 +14,8 @@ pub enum Item {
     Rations, CannedFish, MedKit, RadFlush,
     // gear
     PistolAmmo, RifleAmmo, Crowbar, Pistol, Rifle, Grenade, ArmourPlate, PumpController,
+    // for the time machine
+    AtomClock, RadioTube, MagnetCoil,
 }
 use Item::*;
 
@@ -23,6 +25,8 @@ pub enum Use {
     Junk(&'static [(Item, u32)]),
     /// hp restored, rads added (negative removes)
     Aid(f32, f32),
+    /// The same, but it takes a while to go down.
+    Food(f32, f32),
     Ammo,
     Weapon(Weapon),
     /// Damage at the centre.
@@ -85,8 +89,8 @@ impl Item {
             Microwave => d("Örbylgjuofn", 6.0, "microwave", 0.5, 0.0, Junk(&[(Steel, 4), (Circuitry, 1), (Glass, 1), (Copper, 1)])),
             PropaneTank => d("Gaskútur", 5.0, "propane_tank", 0.8, 0.0, Junk(&[(Steel, 4), (Oil, 1)])),
             RubberDuck => d("Gúmmíönd", 0.2, "rubber_duck", 0.6, 0.0, Junk(&[(Plastic, 1), (Cloth, 1)])),
-            Rations => d("Neyðarskammtur", 0.5, "rations", 1.0, 0.0, Aid(25.0, 6.0)),
-            CannedFish => d("Fiskur í dós", 0.3, "fish_can", 1.6, 0.0, Aid(15.0, 12.0)),
+            Rations => d("Neyðarskammtur", 0.5, "rations", 1.0, 0.0, Food(25.0, 6.0)),
+            CannedFish => d("Fiskur í dós", 0.3, "fish_can", 1.6, 0.0, Food(15.0, 12.0)),
             MedKit => d("Sjúkrakassi", 1.0, "med_kit", 0.7, 0.0, Aid(60.0, 0.0)),
             RadFlush => d("Geislaskol", 0.2, "radflush", 1.0, 0.0, Aid(0.0, -300.0)),
             PistolAmmo => d("9 mm skot", 0.01, "ammo_box", 0.8, 0.0, Ammo),
@@ -97,6 +101,9 @@ impl Item {
             Grenade => d("Handsprengja", 0.5, "grenade", 1.0, 0.03, Thrown(crate::effects::BLAST_DAMAGE)),
             ArmourPlate => d("Brynplata úr skroti", 4.0, "armour_plate", 1.0, 0.0, Component),
             PumpController => d("Dælustýring", 2.0, "pump_controller", 1.0, 0.0, Quest),
+            AtomClock => d("Atómklukka", 4.0, "atom_clock", 1.0, 0.0, Quest),
+            RadioTube => d("Sendilampi", 1.0, "radio_tube", 1.0, 0.0, Quest),
+            MagnetCoil => d("Segulspóla", 6.0, "magnet_coil", 1.0, 0.0, Quest),
         }
     }
     pub fn weapon(self) -> Option<Weapon> {
@@ -110,7 +117,7 @@ impl Item {
     pub fn section(self) -> usize {
         match self.def().usage {
             Use::Weapon(_) | Use::Thrown(_) | Use::Ammo => 0,
-            Use::Aid(..) => 1,
+            Use::Aid(..) | Use::Food(..) => 1,
             _ if self == Item::ArmourPlate => 2,
             _ => 3,
         }
@@ -178,7 +185,7 @@ fn table(usage: &str) -> &'static [Item] {
         "school" => &[Laptop, LightBulb, Tape, Gamepad, Thermos, RubberDuck],
         "hotel" => &[AlarmClock, AlarmClock, LightBulb, Camera, Rations, RubberDuck, Boombox],
         "shop" => &[Camera, CassettePlayer, Gamepad, Boombox, PlasticJug, RubberDuck, Rations],
-        _ => &[TinCan, TinCan, AlarmClock, LightBulb, PlasticJug, CassettePlayer, BrassPot, RubberDuck, Gamepad, CannedFish, Tape, Thermos, Wrench, Boombox, Microwave],
+        _ => &[TinCan, TinCan, AlarmClock, LightBulb, PlasticJug, CassettePlayer, BrassPot, RubberDuck, Gamepad, CannedFish, CannedFish, Rations, Tape, Thermos, Wrench, Boombox, Microwave],
     }
 }
 pub fn loot_item(usage: &str, r: &mut Rng) -> Item {
@@ -218,7 +225,7 @@ mod tests {
     #[test]
     fn everything_has_a_model() {
         let made = RECIPES.iter().flat_map(|r| r.needs.iter().map(|n| n.0).chain([r.makes.0]));
-        for i in ["medical", "food", "bar", "workshop", "police", "office", "school", "hotel", "shop", ""].iter().flat_map(|u| table(u).to_vec()).chain(made).chain([Crowbar, PumpController]) {
+        for i in ["medical", "food", "bar", "workshop", "police", "office", "school", "hotel", "shop", ""].iter().flat_map(|u| table(u).to_vec()).chain(made).chain([Crowbar, PumpController, AtomClock, RadioTube, MagnetCoil]) {
             assert!(crate::models::build(i.def().model, 2.2).iter().any(|m| !m.geo.is_empty()), "{i:?}");
         }
     }

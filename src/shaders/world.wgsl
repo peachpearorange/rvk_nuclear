@@ -9,7 +9,7 @@ struct Air {
     wind: vec3<f32>, wet: f32,
     rainfall: vec3<f32>, rain: f32,
     snowfall: vec3<f32>, snow: f32,
-    white: f32, flash: f32, pad: vec2<f32>,
+    white: f32, flash: f32, drift: vec2<f32>,
 }
 struct Frame {
     clip: mat4x4<f32>,
@@ -394,7 +394,7 @@ struct SkyOut { @builtin(position) clip: vec4<f32>, @location(0) far: vec4<f32> 
 }
 @fragment fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
     let d = normalize(i.far.xyz);
-    var p = d.xz / (max(d.y, 0.0) + 0.12) * 0.9 - F.air.wind.xz * F.air.time * 0.0025;
+    var p = d.xz / (max(d.y, 0.0) + 0.12) * 0.9 - F.air.drift;
     var n = 0.0;
     for (var o = 1.0; o < 32.0; o *= 2.0) {
         n += blobs(p * o + o * 17.0) * 0.5 / o;

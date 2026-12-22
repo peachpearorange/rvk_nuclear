@@ -27,6 +27,7 @@ pub enum Who {
     Otto,
     Disa,
     Kari,
+    Isleifur,
 }
 impl Who {
     pub fn name(self) -> &'static str {
@@ -40,6 +41,7 @@ impl Who {
             Who::Otto => "Ottó sprengjuvörður",
             Who::Disa => "Dísa á kaffihúsinu",
             Who::Kari => "Kári í hliðinu",
+            Who::Isleifur => "Ísleifur á Arnarhóli",
         }
     }
 }
@@ -55,10 +57,10 @@ pub enum Kind {
     Haugbui,
     Survivor(Who),
 }
-struct Stats {
+pub struct Stats {
     hp: f32,
     damage: f32,
-    speed: f32,
+    pub speed: f32,
     sight: f32,
     /// 0 = melee
     shoots: f32,
@@ -78,7 +80,7 @@ impl Kind {
             Kind::Survivor(w) => w.name(),
         }
     }
-    fn stats(self) -> Stats {
+    pub fn stats(self) -> Stats {
         let s = |hp, damage, speed, sight, shoots, delay, radius, height| Stats { hp, damage, speed, sight, shoots, delay, radius, height };
         match self {
             Kind::Draugur => s(60.0, 11.0, 4.6, 24.0, 0.0, 1.2, 0.35, 1.8),
@@ -167,7 +169,7 @@ impl Npc {
     pub fn posed(kind: Kind, pos: Vec3, yaw: f32, act: Act, clock: f32) -> Npc {
         Npc { id: 0, kind, pos, hp: 100.0, alert: 0.0, home: Vec2::ZERO, wander: Vec2::ZERO, wait: 0.0, cooldown: 0.0, windup: 0.0, aim: Vec2::ZERO, dodge: 0.0, stuck: 0.0, yaw, act, clock, was: (act, clock) }
     }
-    fn act(&mut self, a: Act) {
+    pub fn act(&mut self, a: Act) {
         if self.act != a {
             self.was = (self.act, self.clock);
             (self.act, self.clock) = (a, 0.0);
@@ -219,7 +221,7 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
             // Outdoor spots in this block: open ground, not water, not inside a wall.
             let spots: Vec<Vec2> = (0..12).map(|_| lo + Vec2::new(r.f(), r.f()) * CHUNK).filter(|p| city.building_at(*p).is_none() && city.water(*p).is_none() && p.abs().cmplt(half - 30.0).all()).collect();
             let mid = lo + CHUNK / 2.0;
-            if spots.len() < 4 || mid.distance(church.at(0.0, 25.0)) < 120.0 || mid.distance(start) < 95.0 || mid.distance(sites.trawler) < 110.0 || mid.distance(town::centre(city)) < 95.0 {
+            if spots.len() < 4 || mid.distance(church.at(0.0, 25.0)) < 120.0 || mid.distance(start) < 95.0 || mid.distance(sites.trawler) < 110.0 || mid.distance(town::centre(city)) < 95.0 || mid.distance(sites.machine) < 95.0 {
                 continue;
             }
             let hot = blast.rads(mid);
@@ -253,7 +255,7 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
     }
     // Whoever belongs to the scenes.
     for s in scenes {
-        if s.p.distance(start) < 60.0 || s.p.distance(church.at(0.0, 25.0)) < 120.0 || s.p.distance(town::centre(city)) < 80.0 {
+        if s.p.distance(start) < 60.0 || s.p.distance(church.at(0.0, 25.0)) < 120.0 || s.p.distance(town::centre(city)) < 80.0 || s.p.distance(sites.machine) < 80.0 {
             continue;
         }
         let mut group = |kind: Kind, n: usize, d: f32| {
@@ -282,7 +284,7 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
     // Set pieces.
     let harpa = city.buildings.iter().find(|b| b.name.as_deref() == Some("Harpa")).expect("Harpa");
     for o in [Vec2::new(12.0, 6.0), Vec2::new(-20.0, -4.0), Vec2::new(22.0, -14.0)] {
-        add(&mut pop, Kind::Robot, up(harpa.centre + o, harpa.base + 0.2));
+        add(&mut pop, Kind::Robot, up(harpa.centre + o, city.ground(harpa.centre + o) + 0.2));
     }
     let hall = city.place("Austurvöllur");
     for i in 0..5 {
@@ -307,6 +309,7 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
     }
     let p = city.place("Sólfar") + Vec2::new(-9.0, 6.0);
     add(&mut pop, Kind::Survivor(Who::Una), up(p, city.ground(p)));
+    add(&mut pop, Kind::Survivor(Who::Isleifur), crate::timemachine::stand(city, sites.machine));
     info!("{} creatures and people", pop.spawns.len());
     pop
 }
@@ -340,10 +343,10 @@ pub fn spawn(g: &mut Game) {
 
 pub fn think(g: &mut Game) {
     let dt = g.dt;
-    let Game { npcs, pl, city, solids, fx, snd, t: now, mode, .. } = g;
+    let Game { npcs, pl, city, solids, fx, snd, t: now, mode, rig, .. } = g;
     let now = *now;
     // Menus pause the world, as in Fallout.
-    if *mode != Mode::Play {
+    if !mode.live() {
         return;
     }
     let eye = pl.eye();
@@ -357,10 +360,14 @@ pub fn think(g: &mut Game) {
             n.act(Act::Die);
             continue;
         }
-        if let Kind::Survivor(_) = n.kind {
+        if let Kind::Survivor(w) = n.kind {
+            if w == Who::Isleifur && rig.t.is_some() {
+                continue; // on his way
+            }
             n.act(Act::Idle);
-            if flat < 5.0 {
-                n.yaw = to.x.atan2(to.z);
+            if matches!(*mode, Mode::Talk(x, _) if x == w) {
+                let turn = (to.x.atan2(to.z) - n.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                n.yaw += turn.clamp(-2.5 * dt, 2.5 * dt);
             }
             continue;
         }

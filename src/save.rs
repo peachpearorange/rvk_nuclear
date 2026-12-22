@@ -2,7 +2,7 @@
 use crate::Game;
 use crate::items::{Bag, Item};
 use crate::player::{Mode, OPENING};
-use crate::quest::Quest;
+use crate::quest::{Machine, Quest};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -18,6 +18,8 @@ pub struct Save {
     worn: bool,
     clip: HashMap<Item, u32>,
     quest: Quest,
+    #[serde(default)]
+    machine: Machine,
     boxes: HashMap<u64, Bag>,
     found: BTreeSet<String>,
     taken: HashSet<u64>,
@@ -33,7 +35,7 @@ pub fn last() -> Option<Save> {
 pub fn save(g: &mut Game) -> bool {
     let pl = &g.pl;
     let s = Save {
-        pos: pl.pos.into(), yaw: pl.yaw, hp: pl.hp, rads: pl.rads, bag: pl.bag.clone(), weapon: pl.weapon, worn: pl.worn, clip: pl.clip.clone(), quest: g.quest,
+        pos: pl.pos.into(), yaw: pl.yaw, hp: pl.hp, rads: pl.rads, bag: pl.bag.clone(), weapon: pl.weapon, worn: pl.worn, clip: pl.clip.clone(), quest: g.quest, machine: g.machine,
         boxes: g.boxes.clone(), found: g.found.clone(), taken: g.chunks.taken.clone(),
         dead: g.pop.dead.iter().copied().chain(g.npcs.iter().filter(|n| n.hp <= 0.0).map(|n| n.id)).collect(),
     };
@@ -48,6 +50,7 @@ pub fn load(g: &mut Game, s: Save) {
     (pl.hp, pl.rads, pl.ap, pl.dead) = (s.hp, s.rads, 100.0, 0.0);
     (pl.bag, pl.weapon, pl.worn, pl.clip, pl.reload, pl.cooldown) = (s.bag, s.weapon, s.worn, s.clip, 0.0, 0.0);
     (g.quest, g.boxes, g.found, g.chunks.taken) = (s.quest, s.boxes, s.found, s.taken);
+    (g.machine, g.rig) = (s.machine, Default::default());
     g.hurt = (s.hp, 0.0);
     // Everyone else comes back to where they live, except the dead.
     g.npcs.clear();
@@ -56,6 +59,7 @@ pub fn load(g: &mut Game, s: Save) {
     g.chunks.wait = 0.0;
     g.ready = false;
     (pl.climb, pl.step, pl.blink) = (None, 0.0, OPENING);
+    (pl.away, pl.meal) = (false, (0.0, 0.0));
     pl.hits.clear();
     g.mode = Mode::Play;
 }

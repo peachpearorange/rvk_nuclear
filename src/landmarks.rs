@@ -205,10 +205,95 @@ pub fn kiosk_at(city: &City) -> Vec2 {
     (0..400).map(|i| p + Vec2::from_angle(i as f32 * 2.4) * (i as f32).sqrt() * 1.5).find(|q| (0..9).all(|k| city.building_at(*q + Vec2::from_angle(k as f32 * 0.785) * 5.5 * (k < 8) as i32 as f32).is_none())).unwrap_or(p)
 }
 
+/// Harpa: a hill of glass, with what is left of the steel honeycomb that held it sticking out.
+pub fn glass_hill(city: &City, out: &mut Built) {
+    let poly = &city.buildings[city.named("Harpa")].poly;
+    let (lo, hi) = poly.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+    let mut r = Rng::new(2011);
+    let glass = |r: &mut Rng| {
+        let c = *r.pick(&[Vec3::new(0.2, 0.34, 0.33), Vec3::new(0.12, 0.26, 0.28), Vec3::new(0.3, 0.42, 0.42), Vec3::new(0.09, 0.2, 0.3), Vec3::new(0.2, 0.34, 0.33), Vec3::new(0.45, 0.3, 0.06), Vec3::new(0.1, 0.32, 0.16)]);
+        c * r.range(0.6, 1.3)
+    };
+    let spot = |r: &mut Rng, wide: f32| loop {
+        let p = lo - wide + Vec2::new(r.f(), r.f()) * (hi - lo + 2.0 * wide);
+        // Thinning out past the old walls.
+        if inside(poly, p) || edge(poly, p) < wide * r.f() * r.f() {
+            break p;
+        }
+    };
+    let ground = |p: Vec2| {
+        let n = Vec3::new(city.ground(p - Vec2::X) - city.ground(p + Vec2::X), 2.0, city.ground(p - Vec2::Y) - city.ground(p + Vec2::Y)).normalize();
+        (up(p, city.ground(p)), n)
+    };
+    // Shards, most of them lying flat.
+    for _ in 0..34000 {
+        let (o, n) = ground(spot(&mut r, 9.0));
+        let s = 0.12 + r.f().powi(3) * 0.9;
+        let stands = r.chance(0.15);
+        let lean = if stands { 1.3 } else { 0.35 };
+        let q = Quat::from_rotation_arc(Vec3::Y, n) * Quat::from_euler(EulerRot::YXZ, r.range(0.0, 6.3), r.range(-lean, lean), r.range(-lean, lean));
+        let c = glass(&mut r);
+        let o = o + Vec3::Y * s * lean * 0.3;
+        let k: Vec<Vec3> = (0..3 + (r.u() % 2) as usize).map(|i| o + q * up(Vec2::from_angle(-1.7 * i as f32 - r.range(0.0, 0.9)) * s * r.range(0.4, 1.0), 0.0)).collect();
+        out.small(Mat::Gloss).fan(&k, &vec![Vec2::ZERO; k.len()], c);
+        if stands {
+            let back: Vec<Vec3> = k.into_iter().rev().collect();
+            out.small(Mat::Gloss).fan(&back, &vec![Vec2::ZERO; back.len()], c);
+        }
+    }
+    // Floors and walls.
+    for i in 0..900 {
+        let (o, n) = ground(spot(&mut r, 5.0));
+        if i % 6 == 0 {
+            let q = Quat::from_rotation_arc(Vec3::Y, n) * Quat::from_euler(EulerRot::YXZ, r.range(0.0, 6.3), r.range(-0.5, 0.5), r.range(-0.4, 0.4));
+            out.g(Mat::Concrete).block(o, Vec3::new(r.range(0.7, 2.4), 0.13, r.range(0.6, 1.7)), q, Vec3::splat(r.range(0.25, 0.45)));
+        } else {
+            let s = r.range(0.12, 0.5);
+            chunk(out.g(Mat::Concrete), &mut r, o, Vec3::new(s, s * 0.7, s * 0.9), Vec3::splat(0.38));
+        }
+        if i % 5 == 0 {
+            let d = up(Vec2::from_angle(r.range(0.0, 6.3)), r.range(-0.1, 0.9)).normalize() * r.range(1.0, 3.5);
+            out.g(Mat::Rust).bar(o - d * 0.3, o + d, r.range(0.04, 0.11), Vec3::splat(0.3));
+        }
+    }
+    // Pieces of the front: six-sided cells of steel, a pane still in some.
+    for _ in 0..16 {
+        let (o, _) = ground(spot(&mut r, 0.0));
+        let q = Quat::from_euler(EulerRot::YXZ, r.range(0.0, 6.3), r.range(-1.25, -0.25), r.range(-0.3, 0.3));
+        let (wide, tall) = (3 + (r.u() % 4) as i32, 2 + (r.u() % 3) as i32);
+        const R: f32 = 0.85;
+        let steel = Vec3::splat(r.range(0.16, 0.3));
+        for i in -wide..=wide {
+            for j in 0..tall * 2 {
+                // Ragged at the edges.
+                if (i.abs() == wide || j + 1 == tall * 2) && r.chance(0.6) {
+                    continue;
+                }
+                let c = Vec3::new(i as f32 * R * 1.5, (j as f32 + if i & 1 == 0 { 0.0 } else { 0.5 }) * R * 1.732 - 0.6, 0.0);
+                let k = |a: i32| o + q * (c + Vec3::new((a as f32 * 1.0472).cos(), (a as f32 * 1.0472).sin(), 0.0) * R);
+                for a in 0..6 {
+                    out.g(Mat::Rust).bar(k(a), k(a + 1), 0.05, steel);
+                }
+                if r.chance(0.4) {
+                    let c = glass(&mut r);
+                    let n = 4 + (r.u() % 3) as i32;
+                    let k: Vec<Vec3> = (0..n).map(k).collect();
+                    let back: Vec<Vec3> = k.iter().rev().copied().collect();
+                    for k in [k, back] {
+                        out.g(Mat::Gloss).fan(&k, &vec![Vec2::ZERO; k.len()], c);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Big made-up wrecks that must show from far away.
 pub struct Sites {
     pub plane: Vec2,
     pub trawler: Vec2,
+    /// The time machine.
+    pub machine: Vec2,
     cranes: Vec<Vec2>,
 }
 impl Sites {
@@ -225,10 +310,10 @@ impl Sites {
                 })
                 .unwrap_or(want)
         };
-        Sites { plane: site(blast.zero, 190.0, 17.0, 99.0), trawler: site(city.place("Grandi"), 0.0, 15.0, 6.0), cranes: vec![site(city.place("Grandi"), 90.0, 6.0, 9.0), site(city.place("Harpa"), 130.0, 6.0, 9.0)] }
+        Sites { plane: site(blast.zero, 190.0, 17.0, 99.0), trawler: site(city.place("Grandi"), 0.0, 15.0, 6.0), machine: site(city.place("Arnarhóll"), 0.0, 7.0, 99.0), cranes: vec![site(city.place("Grandi"), 90.0, 6.0, 9.0), site(city.place("Harpa"), 130.0, 6.0, 9.0)] }
     }
     pub fn taken(&self, p: Vec2) -> bool {
-        p.distance(self.plane) < 24.0 || p.distance(self.trawler) < 19.0 || self.cranes.iter().any(|c| c.distance(p) < 8.0)
+        p.distance(self.plane) < 24.0 || p.distance(self.trawler) < 19.0 || p.distance(self.machine) < 12.0 || self.cranes.iter().any(|c| c.distance(p) < 8.0)
     }
     pub fn build(&self, city: &City, out: &mut Built) {
         self.airliner(city, out);

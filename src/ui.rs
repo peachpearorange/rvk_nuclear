@@ -7,7 +7,7 @@ use crate::handheld::{Handheld, SCREEN};
 use crate::input::{Input, Key};
 use crate::items::*;
 use crate::notes::NOTES;
-use crate::npc::Kind;
+use crate::npc::{Kind, Who};
 use crate::player::*;
 use crate::prelude::*;
 use crate::quest::*;
@@ -247,7 +247,7 @@ fn count(i: &Item, n: &u32) -> String {
     if *n > 1 { format!("{} ({n})", i.def().name) } else { i.def().name.to_string() }
 }
 /// Rows of the open list.
-fn rows(mode: Mode, tab: usize, pl: &Player, quest: Quest) -> Vec<String> {
+fn rows(mode: Mode, tab: usize, pl: &Player, talk: (Quest, Machine)) -> Vec<String> {
     match mode {
         Mode::Items => pl
             .bag
@@ -260,6 +260,7 @@ fn rows(mode: Mode, tab: usize, pl: &Player, quest: Quest) -> Vec<String> {
                     Use::Weapon(w) => format!("SKAÐI {:.0}{}", w.damage, if pl.weapon == *i { "  [Í HENDI]" } else { "" }),
                     Use::Aid(h, r) if r < 0.0 => format!("{r:.0} RAD{}", if h > 0.0 { format!("  +{h:.0} LÍF") } else { String::new() }),
                     Use::Aid(h, r) => format!("+{h:.0} LÍF{}", if r > 0.0 { format!("  +{r:.0} RAD") } else { String::new() }),
+                    Use::Food(h, r) => format!("+{h:.0} LÍF HÆGT  +{r:.0} RAD"),
                     Use::Thrown(d) => format!("SKAÐI {d:.0}  [G] KASTA"),
                     _ if *i == Item::ArmourPlate => format!("VÖRN {}%{}", 12 * (*n).min(3), if pl.worn { "  [Á ÞÉR]" } else { "" }),
                     _ => String::new(),
@@ -274,7 +275,7 @@ fn rows(mode: Mode, tab: usize, pl: &Player, quest: Quest) -> Vec<String> {
             }))
             .collect(),
         Mode::Start => vec!["HALDA ÁFRAM".into(), "NÝR LEIKUR".into()],
-        Mode::Talk(w, n) => line(w, n, quest, &pl.bag).1.iter().map(|x| x.0.to_string()).collect(),
+        Mode::Talk(w, n) => line(w, n, talk.0, talk.1, &pl.bag).1.iter().map(|x| x.0.to_string()).collect(),
         _ => vec![],
     }
 }
@@ -291,7 +292,7 @@ pub fn menus(g: &mut Game) {
         }
         return;
     }
-    let Game { input: keys, mode, cur, tab, hold, pl, quest, log, snd, last_mode: last, map, city, dt, .. } = g;
+    let Game { input: keys, mode, cur, tab, hold, pl, quest, machine, rig, log, snd, last_mode: last, map, city, dt, .. } = g;
     if *mode != Mode::Start && keys.just_pressed(Key::Tab) || keys.just_pressed(Key::Escape) && !matches!(*mode, Mode::Play | Mode::Start) {
         *mode = if *mode == Mode::Play && pl.dead == 0.0 { Mode::Items } else { Mode::Play };
         *cur = 0;
@@ -326,7 +327,7 @@ pub fn menus(g: &mut Game) {
             *cur = 0;
         }
     }
-    let n = rows(*mode, *tab, pl, *quest).len();
+    let n = rows(*mode, *tab, pl, (*quest, *machine)).len();
     // Holding the key keeps the list moving.
     let mut go = |a: Key, b: Key| {
         if keys.just_pressed(a) || keys.just_pressed(b) {
@@ -367,11 +368,17 @@ pub fn menus(g: &mut Game) {
                     Use::Weapon(_) => {
                         pl.weapon = i;
                         pl.reload = 0.0;
+                        pl.away = false;
                     }
                     Use::Aid(h, r) => {
                         pl.bag.take(i, 1);
                         pl.rads = (pl.rads + r).clamp(0.0, 1000.0);
                         pl.hp = (pl.hp + h).min(pl.max_hp());
+                        snd.play(Sound::Pick, 0.4);
+                    }
+                    Use::Food(h, r) => {
+                        pl.bag.take(i, 1);
+                        pl.meal = (pl.meal.0 + h, pl.meal.1 + r);
                         snd.play(Sound::Pick, 0.4);
                     }
                     _ if i == Item::ArmourPlate => {
@@ -405,8 +412,8 @@ pub fn menus(g: &mut Game) {
             }
         }
         Mode::Talk(w, node) if ok => {
-            let act = line(w, node, *quest, &pl.bag).1[*cur].1;
-            *mode = choose(act, w, quest, pl, log);
+            let act = line(w, node, *quest, *machine, &pl.bag).1[*cur].1;
+            *mode = choose(act, w, quest, machine, rig, pl, log);
             *last = *mode;
             *cur = 0;
         }
@@ -420,7 +427,7 @@ fn off(pl: &Player, p: Vec2) -> f32 {
     (d.x.atan2(-d.y) + pl.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 /// One line of compass: heading letters, plus a marker for the quest and found places.
-fn compass(pl: &Player, city: &City, found: &BTreeSet<String>, quest: Option<&str>) -> String {
+fn compass(pl: &Player, city: &City, found: &BTreeSet<String>, quests: &[(String, &str)]) -> String {
     const N: i32 = 33;
     let mut s = vec!['-'; N as usize];
     let mut put = |ang: f32, c: char| {
@@ -447,7 +454,7 @@ fn compass(pl: &Player, city: &City, found: &BTreeSet<String>, quest: Option<&st
     for (k, c) in ['N', 'A', 'S', 'V'].into_iter().enumerate() {
         put(k as f32 * q, c);
     }
-    if let Some(n) = quest {
+    for (_, n) in quests {
         put(bearing(city.place(n)), '!');
     }
     format!("[{}]", s.into_iter().collect::<String>())
@@ -460,6 +467,10 @@ pub fn draw(g: &mut Game, atlas: &mut Atlas, w: u32, h: u32, fov: f32) -> Vec<Ui
     let mut u = Ui { a: atlas, v: vec![], k, w: w as f32 / k, h: h as f32 / k };
     match g.mode {
         Mode::Play => hud(g, &mut u),
+        Mode::Talk(w, n) => {
+            hud(g, &mut u);
+            talk(g, &mut u, w, n);
+        }
         Mode::Items | Mode::Map => {}
         m => panel(g, &mut u, m),
     }
@@ -554,9 +565,11 @@ fn hud(g: &Game, u: &mut Ui) {
         u.rect(x, h - 50.0, 250.0, 13.0, DIM);
         u.rect(x + 2.0, h - 48.0, 246.0 * v.clamp(0.0, 100.0) / 100.0, 9.0, GREEN);
     }
+    let goals = goals(g.quest, g.machine, &pl.bag);
+    let fed = if pl.meal.0 > 0.0 { format!(" +{DIGEST:.0}/s") } else { String::new() };
     let rate = if pl.rad_rate > 0.05 { format!("  +{:.1}/s", pl.rad_rate).replace('.', ",") } else { String::new() };
-    u.text(40.0, h - 78.0, 20.0, 0.0, &format!("LÍF {:.0}/{:.0}   RAD {:.0}{rate}", pl.hp.max(0.0), pl.max_hp(), pl.rads));
-    u.text(40.0, h - 104.0, 20.0, 0.0, &compass(pl, &g.city, &g.found, g.quest.marker(&pl.bag)));
+    u.text(40.0, h - 78.0, 20.0, 0.0, &format!("LÍF {:.0}/{:.0}{fed}   RAD {:.0}{rate}", pl.hp.max(0.0), pl.max_hp(), pl.rads));
+    u.text(40.0, h - 104.0, 20.0, 0.0, &compass(pl, &g.city, &g.found, &goals));
     // Enemies nearby, in red along the compass.
     let cell = u.cell(20.0);
     for n in g.npcs.iter().filter(|n| n.hp > 0.0 && !matches!(n.kind, Kind::Survivor(_)) && n.pos.distance(pl.pos) < 50.0) {
@@ -574,7 +587,7 @@ fn hud(g: &Game, u: &mut Ui) {
             u.shape([at(i, 150.0), at(i + 1, 150.0), at(i + 1, 150.0 + thick(i + 1)), at(i, 150.0 + thick(i))], [255, 40, 30, (left.min(1.0) * 220.0) as u8]);
         }
     }
-    let ammo = match pl.weapon.weapon().and_then(|w| w.ammo) {
+    let ammo = match pl.weapon.weapon().filter(|_| !pl.away).and_then(|w| w.ammo) {
         Some(_) if pl.reload > 0.0 => "HLEÐ BYSSU".into(),
         Some(a) => format!("{} / {}", pl.clip.get(&pl.weapon).copied().unwrap_or(0), pl.bag.count(a)),
         None => String::new(),
@@ -586,21 +599,48 @@ fn hud(g: &Game, u: &mut Ui) {
     let n = (520.0 / u.cell(20.0)) as usize;
     let log = g.log.0.iter().map(|l| wrap(&l.0, n)).collect::<Vec<_>>().join("\n");
     u.text(40.0, 32.0, 20.0, 0.0, &log);
-    u.text(w - 40.0, 32.0, 19.0, 1.0, g.quest.objective(&pl.bag));
+    u.text(w - 40.0, 32.0, 19.0, 1.0, &goals.iter().map(|g| &*g.0).collect::<Vec<_>>().join("\n"));
+    let free = g.mode == Mode::Play;
     match g.target.loot.and_then(|id| g.boxes.get(&id)) {
         Some(b) => loot(g, u, b),
+        None if !free => {}
         None => _ = u.text(w / 2.0, h * 0.58, 23.0, 0.5, &g.target.prompt),
     }
     if pl.dead > 0.0 {
         u.text(w / 2.0, h * 0.42, 40.0, 0.5, "DAUÐINN SÓTTI ÞIG");
-    } else {
+    } else if free {
         u.rect(w / 2.0 - 2.5, h / 2.0 - 2.5, 5.0, 5.0, GREEN);
     }
+    let glare = g.rig.glare() * (1.0 - pl.pos.xz().distance(g.sites.machine) / 120.0).max(0.0);
+    u.rect(0.0, 0.0, w, h, [235, 245, 255, (glare * 255.0) as u8]);
     // Eyelids.
     let shut = pl.shut();
     if shut > 0.0 {
         u.rect(0.0, 0.0, w, h / 2.0 * shut + 1.0, [0, 0, 0, 255]);
         u.rect(0.0, h - h / 2.0 * shut - 1.0, w, h / 2.0 * shut + 2.0, [0, 0, 0, 255]);
+    }
+}
+
+/// What someone says and what you can answer, under what you see of them. The game goes on meanwhile.
+fn talk(g: &Game, u: &mut Ui, who: Who, node: u32) {
+    let (w, size) = (780.0, 21.0);
+    let line_h = size * 1.2;
+    let n = ((w - 36.0) / u.cell(size)) as usize;
+    let (says, _) = line(who, node, g.quest, g.machine, &g.pl.bag);
+    let says = wrap(says, n);
+    let answers = rows(g.mode, 0, &g.pl, (g.quest, g.machine));
+    let h = 74.0 + (says.lines().count() + answers.len()) as f32 * line_h;
+    let (x, y) = ((u.w - w) / 2.0, u.h - 122.0 - h);
+    u.rect(x, y, w, h, [0, 8, 4, 205]);
+    u.text(x + 18.0, y + 9.0, size, 0.0, &who.name().to_uppercase());
+    u.rect(x, y + 40.0, w, 2.0, GREEN);
+    let mut y = y + 50.0;
+    y += u.text(x + 18.0, y, size, 0.0, &says) + 10.0;
+    for (i, a) in answers.iter().enumerate() {
+        if i == g.cur {
+            u.rect(x, y - 1.0, w, line_h, DIM);
+        }
+        y += u.text(x + 18.0, y, size, 0.0, a);
     }
 }
 
@@ -637,7 +677,7 @@ fn loot(g: &Game, u: &mut Ui, b: &Bag) {
 }
 
 fn panel(g: &Game, u: &mut Ui, mode: Mode) {
-    let (pl, quest) = (&g.pl, g.quest);
+    let pl = &g.pl;
     let (sw, sh) = (u.w, u.h);
     u.rect(0.0, 0.0, sw, sh, [0, 8, 4, 255]);
     if mode == Mode::Map {
@@ -661,10 +701,9 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
         Mode::Items => format!("[HLUTIR]  KORT      ÞYNGD {:.0}/80   LÍF {:.0}/{:.0}   RAD {:.0}", pl.bag.weight(), pl.hp, pl.max_hp(), pl.rads) + &if pl.armour() > 0.0 { format!("   VÖRN {:.0}%", pl.armour() * 100.0) } else { String::new() },
         Mode::Map => " HLUTIR  [KORT]     GULT: þú   RAUTT: markmið".into(),
         Mode::Craft => "VINNUBEKKUR".into(),
-        Mode::Talk(w, _) => w.name().to_uppercase(),
         Mode::Note(n) => NOTES[n].title.into(),
         Mode::Start => "REYKJAVÍK NUCLEAR".into(),
-        Mode::Play => String::new(),
+        Mode::Play | Mode::Talk(..) => String::new(),
     };
     u.text(x, y + 14.0, 26.0, 0.0, &title);
     let help = match mode {
@@ -672,9 +711,8 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
         Mode::Map => "Draga eða WASD: færa   Hjól: stækka   BIL: finna mig   Q: hlutir   TAB: loka",
         Mode::Craft => "W/S eða hjól: velja   E: búa til   TAB: loka",
         Mode::Note(_) => "E: leggja frá sér",
-        Mode::Talk(..) => "W/S eða hjól: velja   E: segja   TAB: fara",
         Mode::Start => "W/S eða hjól: velja   E: byrja",
-        Mode::Play => "",
+        Mode::Play | Mode::Talk(..) => "",
     };
     u.text(x, y + h - 32.0, 18.0, 0.0, help);
     if mode == Mode::Map {
@@ -695,7 +733,7 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
     }
     let show = ((h - head - foot - 30.0) / (size * 1.2)) as usize - if mode == Mode::Items { 2 } else { 0 };
     let n = ((w - side) / u.cell(size)) as usize;
-    let list = rows(mode, g.tab, pl, quest);
+    let list = rows(mode, g.tab, pl, (g.quest, g.machine));
     let from = g.cur.saturating_sub(show - 4).min(list.len().saturating_sub(show));
     let list = list.iter().enumerate().skip(from).take(show).map(|(i, r)| format!("{} {r}", if i == g.cur { ">" } else { " " })).collect::<Vec<_>>().join("\n");
     let body = match mode {
@@ -703,7 +741,6 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
             let tabs = SECTIONS.iter().enumerate().map(|(i, s)| if i == g.tab { format!("[{s}]") } else { format!(" {s} ") }).collect::<Vec<_>>().join("  ");
             format!("{tabs}\n\n{}", if list.is_empty() { "  Ekkert." } else { &list })
         }
-        Mode::Talk(w, n) => format!("{}\n\n{list}", line(w, n, quest, &pl.bag).0),
         Mode::Note(n) => NOTES[n].body.into(),
         _ => list,
     };
@@ -722,7 +759,7 @@ fn map_page(g: &Game, u: &mut Ui) {
         u.rect(p.x - 4.0, p.y - 4.0, 8.0, 8.0, GREEN);
         u.text(p.x + 9.0, p.y - 10.0, 18.0, 0.0, n);
     }
-    if let Some(n) = g.quest.marker(&g.pl.bag) {
+    for (_, n) in goals(g.quest, g.machine, &g.pl.bag) {
         let p = at(g.city.place(n));
         u.rect(p.x - 6.0, p.y - 6.0, 12.0, 12.0, [255, 77, 51, 255]);
     }

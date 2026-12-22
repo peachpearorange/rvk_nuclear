@@ -3,7 +3,6 @@ use crate::Game;
 use crate::city::Rng;
 use crate::gfx::{Light, Scene, Sprite};
 use crate::npc::Kind;
-use crate::player::Mode;
 use crate::prelude::*;
 use crate::sound::Sound;
 use std::collections::VecDeque;
@@ -113,6 +112,35 @@ impl Effects {
             self.bit(SMOKE, at - d * 0.12, 0.05, [0.22, 0.012, 0.008, 0.6], v, 1.0, 0.45, 0.35);
         }
     }
+    pub fn chance(&mut self, p: f32) -> bool {
+        self.rng.chance(p)
+    }
+    /// Lightning between two points.
+    pub fn bolt(&mut self, a: Vec3, b: Vec3) {
+        const N: usize = 7;
+        let mut last = a;
+        for i in 1..=N {
+            let p = a.lerp(b, i as f32 / N as f32) + if i < N { self.any() * a.distance(b) * 0.09 } else { Vec3::ZERO };
+            self.line(last, p, 0.03, [0.3, 0.5, 1.0, 0.5], 0.09);
+            self.line(last, p, 0.008, [0.85, 0.95, 1.0, 1.0], 0.09);
+            last = p;
+        }
+        self.sparks(b, (a - b).normalize_or(Vec3::Y), 4, 3.0);
+    }
+    /// Light for this frame only.
+    pub fn glow(&mut self, at: Vec3, color: Vec3) {
+        self.lights.push((at, color, 1e-3, 1e-3));
+    }
+    /// A ball of light, for this frame.
+    pub fn orb(&mut self, at: Vec3, k: f32) {
+        for s in [2.6, 1.3] {
+            self.bit(FLASH, at, s * (0.3 + k), [0.45, 0.7, 1.0, k * 0.8], Vec3::ZERO, 0.0, 0.0, 0.06);
+        }
+    }
+    pub fn smoke(&mut self, at: Vec3) {
+        let (v, life) = (self.any() * 0.3 + Vec3::Y * 0.7, self.rng.range(1.0, 2.5));
+        self.bit(SMOKE, at, 0.12, [0.3, 0.3, 0.32, 0.4], v, -0.2, 0.35, life);
+    }
     fn blast(&mut self, at: Vec3) {
         for i in 0..5 {
             let (p, size) = (at + self.any() * 0.5 + Vec3::Y * 0.4, self.rng.range(1.0, 1.9));
@@ -144,7 +172,7 @@ pub const BLAST_DAMAGE: f32 = 150.0;
 pub fn step(g: &mut Game) {
     let dt = g.dt;
     let Game { fx, city, solids, npcs, pl, snd, log, mode, .. } = g;
-    if *mode != Mode::Play {
+    if !mode.live() {
         return;
     }
     for b in &mut fx.bits {

@@ -213,6 +213,17 @@ impl City {
 pub fn area(p: &[Vec2]) -> f32 {
     (0..p.len()).map(|i| p[i].perp_dot(p[(i + 1) % p.len()])).sum::<f32>().abs() * 0.5
 }
+/// How far it is to the nearest side.
+pub fn edge(poly: &[Vec2], p: Vec2) -> f32 {
+    let n = poly.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+            p.distance(a.lerp(b, t))
+        })
+        .fold(f32::MAX, f32::min)
+}
 pub fn inside(poly: &[Vec2], p: Vec2) -> bool {
     let mut r = false;
     let mut j = poly.len() - 1;
@@ -290,6 +301,9 @@ impl City {
             }
         }
     }
+    pub fn named(&self, name: &str) -> usize {
+        self.buildings.iter().position(|b| b.name.as_deref() == Some(name)).expect("a building with that name")
+    }
     /// Lowest and highest ground along a building's walls.
     fn fit(&self, i: usize) -> (f32, f32) {
         let b = &self.buildings[i];
@@ -363,7 +377,8 @@ mod tests {
     fn no_hills_indoors() {
         let (city, _, _) = crate::world::make();
         let (mut bad, mut all) = (0, 0);
-        for b in &city.buildings {
+        // Harpa is a hill, and has no indoors.
+        for b in city.buildings.iter().filter(|b| b.name.as_deref() != Some("Harpa")) {
             let (min, max) = b.poly.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
             for x in min.x as i32..=max.x as i32 {
                 for z in min.y as i32..=max.y as i32 {

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Sound {
-    Click, Shot, Rifle, Laser, Reload, Swing, Hit, Hurt, Clang, Boom, Thunder, Pick, Beep, Shout, Yap,
+    Click, Shot, Rifle, Laser, Reload, Swing, Hit, Hurt, Clang, Boom, Thunder, Pick, Beep, Shout, Yap, Warp,
     /// One of three, so that a crowd of draugar doesn't chant.
     Growl(u8),
     /// One of `GUSTS`.
@@ -169,6 +169,18 @@ fn synth() -> HashMap<Sound, Vec<f32>> {
     m.insert(Sound::Clang, wav(0.5, |t| n() * (-t * 140.0).exp() * 0.8 + [(523.0, 15.0), (1370.0, 11.0), (2210.0, 17.0), (3480.0, 24.0)].iter().map(|(f, d)| sin(t, *f) * (-t * d).exp() * 0.24).sum::<f32>()));
     m.insert(Sound::Boom, wav(1.8, |t| (lp(n(), 0.06 + 0.5 * (-t * 14.0).exp()) * 3.2 + sin(t, 52.0 - t * 12.0)) * (-t * 3.2).exp()));
     m.insert(Sound::Thunder, wav(4.0, |t| lp(n(), 0.025) * 6.0 * (t * 9.0).min(1.0) * (-t * 0.9).exp() * (0.6 + 0.4 * sin(t, 1.7) * sin(t, 0.6))));
+    // The time machine: a hum and a whine that climb for seven and a half seconds.
+    let (mut hum, mut whine, mut rush) = (0.0f32, 0.0f32, band(900.0, 1.2));
+    m.insert(Sound::Warp, wav(7.7, |t| {
+        let x = (t / 7.5).min(1.0);
+        hum += (38.0 + 90.0 * x * x) / RATE;
+        whine += (110.0 + 1500.0 * x * x * x) / RATE;
+        let s = |p: f32| (p * std::f32::consts::TAU).sin();
+        // It throbs once for every turn, and the turns come faster.
+        let beat = 0.65 + 0.35 * s(whine / 26.0);
+        let v = (s(hum) + 0.5 * s(hum * 2.01) + 0.3 * s(hum * 3.02)) * 0.35 + (s(whine) + 0.6 * s(whine * 1.007) + 0.3 * s(whine * 1.5)) * 0.16 * x + rush(n(), 0.5 + 2.0 * x) * 0.5 * x * x;
+        v * beat * (t * 2.0).min(1.0) * (0.35 + 0.65 * x) * ((7.7 - t) * 8.0).min(1.0)
+    }));
     // Steady air: anything that rose and fell in it would be heard coming round again. Gusts come on top.
     let mut air = band(700.0, 1.0);
     m.insert(Sound::Wind, seamless(9.0, |_| lp(n(), 0.05) * 1.1 + air(n(), 1.0) * 0.12));

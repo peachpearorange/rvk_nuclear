@@ -25,6 +25,7 @@ mod sound;
 mod streets;
 #[cfg(not(target_arch = "wasm32"))]
 mod testdrive;
+mod timemachine;
 mod town;
 mod ui;
 mod weather;
@@ -60,6 +61,8 @@ pub struct Game {
     pub npcs: Vec<npc::Npc>,
     pub pl: Player,
     pub quest: quest::Quest,
+    pub machine: quest::Machine,
+    pub rig: timemachine::Rig,
     /// What has been searched, and what is left in it.
     pub boxes: HashMap<u64, items::Bag>,
     /// Named places the player has reached.
@@ -111,7 +114,7 @@ impl Game {
         log.say("Einhver kveikir eld í Hallgrímskirkju á hverju kvöldi. Fylgdu turninum.");
         let save = save::last();
         Game {
-            input: default(), city, blast, cover, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), boxes: default(), found: default(),
+            input: default(), city, blast, cover, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), machine: default(), rig: default(), boxes: default(), found: default(),
             mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, looting: None, tab: 0, hold: 0.0, target: default(), map: default(), holo: default(), pad: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
             lamp_on: false, placed: false, ready: false, busy: false, tick: 0.0, t: 0.0, dt: 0.0,
         }
@@ -131,6 +134,7 @@ impl Game {
         ui::discover(self);
         npc::spawn(self);
         npc::think(self);
+        timemachine::step(self);
         effects::step(self); // before new ones, so a flash is seen at its brightest
         player::fight(self);
         weather::change(self);
@@ -141,6 +145,7 @@ impl Game {
         let mut model = |n: &'static str, far: bool| models.get(gfx, n, far);
         player::camera(self, &mut s, &mut model, w as f32 / h as f32, bare);
         npc::show(self, &mut s, &mut model);
+        timemachine::show(self, &mut s, &mut model);
         effects::show(self, &mut s, model("grenade", false));
         for p in &self.chunks.props {
             let m = model(p.model, p.pos.distance(s.eye) > 12.0);

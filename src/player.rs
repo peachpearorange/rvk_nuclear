@@ -38,6 +38,13 @@ pub struct Player {
     pub clip: HashMap<Item, u32>,
     pub cooldown: f32,
     pub reload: f32,
+    /// The weapon is put away, and how far down it is, 0 to 1.
+    pub away: bool,
+    pub low: f32,
+    /// How long R has been held, until it has done something.
+    held: Option<f32>,
+    /// What you ate that still has to do its work: health and rads.
+    pub meal: (f32, f32),
     pub safe: Vec3,
     pub dead: f32,
     /// How far the last shot has thrown the gun up, radians.
@@ -110,7 +117,7 @@ impl Player {
     }
         Player {
             pos, vy: 0.0, grounded: true, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag,
-            weapon: Item::Pistol, worn: false, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
+            weapon: Item::Pistol, worn: false, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
         }
     }
 }
@@ -128,6 +135,14 @@ pub enum Mode {
     /// Continue or start again, when there is a saved game.
     Start,
 }
+impl Mode {
+    /// Does the world go on? Only full-screen menus and the console stop it.
+    pub fn live(self) -> bool {
+        matches!(self, Mode::Play | Mode::Talk(..))
+    }
+}
+/// Health a second from food.
+pub const DIGEST: f32 = 1.0;
 
 /// Thing under the crosshair.
 #[derive(Default, Clone)]
@@ -335,7 +350,7 @@ pub fn radiation(g: &mut Game) {
         }
     }
     pl.rad_rate = r;
-    if pl.dead > 0.0 || *mode != Mode::Play {
+    if pl.dead > 0.0 || !mode.live() {
         return;
     }
     pl.rads = (pl.rads + r * dt).min(1000.0);
@@ -388,10 +403,18 @@ pub fn health(g: &mut Game) {
         }
         return;
     }
+    if mode.live() && pl.meal.0 > 0.0 {
+        let part = (DIGEST * dt / pl.meal.0).min(1.0);
+        let (h, r) = (pl.meal.0 * part, pl.meal.1 * part);
+        pl.hp += h;
+        pl.rads = (pl.rads + r).min(1000.0);
+        pl.meal = (pl.meal.0 - h, pl.meal.1 - r);
+    }
     pl.hp = pl.hp.min(pl.max_hp());
     if pl.hp <= 0.0 {
         pl.hp = 0.0;
         pl.dead = 4.0;
+        pl.meal = (0.0, 0.0);
         pl.climb = None;
         *mode = Mode::Play;
     }
@@ -526,8 +549,10 @@ pub fn fight(g: &mut Game) {
     pl.cooldown = (pl.cooldown - dt).max(0.0);
     // The click that closes a menu or grabs the mouse must not fire.
     let playing = *mode == Mode::Play && pl.dead == 0.0;
+    pl.low = (pl.low + if pl.away { dt } else { -dt } / 0.3).clamp(0.0, 1.0);
     if !playing {
         *busy = true;
+        pl.held = None;
         return;
     }
     if *busy {
@@ -538,12 +563,37 @@ pub fn fight(g: &mut Game) {
         if keys.just_pressed(k) && pl.bag.count(w) > 0 {
             pl.weapon = w;
             pl.reload = 0.0;
+            pl.away = false;
+        }
+    }
+    // R held puts the weapon away or takes it out; a tap reloads, once it is let go.
+    let mut tap = false;
+    if keys.just_pressed(Key::KeyR) {
+        pl.held = Some(0.0);
+    }
+    if let Some(t) = &mut pl.held {
+        *t += dt;
+        tap = !keys.pressed(Key::KeyR);
+        if *t > 0.4 && !tap {
+            pl.away = !pl.away;
+            pl.reload = 0.0;
+        }
+        if *t > 0.4 || tap {
+            pl.held = None;
         }
     }
     if keys.just_pressed(Key::KeyG) && pl.cooldown == 0.0 && pl.bag.take(Item::Grenade, 1) {
         fx.throw(pl.eye() + pl.look() * 0.4, pl.look() * 14.0 + Vec3::Y * 2.5);
         snd.play(Sound::Swing, 0.4);
         pl.cooldown = 0.7;
+    }
+    if pl.away {
+        // An attack or a tap on R takes it out again, and does no more.
+        if keys.click || tap {
+            pl.away = false;
+            *busy = keys.button[0];
+        }
+        return;
     }
     let item = pl.weapon;
     let w = item.weapon().unwrap();
@@ -558,7 +608,7 @@ pub fn fight(g: &mut Game) {
             }
             return;
         }
-        if loaded < w.clip && pl.bag.count(ammo) > 0 && (keys.just_pressed(Key::KeyR) || loaded == 0 && keys.click) {
+        if loaded < w.clip && pl.bag.count(ammo) > 0 && (tap || loaded == 0 && keys.click) {
             pl.reload = 1.6;
             snd.play(Sound::Reload, 0.5);
             return;
@@ -647,14 +697,16 @@ pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, b
         s.eye.y -= 0.35 * k * c.t;
         low = k * 0.7;
     }
-    let zoom = input.button[1] && *mode == Mode::Play;
+    let zoom = input.button[1] && *mode == Mode::Play && !pl.away;
     s.fov = if !zoom { 65f32 } else if pl.weapon == Item::Rifle { 22.0 } else { 42.0 }.to_radians();
     // The gun makes way for the console.
-    low += pad.raised();
+    low += pad.raised() + pl.low;
     let swing = if pl.weapon == Item::Crowbar { pl.cooldown / 0.55 } else { 0.0 };
     let m = Mat4::from_rotation_translation(s.turn, s.eye) * Mat4::from_translation(Vec3::Y * (pl.bob() * 0.3 - low * 0.6)) * hold(pl.weapon, swing, pl.reload, pl.kick);
-    if !bare {
+    if !bare && pl.low < 1.0 {
         s.add(model(pl.weapon.def().model, false), s.eye, 2.0, &[m], Vec3::ONE);
+    }
+    if !bare {
         if pad.up > 0.0 {
             let at = Mat4::from_rotation_translation(s.turn, s.eye) * pad.place(s.fov, aspect);
             s.add(model("handheld", false), s.eye, 1.0, &pad.bones().map(|b| at * b), Vec3::ONE);

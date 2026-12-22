@@ -16,7 +16,7 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 | WASD, mouse, Space, Shift | move, look, jump, sprint |
 | Space while walking into something | climb it, or over it (up to about 2 m) |
 | E | take, talk, use workbench, sleep in a bed or on a mattress (saves the game) |
-| Left / right mouse, R | attack, aim, reload |
+| Left / right mouse, R | attack, aim, reload (hold R to put the weapon away or take it out) |
 | Looking into a container or at a body | wheel to select, E to take, R to take everything |
 | 1 2 3 | crowbar, pistol, rifle |
 | G | throw a grenade |
@@ -28,7 +28,7 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 
 Dying takes you back to where you last slept. The game keeps one save, in `~/.rvk_nuclear.json` or the browser's storage.
 
-Junk breaks down into components at a workbench. Radiation lowers your maximum health until you flush it.
+Junk breaks down into components at a workbench: raider forts, dead hamlets and old workshops have them. Old food heals slowly and adds radiation. Radiation lowers your maximum health until you flush it.
 The clicking gets faster where it is worse: the crater, and downwind to the east.
 
 ## Who is out there
@@ -39,6 +39,8 @@ The clicking gets faster where it is worse: the crater, and downwind to the east
 - **Ember**: moved to the crater on purpose. Green paint. Those who stay longest grow into something else.
 
 - **Skrot**: a town of scrap metal in the park at Klambratún, round a bomb that never went off. Friendly.
+
+- **Ísleifur**: is building a time machine on Arnarhóll, and is a few parts short.
 
 Also draugar, foxes and sentry robots. Cairns with orange rags mark safe paths.
 
@@ -55,7 +57,7 @@ Also draugar, foxes and sentry robots. Cairns with orange rags mark safe paths.
    the city by `tools/looks.py`); the rest get likely ones.
 
 4. `src/details.rs` decides who has lived where since, and leaves about 8,900 small scenes behind: camps, toll barricades,
-   gardens, graves, shrines, wrecks, dead settlements, raider forts. `src/town.rs` builds Skrot, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read.
+   gardens, graves, shrines, wrecks, dead settlements, raider forts. `src/town.rs` builds Skrot, `src/timemachine.rs` the time machine, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read.
 
 ## How it is drawn
 

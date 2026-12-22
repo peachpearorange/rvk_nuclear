@@ -589,7 +589,7 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                     for (x, z, t, pose) in [(2.4, 1.9, 0.6, Pose::Lying), (-2.6, -0.8, 2.2, Pose::Lying), (-3.0, 0.1, 1.0, Pose::Curled), (0.6, 3.0, 3.0, Pose::Lying)] {
                         k.bones(x, z, t, pose);
                     }
-                    k.scrap(0.0, -4.4, 2.6, 1.9, 0.0, Some("3 CANS LATE"));
+                    k.scrap(0.0, -4.4, 2.6, 1.9, 0.0, Some("3 DÓSIR VANTAR"));
                     k.prop("ammo_box", 1.4, -2.6, 0.3, Container, NONE, 0.0);
                 }
                 _ => {
@@ -602,6 +602,7 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
             }
             k.note(0.9, 0.0, 0.9);
             k.junk(6, 6.0);
+            k.prop("workbench", -3.4, 3.2, 2.3, PropKind::Bench, Vec2::new(0.66, 0.38), 0.96);
         }
         Stockade => {
             // Raiders' fort: a ring of sharpened timber and car doors round a fire.
@@ -618,6 +619,9 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                     let (l, c) = (k.r.range(-0.12, 0.12), k.r.range(0.25, 0.42));
                     k.bar(Mat::Planks, [x, -0.4, z], [x + l, h, z + l], 0.13, Vec3::splat(c));
                     k.bar(Mat::Planks, [x + l, h - 0.05, z + l], [x + l, h + 0.45, z + l], 0.05, Vec3::splat(0.4));
+                    // whatever closes the gap to the next one
+                    let (w, h) = (k.r.range(1.25, 1.45), k.r.range(1.7, 2.3));
+                    k.scrap(a.sin() * 7.7, a.cos() * 7.7, w, h, a, None);
                 }
                 if i % 3 == 0 {
                     k.bar(Mat::Planks, [x, 0.2, z], [a.sin() * 9.0, 1.3, a.cos() * 9.0], 0.05, Vec3::splat(0.35));
@@ -650,6 +654,7 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
             k.note(-1.2, 0.0, 1.6);
             k.bones(-4.8, 3.0, 0.5, Pose::Sitting);
             k.junk(7, 5.5);
+            k.prop("workbench", -5.9, -1.6, 1.3, PropKind::Bench, Vec2::new(0.66, 0.38), 0.96);
         }
         Checkpoint => {
             // The first week: someone in uniform tried to hold a line here.
@@ -869,7 +874,7 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                 let h = Vec3::new(k.r.range(0.4, 1.3), k.r.range(0.3, 0.95), k.r.range(0.4, 1.2));
                 let c = k.at.g(q.x, h.y * 0.25, q.y);
                 boulder(k.out.g(Mat::Concrete), &mut k.r, c, h, Vec3::new(0.14, 0.135, 0.125));
-                k.out.shapes.push(Shape::Box { at: c.xz(), half: h.xz() * 0.62, rot: Vec2::X, y0: c.y - 1.0, y1: c.y + h.y * 0.8 });
+                k.out.shapes.push(Shape::Box { at: c.xz(), half: Vec2::splat(h.x.min(h.z) * 0.62), rot: Vec2::X, y0: c.y - 1.0, y1: c.y + h.y * 0.8 });
             }
         }
         Laundry => {
@@ -1214,6 +1219,79 @@ mod tests {
         assert!(all.len() > 3000);
         assert_eq!(kinds.len(), 22, "every kind of scene is used");
         assert!(all.iter().all(|s| city.building_at(s.p).is_none()));
+    }
+    /// Whatever stops you must be there to see.
+    #[test]
+    fn no_invisible_walls() {
+        let (city, blast, cover) = crate::world::make();
+        let all = plan(&city, &blast, &cover, &|_| false);
+        let mut seen = std::collections::HashMap::new();
+        let mut bad = std::collections::BTreeMap::new();
+        for s in &all {
+            let n = seen.entry(format!("{:?}{:?}", s.scene, s.who)).or_insert(0);
+            *n += 1;
+            if *n > 6 {
+                continue;
+            }
+            let mut b = Built::default();
+            build(s, &city, &blast, &mut b);
+            let tris: Vec<[Vec3; 3]> = b.geo.iter().chain(&b.small).flat_map(|g| g.idx.chunks_exact(3).map(|t| [0, 1, 2].map(|k| Vec3::from(g.v[t[k] as usize].pos)))).collect();
+            for shape in &b.shapes {
+                let Shape::Box { at, half, rot, y0, y1 } = shape else { continue };
+                if b.props.iter().any(|p| p.pos.xz().distance(*at) < 0.5) {
+                    continue; // a model stands here
+                }
+                let (u, w) = if half.x > half.y { (*rot * half.x, rot.perp() * (half.y + 0.4)) } else { (rot.perp() * half.y, *rot * (half.x + 0.4)) };
+                // Over the bonnet of a car there is only a window, so look lower too.
+                let open = [0.4, 0.9].map(|h| (y1 - 0.12).min(city.ground(*at) + h).max(*y0)).map(|y| (0..9).filter(|i| {
+                    let (o, d) = (up(*at + u * (*i as f32 / 4.0 - 1.0) * 0.95 - w, y), up(w * 2.0, 0.0));
+                    !tris.iter().any(|[a, b, c]| {
+                        let (e, f) = (*b - *a, *c - *a);
+                        let h = d.cross(f);
+                        let k = e.dot(h);
+                        if k.abs() < 1e-9 {
+                            return false;
+                        }
+                        let s = o - *a;
+                        let (x, q) = (s.dot(h) / k, s.cross(e));
+                        let y = d.dot(q) / k;
+                        x >= 0.0 && y >= 0.0 && x + y <= 1.0 && (0.0..1.0).contains(&(f.dot(q) / k))
+                    })
+                }).count());
+                if open.iter().all(|n| *n > 4) {
+                    *bad.entry(format!("{:?} half {half:.1} tall {:.1}", s.scene, y1 - y0)).or_insert(0) += 1;
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+    #[test]
+    fn there_are_workbenches() {
+        let (city, blast, cover) = crate::world::make();
+        let mut b = Built::default();
+        plan(&city, &blast, &cover, &|_| false).iter().filter(|s| matches!(s.scene, Stockade | Hamlet)).for_each(|s| build(s, &city, &blast, &mut b));
+        let camps = b.props.iter().filter(|p| p.kind == PropKind::Bench).count();
+        let mut b = Built::default();
+        let shops = (0..city.buildings.len()).filter(|&i| city.buildings[i].usage == "workshop").inspect(|&i| Plan::new(&city, &blast, i).near(&city, &blast, &cover, &mut b)).count();
+        let inside = b.props.iter().filter(|p| p.kind == PropKind::Bench).count();
+        println!("benches: {camps} in camps, {inside} in {shops} workshops");
+        assert!(camps > 40 && inside > 100);
+    }
+    #[test]
+    fn machine_parts_can_be_reached() {
+        let (city, blast, cover) = crate::world::make();
+        for (item, name) in crate::quest::PARTS {
+            let mut b = Built::default();
+            Plan::new(&city, &blast, city.named(name)).near(&city, &blast, &cover, &mut b);
+            let p = b.props.iter().find(|p| p.kind == PropKind::Item(item)).expect(name).pos;
+            let mut solids = Solids::default();
+            b.shapes.into_iter().for_each(|s| solids.add(1, s));
+            solids.harden(&city, 1, b.geo.iter());
+            let floor = solids.floor(&city, p.xz(), p.y + 0.6);
+            let free = solids.push_out(p.xz(), floor, 1.7, 0.35, 0.5).distance(p.xz());
+            println!("{name}: {p:.1}, floor {floor:.1}, pushed {free:.2}");
+            assert!((p.y - floor).abs() < 0.4 && free < 1.2, "{name}");
+        }
     }
     /// Chunks are built one per frame while walking, so none may be slow or huge.
     #[test]

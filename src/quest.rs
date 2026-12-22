@@ -1,7 +1,8 @@
-//! The one quest and everyone's lines.
+//! The quests and everyone's lines.
 use crate::items::*;
 use crate::npc::Who;
 use crate::player::*;
+use crate::timemachine::Rig;
 
 #[derive(Default, PartialEq, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Quest {
@@ -16,31 +17,45 @@ pub enum Act {
     Bye,
     Accept,
     HandOver,
+    Seek,
+    Launch,
     Heal,
     Decontaminate,
 }
 
-impl Quest {
-    pub fn objective(self, bag: &Bag) -> &'static str {
-        match self {
-            Quest::FindHill => "Finndu fólkið í Hallgrímskirkju",
-            Quest::GetController if bag.count(Item::PumpController) > 0 => "Færðu Sigrúnu dælustýringuna",
-            Quest::GetController => "Finndu dælustýringu í Hörpu",
-            Quest::Done => "",
-        }
-    }
-    /// Place name the compass points at.
-    pub fn marker(self, bag: &Bag) -> Option<&'static str> {
-        match self {
-            Quest::FindHill => Some("Hallgrímskirkja"),
-            Quest::GetController if bag.count(Item::PumpController) > 0 => Some("Hallgrímskirkja"),
-            Quest::GetController => Some("Harpa"),
-            Quest::Done => None,
-        }
-    }
+/// Ísleifur's time machine.
+#[derive(Default, PartialEq, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Machine {
+    #[default]
+    Unmet,
+    Seeking,
+    /// He has been sent off.
+    Gone,
+}
+/// What it needs, and the building each lies in.
+pub const PARTS: [(Item, &str); 3] = [(Item::AtomClock, "Raunvísindastofnun"), (Item::RadioTube, "Loftskeytastöð"), (Item::MagnetCoil, "Barnaspítali Hringsins")];
+fn all_parts(bag: &Bag) -> bool {
+    PARTS.iter().all(|(i, _)| bag.count(*i) > 0)
 }
 
-pub fn line(who: Who, node: u32, q: Quest, bag: &Bag) -> (&'static str, Vec<(&'static str, Act)>) {
+/// What there is to do, each with the name of the place where.
+pub fn goals(q: Quest, m: Machine, bag: &Bag) -> Vec<(String, &'static str)> {
+    let mut to = vec![];
+    match q {
+        Quest::FindHill => to.push(("Finndu fólkið í Hallgrímskirkju".into(), "Hallgrímskirkja")),
+        Quest::GetController if bag.count(Item::PumpController) > 0 => to.push(("Færðu Sigrúnu dælustýringuna".into(), "Hallgrímskirkja")),
+        Quest::GetController => to.push(("Finndu dælustýringu í rústum Hörpu".into(), "Harpa")),
+        Quest::Done => {}
+    }
+    match m {
+        Machine::Seeking if all_parts(bag) => to.push(("Færðu Ísleifi það sem vantaði".into(), "Arnarhóll")),
+        Machine::Seeking => to.extend(PARTS.iter().filter(|(i, _)| bag.count(*i) == 0).map(|(i, at)| (format!("{}: {at}", i.def().name), *at))),
+        _ => {}
+    }
+    to
+}
+
+pub fn line(who: Who, node: u32, q: Quest, m: Machine, bag: &Bag) -> (&'static str, Vec<(&'static str, Act)>) {
     use Act::*;
     match (who, node) {
         (Who::Sigrun, 0) => match q {
@@ -49,7 +64,7 @@ pub fn line(who: Who, node: u32, q: Quest, bag: &Bag) -> (&'static str, Vec<(&'s
                 vec![("Hvað kom fyrir borgina?", Go(1)), ("Þú lítur út fyrir að vanta eitthvað.", Go(2)), ("Bless.", Bye)],
             ),
             Quest::GetController if bag.count(Item::PumpController) > 0 => ("Er þetta það sem ég held að það sé?", vec![("Ein dælustýring. Varla sviðin.", HandOver), ("Ekki strax.", Bye)]),
-            Quest::GetController => ("Vélarrýmið í Hörpu, niðri við höfn. Varaðu þig á varðvélmennunum, þau halda enn að það sé frumsýningarkvöld.", vec![("Hvað kom fyrir borgina?", Go(1)), ("Ég er að vinna í því.", Bye)]),
+            Quest::GetController => ("Einhvers staðar í glerhaugnum þar sem Harpa stóð, niðri við höfn. Varaðu þig á varðvélmennunum, þau halda enn að það sé frumsýningarkvöld.", vec![("Hvað kom fyrir borgina?", Go(1)), ("Ég er að vinna í því.", Bye)]),
             Quest::Done => ("Finnurðu þetta? Gólfið er volgt. Í fyrsta sinn í níu vetur. Þú átt rúm hér svo lengi sem hér er til.", vec![("Hvað kom fyrir borgina?", Go(1)), ("Bless.", Bye)]),
         },
         (Who::Sigrun, 1) => (
@@ -57,7 +72,7 @@ pub fn line(who: Who, node: u32, q: Quest, bag: &Bag) -> (&'static str, Vec<(&'s
             vec![("Hver myndi sprengja Reykjavík?", Go(3)), ("Aftur að hinu.", Go(0))],
         ),
         (Who::Sigrun, 2) => (
-            "Hita. Borholan undir okkur er ennþá níutíu gráður, en dælustýringin brann yfir. Í vélarrýminu í Hörpu er alveg eins stýring. Komdu með hana og þú færð riffilinn hans pabba. Ég er orðin of gömul til að hitta neitt.",
+            "Hita. Borholan undir okkur er ennþá níutíu gráður, en dælustýringin brann yfir. Í Hörpu var alveg eins stýring. Nú er Harpa glerhaugur, en hún liggur þar enn. Komdu með hana og þú færð riffilinn hans pabba, ég er orðin of gömul til að hitta neitt. Og ef þú ferð yfir Arnarhól: maðurinn þar er ekki hættulegur. Bara upptekinn.",
             vec![("Ég næ í hana.", Accept), ("Leyfðu mér að hugsa málið.", Bye)],
         ),
         (Who::Sigrun, _) => (
@@ -114,6 +129,29 @@ pub fn line(who: Who, node: u32, q: Quest, bag: &Bag) -> (&'static str, Vec<(&'s
             vec![("Geturðu tjaslað mér saman?", Heal), ("Eitthvað að frétta?", Go(1)), ("Ekkert fyrir mig.", Bye)],
         ),
         (Who::Disa, _) => ("Vélmennin í Hörpu eru byrjuð á nýrri dagskrá. Kári heyrði í þeim frá Sæbrautinni. Mahler, segir hann, og þau skilja eftir þagnir svo áheyrendur geti hóstað.", vec![("Gott hjá þeim.", Bye)]),
+        (Who::Isleifur, 0) => match m {
+            Machine::Seeking if all_parts(bag) => (
+                "Þú fannst þetta. Allt saman. Leyfðu mér að halda á klukkunni. Heyrirðu? Hún gengur enn.",
+                vec![("Þá er ekki eftir neinu að bíða.", Launch), ("Hvað gerist ef þetta virkar?", Go(3)), ("Ekki strax.", Bye)],
+            ),
+            Machine::Seeking => (
+                "Klukkan er í Raunvísindastofnun. Lampinn í Loftskeytastöðinni. Spólan á Barnaspítalanum. Ég fer ekkert á meðan. Það er einmitt vandinn.",
+                vec![("Segðu mér aftur til hvers þetta er.", Go(1)), ("Ég er að leita.", Bye)],
+            ),
+            _ => (
+                "Passaðu þig á snúrunum. Fólk heldur að þetta sé listaverk. Þetta er tímavél, og hún er næstum tilbúin. Hún er búin að vera næstum tilbúin í ellefu ár.",
+                vec![("Tímavél?", Go(1)), ("Hvað vantar í hana?", Go(2)), ("Gangi þér vel.", Bye)],
+            ),
+        },
+        (Who::Isleifur, 1) => (
+            "Ég ætla aftur til morgunsins áður. Ef ég næ í réttan mann í síma fellur engin sprengja. Og ef enginn hlustar get ég að minnsta kosti staðið á Lækjartorgi og öskrað á fólk að fara niður í kjallara.",
+            vec![("Hvað vantar í hana?", Go(2)), ("Eitt enn.", Go(0))],
+        ),
+        (Who::Isleifur, 2) => (
+            "Þrennt. Atómklukku, hún var í Raunvísindastofnun, vestur við Háskóla. Sendilampa úr gömlu Loftskeytastöðinni þar rétt hjá. Og segulspólu úr segulómtækinu á Barnaspítalanum. Húsin eru rústir, en enginn annar hefur haft not fyrir þetta.",
+            vec![("Ég skal leita.", Seek), ("Kannski seinna.", Bye)],
+        ),
+        (Who::Isleifur, _) => ("Þá varst þú aldrei undir Landakoti, og við hittumst aldrei. Ég biðst afsökunar á því, fyrir fram.", vec![("Eitt enn.", Go(0))]),
         (Who::Una, _) => (
             "Ljós, undir vatninu, á leið fyrir nesið. Stundvís eins og ferja. Og eina nóttina stoppuðu allir draugarnir í Hlíðunum og sneru að flugvellinum í klukkutíma. Eins og þeir væru að hlusta á predikun.",
             vec![("Ég læt þig í friði.", Bye)],
@@ -122,7 +160,7 @@ pub fn line(who: Who, node: u32, q: Quest, bag: &Bag) -> (&'static str, Vec<(&'s
 }
 
 /// Apply a dialogue choice.
-pub fn choose(act: Act, who: Who, q: &mut Quest, pl: &mut Player, log: &mut Log) -> Mode {
+pub fn choose(act: Act, who: Who, q: &mut Quest, m: &mut Machine, rig: &mut Rig, pl: &mut Player, log: &mut Log) -> Mode {
     match act {
         Act::Go(n) => return Mode::Talk(who, n),
         Act::Bye => {}
@@ -139,6 +177,21 @@ pub fn choose(act: Act, who: Who, q: &mut Quest, pl: &mut Player, log: &mut Log)
             *q = Quest::Done;
             log.say("VERKEFNI LOKIÐ: Heitt vatn");
             return Mode::Talk(who, 0);
+        }
+        Act::Seek => {
+            if *m == Machine::Unmet {
+                *m = Machine::Seeking;
+                log.say("NÝTT VERKEFNI: Morguninn áður");
+            }
+            if all_parts(&pl.bag) {
+                return Mode::Talk(who, 0);
+            }
+        }
+        Act::Launch => {
+            PARTS.iter().for_each(|(i, _)| _ = pl.bag.take(*i, 1));
+            *m = Machine::Gone;
+            rig.t = Some(0.0);
+            log.say("Ísleifur: Farðu frá. Lengra. Og takk.");
         }
         Act::Heal => {
             pl.hp = pl.max_hp();
@@ -161,15 +214,15 @@ mod tests {
     use super::*;
     #[test]
     fn every_dialogue_can_end() {
-        for who in [Who::Sigrun, Who::Bjarki, Who::Una, Who::Stella, Who::Gunnar, Who::Ragna, Who::Otto, Who::Disa, Who::Kari] {
-            for q in [Quest::FindHill, Quest::GetController, Quest::Done] {
+        for who in [Who::Sigrun, Who::Bjarki, Who::Una, Who::Stella, Who::Gunnar, Who::Ragna, Who::Otto, Who::Disa, Who::Kari, Who::Isleifur] {
+            for (q, m) in [(Quest::FindHill, Machine::Unmet), (Quest::GetController, Machine::Seeking), (Quest::Done, Machine::Gone)] {
                 let (mut seen, mut todo, mut ends) = (vec![], vec![0], false);
                 while let Some(n) = todo.pop() {
                     if seen.contains(&n) {
                         continue;
                     }
                     seen.push(n);
-                    for (_, a) in line(who, n, q, &Bag::default()).1 {
+                    for (_, a) in line(who, n, q, m, &Bag::default()).1 {
                         match a {
                             Act::Go(n) => todo.push(n),
                             _ => ends = true,

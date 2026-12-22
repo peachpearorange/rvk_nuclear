@@ -320,6 +320,81 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
                 m.hose(Plastic, &[[0.17, 0.06, z], [0.24, 0.055, z + 0.01], [0.27, 0.02, z + 0.03], [0.24 - 0.03 * i as f32, 0.012, z + 0.09]], 0.008, [BLACK, v3(0.3, 0.04, 0.03), v3(0.05, 0.1, 0.3)][i]);
             }
         }
+        "atom_clock" => {
+            let c = v3(0.33, 0.34, 0.32);
+            m.b(Metal, [0.0, 0.09, 0.0], [0.2, 0.08, 0.15], 0.006, c);
+            m.b(Metal, [0.0, 0.09, 0.152], [0.215, 0.085, 0.004], 0.002, c * 0.7);
+            m.b(Gloss, [-0.06, 0.115, 0.157], [0.11, 0.028, 0.002], 0.001, BLACK * 0.4);
+            for i in 0..6 {
+                let x = -0.15 + i as f32 * 0.034;
+                for (dx, dy, w, h) in [(0.0, 0.016, 0.009, 0.0016), (0.0, -0.016, 0.009, 0.0016), (0.01, 0.008, 0.0016, 0.007), (0.01, -0.008, 0.0016, 0.007), (-0.01, if i % 2 == 0 { 0.008 } else { -0.008 }, 0.0016, 0.007)] {
+                    m.b(Glow, [x + dx, 0.115 + dy, 0.1595], [w, h, 0.0005], 0.0002, v3(1.6, 0.2, 0.04));
+                }
+            }
+            for i in 0..5 {
+                m.cyl(Plastic, [-0.15 + i as f32 * 0.05, 0.05, 0.155], Z, 0.011, 0.014, BLACK);
+            }
+            m.cyl(Steel, [0.14, 0.09, 0.155], Z, 0.03, 0.016, STEEL);
+            for x in [-0.195, 0.195] {
+                m.rod(Steel, &[[x, 0.03, 0.155], [x, 0.03, 0.19], [x, 0.15, 0.19], [x, 0.15, 0.155]], 0.006, STEEL);
+            }
+            // The tube with the caesium in it.
+            m.cyl(Steel, [-0.15, 0.2, -0.03], X, 0.035, 0.3, BRASS);
+            for x in [-0.11, 0.1] {
+                m.b(Steel, [x, 0.185, -0.03], [0.012, 0.025, 0.04], 0.002, STEEL);
+            }
+        }
+        "radio_tube" => {
+            m.cyl(Plastic, [0.0, 0.02, 0.0], Y, 0.045, 0.05, v3(0.14, 0.05, 0.03));
+            for i in 0..4 {
+                let a = i as f32 * TAU / 4.0 + 0.4;
+                m.cyl(Steel, [a.cos() * 0.028, 0.0, a.sin() * 0.028], Y, 0.004, 0.022, BRASS);
+            }
+            m.lathe(Gloss, v3(0.0, 0.07, 0.0), Y, &[[0.036, 0.0], [0.042, 0.02], [0.07, 0.07], [0.072, 0.12], [0.05, 0.18], [0.03, 0.2], [0.0, 0.205]], 26, v3(0.05, 0.06, 0.065));
+            // The metal inside shows through where it touches the glass.
+            for i in 0..8 {
+                let a = i as f32 * TAU / 8.0;
+                m.slab(Steel, v3(a.cos() * 0.0705, 0.165, a.sin() * 0.0705), v3(0.0015, 0.03, 0.012), 0.0005, ry(-a), v3(0.4, 0.38, 0.34));
+            }
+            m.lathe(Glow, v3(0.0, 0.127, 0.0), Y, &[[0.0675, 0.0], [0.0705, 0.006]], 26, v3(1.3, 0.4, 0.06));
+            m.cyl(Steel, [0.0, 0.27, 0.0], Y, 0.014, 0.03, STEEL);
+        }
+        "magnet_coil" => {
+            let copper = v3(0.6, 0.23, 0.08);
+            for i in 0..9 {
+                let y = 0.012 + i as f32 * 0.013;
+                m.lathe(Steel, v3(0.0, y, 0.0), Y, &[[0.11, -0.006], [0.19, -0.006], [0.196, 0.0], [0.19, 0.006], [0.11, 0.006], [0.11, -0.006]], 32, copper * if i % 2 == 0 { 1.0 } else { 0.8 });
+            }
+            for i in 0..6 {
+                m.slab(Cloth, ry(i as f32 * TAU / 6.0) * v3(0.153, 0.064, 0.0), v3(0.05, 0.068, 0.014), 0.004, ry(i as f32 * TAU / 6.0), v3(0.35, 0.3, 0.2));
+            }
+            m.hose(Plastic, &[[0.19, 0.03, 0.04], [0.25, 0.03, 0.06], [0.27, 0.01, 0.12], [0.22, 0.008, 0.18]], 0.008, v3(0.35, 0.04, 0.03));
+            m.hose(Plastic, &[[0.19, 0.09, 0.05], [0.24, 0.06, 0.09], [0.24, 0.01, 0.14], [0.17, 0.008, 0.2]], 0.008, BLACK);
+        }
+        // Parts of the time machine, standing on its turntable.
+        "time_arch" => {
+            let (r, h) = (2.0, 1.1);
+            let mut path = vec![v3(r, 0.02, 0.0), v3(r, h * 0.5, 0.0)];
+            path.extend(arc(v3(0.0, h, 0.0), X, Y, r, 0.0, PI, 26));
+            path.extend([v3(-r, h * 0.5, 0.0), v3(-r, 0.02, 0.0)]);
+            m.pipe(Metal, &path, 0.055, 12, v3(0.3, 0.31, 0.3));
+            for i in 0..11 {
+                let a = PI * (i as f32 + 0.5) / 11.0;
+                let (p, t) = (v3(a.cos() * r, h + a.sin() * r, 0.0), v3(-a.sin(), a.cos(), 0.0));
+                m.lathe(Steel, p - t * 0.11, t, &[[0.05, 0.0], [0.092, 0.0], [0.092, 0.22], [0.05, 0.22]], 14, v3(0.6, 0.24, 0.09));
+            }
+            for s in [-1.0, 1.0] {
+                m.b(Metal, [s * r, 0.05, 0.0], [0.11, 0.05, 0.16], 0.01, v3(0.4, 0.28, 0.04));
+                m.hose(Plastic, &[[s * r, 0.12, 0.05], [s * (r + 0.12), 0.5, 0.07], [s * (r + 0.08), 0.9, 0.05], [s * r, 1.2, 0.05]], 0.014, BLACK);
+            }
+        }
+        "time_hoop" => {
+            m.pipe(Glow, &arc(Vec3::ZERO, X, Z, 1.84, 0.0, TAU, 48), 0.03, 7, v3(0.03, 0.08, 0.13));
+            for i in 0..12 {
+                let a = i as f32 * TAU / 12.0;
+                m.slab(Steel, v3(a.cos() * 1.84, 0.0, a.sin() * 1.84), v3(0.042, 0.042, 0.09), 0.006, ry(-a), STEEL);
+            }
+        }
         "laptop" => {
             let c = v3(0.32, 0.3, 0.25);
             m.b(Plastic, [0.0, 0.028, 0.02], [0.31, 0.026, 0.22], 0.01, c);
@@ -1463,7 +1538,7 @@ mod tests {
     fn creatures_face_outwards() {
         creatures::ALL.into_iter().for_each(check);
     }
-    const OBJECTS: [&str; 88] = ["handheld", "steel_bits", "wood_bits", "plastic_bits", "glass_bits", "copper_coil", "chips", "glue", "rags", "oil_bottle", "screws", "armour_plate", "mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
+    const OBJECTS: [&str; 93] = ["handheld", "atom_clock", "radio_tube", "magnet_coil", "time_arch", "time_hoop", "steel_bits", "wood_bits", "plastic_bits", "glass_bits", "copper_coil", "chips", "glue", "rags", "oil_bottle", "screws", "armour_plate", "mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
     #[test]
     fn objects_face_outwards() {
         OBJECTS.into_iter().for_each(check);

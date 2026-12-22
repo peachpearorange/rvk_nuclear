@@ -1,6 +1,7 @@
 //! Fallout-style green terminal HUD, what the handheld shows (items, map, perks), looting, crafting and dialogue.
 use crate::Game;
 use crate::blast::Blast;
+use crate::body;
 use crate::city::*;
 use crate::gfx::Pixels;
 use crate::handheld::{Handheld, SCREEN};
@@ -14,6 +15,7 @@ use crate::player::*;
 use crate::prelude::*;
 use crate::quest::*;
 use crate::sound::*;
+use crate::trade;
 use crate::world::*;
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use std::collections::{BTreeSet, HashMap};
@@ -258,8 +260,13 @@ const DISKS_TAB: usize = SECTIONS.len() - 1;
 fn count(i: &Item, n: &u32) -> String {
     if *n > 1 { format!("{} ({n})", i.def().name) } else { i.def().name.to_string() }
 }
+static NOTHING: Bag = Bag(std::collections::BTreeMap::new());
+/// What the one you trade with has.
+fn counter(mode: Mode, boxes: &HashMap<u64, Bag>) -> &Bag {
+    if let Mode::Trade(w) = mode { boxes.get(&trade::till(w)).unwrap_or(&NOTHING) } else { &NOTHING }
+}
 /// Rows of the open list.
-fn rows(mode: Mode, tab: usize, pl: &Player, talk: (Quest, Machine)) -> Vec<String> {
+fn rows(mode: Mode, tab: usize, pl: &Player, talk: (Quest, Machine), shop: &Bag) -> Vec<String> {
     match mode {
         Mode::Items if tab == DISKS_TAB => pl.disks.iter().map(|d| DISKS[*d].title.to_string()).collect(),
         Mode::Items => pl
@@ -275,6 +282,7 @@ fn rows(mode: Mode, tab: usize, pl: &Player, talk: (Quest, Machine)) -> Vec<Stri
                     Use::Aid(..) if r < 0.0 => format!("{r:.0} RAD{}", if h > 0.0 { format!("  +{h:.0} LÍF") } else { String::new() }),
                     Use::Aid(..) => format!("+{h:.0} LÍF{}", if r > 0.0 { format!("  +{r:.0} RAD") } else { String::new() }),
                     Use::Food(..) => format!("+{h:.0} LÍF HÆGT  +{r:.0} RAD"),
+                    Use::Drug(..) => body::effect(*i).to_string() + &pl.drugs.get(i).map_or(String::new(), |t| format!("  [{:.0} s]", t.ceil())),
                     Use::Thrown(_) => format!("SKAÐI {:.0}  [G] KASTA", pl.blast().0),
                     _ if *i == Item::ArmourPlate => format!("VÖRN {:.0}%{}", pl.plate() * 100.0 * (*n).min(3) as f32, if pl.worn { "  [Á ÞÉR]" } else { "" }),
                     _ => String::new(),
@@ -301,6 +309,16 @@ fn rows(mode: Mode, tab: usize, pl: &Player, talk: (Quest, Machine)) -> Vec<Stri
                 format!("{mark} {:<16}{have}/{all}", d.name)
             })
             .collect(),
+        // The tab says which side of the counter.
+        Mode::Trade(_) => pl
+            .wares(shop, tab == 1)
+            .iter()
+            .map(|(i, n)| {
+                let (buy, get) = pl.price(*i);
+                format!("{:<28}{:>5}{:>8} kr.", count(i, n), format!("{:.1}", pl.heft(*i)).replace('.', ","), if tab == 1 { get } else { buy })
+            })
+            .collect(),
+        Mode::Corpse(_) => CORPSE.map(String::from).into(),
         Mode::Start => vec!["HALDA ÁFRAM".into(), "NÝR LEIKUR".into()],
         Mode::Talk(w, n) => line(w, n, talk.0, talk.1, &pl.marks, &pl.bag).1.iter().map(|x| x.0.to_string()).collect(),
         _ => vec![],
@@ -331,7 +349,7 @@ pub fn menus(g: &mut Game) {
         return;
     }
     let me = g.pl.pos.xz() + crate::stories::drift(g);
-    let Game { input: keys, mode, cur, tab, branch, hold, pl, quest, machine, rig, log, snd, chunks, last_mode: last, map, city, dt, .. } = g;
+    let Game { input: keys, mode, cur, tab, branch, hold, pl, quest, machine, rig, log, snd, chunks, last_mode: last, map, city, dt, boxes, sell, t, .. } = g;
     if *mode != Mode::Start && keys.just_pressed(Key::Tab) || keys.just_pressed(Key::Escape) && !matches!(*mode, Mode::Play | Mode::Start) {
         *mode = if *mode == Mode::Play && pl.dead == 0.0 { Mode::Items } else { Mode::Play };
         *cur = 0;
@@ -368,15 +386,24 @@ pub fn menus(g: &mut Game) {
         return;
     }
     let tab = if *mode == Mode::Perks { branch } else { tab };
-    if matches!(*mode, Mode::Items | Mode::Perks) {
-        let all = if *mode == Mode::Perks { BRANCHES.len() } else { SECTIONS.len() };
+    let mut side = *sell as usize;
+    let tab = if let Mode::Trade(_) = *mode { &mut side } else { tab };
+    if matches!(*mode, Mode::Items | Mode::Perks | Mode::Trade(_)) {
+        let all = match *mode {
+            Mode::Perks => BRANCHES.len(),
+            Mode::Trade(_) => 2,
+            _ => SECTIONS.len(),
+        };
         let step = [(Key::KeyD, 1), (Key::ArrowRight, 1), (Key::KeyA, all - 1), (Key::ArrowLeft, all - 1)].iter().filter(|(k, _)| keys.just_pressed(*k)).map(|k| k.1).sum::<usize>();
         if step > 0 {
             *tab = (*tab + step) % all;
             *cur = 0;
         }
     }
-    let n = rows(*mode, *tab, pl, (*quest, *machine)).len();
+    if let Mode::Trade(_) = *mode {
+        *sell = *tab == 1;
+    }
+    let n = rows(*mode, *tab, pl, (*quest, *machine), counter(*mode, boxes)).len();
     // Holding the key keeps the list moving.
     let mut go = |a: Key, b: Key| {
         if keys.just_pressed(a) || keys.just_pressed(b) {
@@ -431,12 +458,20 @@ pub fn menus(g: &mut Game) {
                         pl.bag.take(i, 1);
                         pl.rads = (pl.rads + r).clamp(0.0, 1000.0);
                         pl.hp = (pl.hp + h).min(pl.max_hp());
+                        if h > 0.0 {
+                            pl.limbs = [0.0; 3];
+                        }
                         snd.play(Sound::Pick, 0.4);
                     }
                     Use::Food(..) => {
                         let (h, r) = pl.dose(i);
                         pl.bag.take(i, 1);
                         pl.meal = (pl.meal.0 + h, pl.meal.1 + r);
+                        snd.play(Sound::Pick, 0.4);
+                    }
+                    Use::Drug(..) => {
+                        pl.bag.take(i, 1);
+                        pl.swallow(i, fastrand(*t), log);
                         snd.play(Sound::Pick, 0.4);
                     }
                     Use::Junk(_) if pl.perk(Perk::Scrapper) > 0 => scrap(pl, Some(i), log, snd),
@@ -483,11 +518,24 @@ pub fn menus(g: &mut Game) {
                 snd.play(Sound::Reload, 0.5);
             }
         }
+        Mode::Trade(w) if ok || keys.just_pressed(Key::KeyR) => {
+            let shop = boxes.entry(trade::till(w)).or_default();
+            if let Some((i, n)) = pl.wares(shop, *sell).get(*cur).copied() {
+                if pl.deal(shop, i, if ok { 1 } else { n }, *sell) > 0 {
+                    snd.play(Sound::Pick, 0.4);
+                }
+            }
+        }
+        Mode::Corpse(id) if ok => feast(g, id),
         Mode::Talk(w, node) if ok => {
             let act = line(w, node, *quest, *machine, &pl.marks, &pl.bag).1[*cur].1;
             *mode = choose(act, w, quest, machine, rig, pl, log);
             *last = *mode;
             *cur = 0;
+            if let Mode::Trade(w) = *mode {
+                boxes.entry(trade::till(w)).or_insert_with(|| trade::stock(w));
+                *sell = false;
+            }
         }
         _ => {}
     }
@@ -542,6 +590,10 @@ pub fn draw(g: &mut Game, atlas: &mut Atlas, w: u32, h: u32, fov: f32) -> Vec<Ui
         Mode::Talk(w, n) => {
             hud(g, &mut u);
             talk(g, &mut u, w, n);
+        }
+        Mode::Corpse(id) => {
+            hud(g, &mut u);
+            choice(g, &mut u, id);
         }
         Mode::Items | Mode::Map | Mode::Perks => {}
         Mode::Intro => {
@@ -651,9 +703,10 @@ fn hud(g: &Game, u: &mut Ui) {
     let rate = if pl.rad_rate > 0.05 { format!("  +{:.1}/s", pl.rad_rate).replace('.', ",") } else { String::new() };
     u.text(40.0, h - 78.0, 20.0, 0.0, &format!("LÍF {:.0}/{:.0}{fed}   RAD {:.0}{rate}", pl.hp.max(0.0), pl.max_hp(), pl.rads));
     u.text(40.0, h - 104.0, 20.0, 0.0, &compass(pl, &g.city, &g.found, &goals));
-    // Enemies nearby, in red along the compass.
+    u.text(40.0, h - 130.0, 20.0, 0.0, &pl.state());
+    // Enemies nearby, in red along the compass. Not with a cracked head.
     let cell = u.cell(20.0);
-    for n in g.npcs.iter().filter(|n| n.hp > 0.0 && n.act != crate::npc::Act::Sleep && !matches!(n.kind, Kind::Survivor(_)) && n.pos.distance(pl.pos) < 50.0) {
+    for n in g.npcs.iter().filter(|n| !pl.lame(body::Limb::Head) && n.hp > 0.0 && n.act != crate::npc::Act::Sleep && !matches!(n.kind, Kind::Survivor(_)) && n.pos.distance(pl.pos) < 50.0) {
         let d = off(pl, n.pos.xz()) / 1.7;
         if d.abs() < 1.0 {
             u.rect(40.0 + cell * (17.5 + d * 16.5) - 3.5, h - 97.0, 7.0, 7.0, RED);
@@ -716,7 +769,7 @@ fn talk(g: &Game, u: &mut Ui, who: Who, node: u32) {
     let n = ((w - 36.0) / u.cell(size)) as usize;
     let (says, _) = line(who, node, g.quest, g.machine, &g.pl.marks, &g.pl.bag);
     let says = wrap(says, n);
-    let answers = rows(g.mode, 0, &g.pl, (g.quest, g.machine));
+    let answers = rows(g.mode, 0, &g.pl, (g.quest, g.machine), &NOTHING);
     let h = 74.0 + (says.lines().count() + answers.len()) as f32 * line_h;
     let (x, y) = ((u.w - w) / 2.0, u.h - 122.0 - h);
     u.rect(x, y, w, h, [0, 8, 4, 205]);
@@ -729,6 +782,24 @@ fn talk(g: &Game, u: &mut Ui, who: Who, node: u32) {
             u.rect(x, y - 1.0, w, line_h, DIM);
         }
         y += u.text(x + 18.0, y, size, 0.0, a);
+    }
+}
+
+/// The little menu over a body.
+fn choice(g: &Game, u: &mut Ui, id: u64) {
+    let (w, size) = (330.0, 21.0);
+    let line = size * 1.2;
+    let (x, y) = ((u.w - w) / 2.0, u.h / 2.0 + 20.0);
+    u.rect(x, y, w, 56.0 + 2.0 * line, [0, 8, 4, 205]);
+    let name = g.npcs.iter().find(|n| n.id == id).map_or("", |n| n.kind.name());
+    u.text(x + 14.0, y + 8.0, size, 0.0, &name.to_uppercase());
+    u.rect(x, y + 38.0, w, 2.0, GREEN);
+    for (i, s) in CORPSE.iter().enumerate() {
+        let y = y + 46.0 + i as f32 * line;
+        if i == g.cur {
+            u.rect(x, y - 1.0, w, line, DIM);
+        }
+        u.text(x + 14.0, y, size, 0.0, s);
     }
 }
 
@@ -794,11 +865,12 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
             format!(" HLUTIR   KORT  [HÆFILEIKAR]   STIG {n}   REYNSLA {into}/{long}   ÓNOTAÐ {}", pl.points())
         }
         Mode::Craft => "VINNUBEKKUR".into(),
+        Mode::Trade(w) => format!("{}   ÞÚ: {} kr.   {}: {} kr.   ÞYNGD {:.0}/{:.0}", tabs(&["KAUPA", "SELJA"], g.sell as usize), pl.bag.count(Item::Krona), w.name().split([' ', ',']).next().unwrap().to_uppercase(), counter(mode, &g.boxes).count(Item::Krona), pl.load(), pl.carry()),
         Mode::Note(n) => NOTES[n].title.into(),
         Mode::Computer(n, _) => format!("TÖLVA: {}", PAGES[n].title),
         Mode::Disk(n) => format!("DISKLINGUR: {}", DISKS[n].title),
         Mode::Start => "REYKJAVÍK NUCLEAR".into(),
-        Mode::Play | Mode::Talk(..) | Mode::Intro => String::new(),
+        Mode::Play | Mode::Talk(..) | Mode::Corpse(_) | Mode::Intro => String::new(),
     };
     u.text(x, y + 14.0, 26.0, 0.0, &title);
     let help = match mode {
@@ -806,12 +878,14 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
         Mode::Perks => "W/S eða hjól: velja   A/D: flokkur   E: læra   Q: hlutir   TAB: loka",
         Mode::Map => "Draga eða WASD: færa   Hjól: stækka   BIL: finna mig   Q: hæfileikar   TAB: loka",
         Mode::Craft => "W/S eða hjól: velja   E: búa til   TAB: loka",
+        Mode::Trade(_) => "W/S eða hjól: velja   A/D: kaupa eða selja   E: eitt   R: allt   TAB: loka",
         Mode::Note(_) => "E: leggja frá sér",
         Mode::Computer(_, Some(_)) => "E: taka disklinginn   TAB: loka",
         Mode::Computer(..) => "E: loka",
         Mode::Disk(_) => "E: til baka   TAB: loka",
         Mode::Start => "W/S eða hjól: velja   E: byrja",
         Mode::Play | Mode::Talk(..) | Mode::Intro => "",
+        Mode::Corpse(_) => "",
     };
     u.text(x, y + h - 32.0, 18.0, 0.0, help);
     if mode == Mode::Map {
@@ -853,7 +927,12 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
     }
     let show = ((h - head - foot - 30.0) / (size * 1.2)) as usize - if matches!(mode, Mode::Items | Mode::Perks) { 2 } else { 0 };
     let n = ((w - if mode == Mode::Items { side } else { 0.0 }) / u.cell(size)) as usize;
-    let list = rows(mode, if mode == Mode::Perks { g.branch } else { g.tab }, pl, (g.quest, g.machine));
+    let tab = match mode {
+        Mode::Perks => g.branch,
+        Mode::Trade(_) => g.sell as usize,
+        _ => g.tab,
+    };
+    let list = rows(mode, tab, pl, (g.quest, g.machine), counter(mode, &g.boxes));
     let from = g.cur.saturating_sub(show - 4).min(list.len().saturating_sub(show));
     let list = list.iter().enumerate().skip(from).take(show).map(|(i, r)| format!("{} {r}", if i == g.cur { ">" } else { " " })).collect::<Vec<_>>().join("\n");
     let body = match mode {

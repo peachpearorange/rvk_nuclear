@@ -1,6 +1,7 @@
 //! First-person player: movement, health, radiation, weapons and interaction.
 use crate::Game;
 use crate::blast::Blast;
+use crate::body::Limb;
 use crate::buildings::*;
 use crate::city::*;
 use crate::geo::*;
@@ -46,6 +47,11 @@ pub struct Player {
     /// Experience, and the perks it has paid for.
     pub xp: u32,
     pub perks: BTreeMap<Perk, u8>,
+    /// Drugs at work and the seconds they have left, and those you can't do without.
+    pub drugs: BTreeMap<Item, f32>,
+    pub hooked: BTreeSet<Item>,
+    /// Damage to each limb.
+    pub limbs: [f32; 3],
     pub weapon: Item,
     /// Has the armour on.
     pub worn: bool,
@@ -99,7 +105,7 @@ impl Player {
     }
     /// Maximum health without any radiation.
     pub fn whole(&self) -> f32 {
-        100.0 + 20.0 * self.perk(Perk::Life) as f32
+        100.0 + 20.0 * self.perk(Perk::Life) as f32 + if self.on(Item::Steroids) { 50.0 } else { 0.0 }
     }
     pub fn max_hp(&self) -> f32 {
         self.whole() * (1.0 - self.rads / 1000.0)
@@ -138,7 +144,7 @@ impl Player {
         bag.add(i, n);
     }
         Player {
-            pos, vy: 0.0, grounded: true, sneak: false, burst: false, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(), xp: 0, perks: default(),
+            pos, vy: 0.0, grounded: true, sneak: false, burst: false, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(), xp: 0, perks: default(), drugs: default(), hooked: default(), limbs: [0.0; 3],
             weapon: Item::Pistol, worn: false, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
         }
     }
@@ -153,6 +159,9 @@ pub enum Mode {
     Map,
     Perks,
     Craft,
+    Trade(Who),
+    /// Loot this body, or eat it?
+    Corpse(u64),
     Talk(Who, u32),
     Note(usize),
     /// A page on a screen, and the disk still in the drive: which, and its id.
@@ -185,6 +194,8 @@ pub struct Target {
 pub enum Hovered {
     Prop(Prop),
     Corpse(Kind),
+    /// A body you could also eat.
+    Meal(u64),
     Person(Who),
     /// One that you know how to switch off.
     Robot(u64),
@@ -254,7 +265,7 @@ fn ledge(city: &City, solids: &Solids, pos: Vec3, dir: Vec2, most: f32) -> Optio
 
 pub fn walk(g: &mut Game) {
     let dt = g.dt;
-    let Game { pl, city, solids, chunks, mode, input: keys, ready, .. } = g;
+    let Game { pl, city, solids, chunks, mode, input: keys, ready, log, .. } = g;
     // Wait for the ground to exist before falling onto it.
     *ready |= chunks.settled;
     if pl.dead > 0.0 || !*ready || *mode == Mode::Intro {
@@ -290,7 +301,7 @@ pub fn walk(g: &mut Game) {
             pl.sneak = !pl.sneak;
             pl.step += if pl.sneak { CROUCH } else { -CROUCH };
         }
-        run = keys.pressed(Key::ShiftLeft) && !pl.sneak && dir != Vec2::ZERO && !pl.spent;
+        run = keys.pressed(Key::ShiftLeft) && !pl.sneak && dir != Vec2::ZERO && !pl.spent && !pl.lame(Limb::Leg);
         if keys.just_pressed(Key::Space) && pl.grounded && let Some((over, to)) = (dir != Vec2::ZERO).then(|| [2.1, pl.climbs()].into_iter().find_map(|h| ledge(city, solids, pl.pos, dir.normalize(), h))).flatten() {
             pl.climb = Some(Climb { from: pl.pos, over, to, t: 0.0, long: 0.45 + 0.3 * (over.y - pl.pos.y) });
             return;
@@ -303,12 +314,12 @@ pub fn walk(g: &mut Game) {
     }
     let wet = city.water(pl.pos.xz()).is_some_and(|w| pl.pos.y < w - 0.6);
     let speed = if run { 6.8 } else if pl.sneak && pl.perk(Perk::Quiet) < 3 { 2.1 } else { 4.2 } * if wet && pl.perk(Perk::Seal) == 0 { 0.5 } else { 1.0 } * if pl.load() > pl.carry() { 0.45 } else { 1.0 };
-    let speed = speed * if pl.perk(Perk::Light) > 0 && !pl.worn { 1.1 } else { 1.0 };
+    let speed = speed * if pl.lame(Limb::Leg) { 0.7 } else { 1.0 } * if pl.perk(Perk::Light) > 0 && !pl.worn { 1.1 } else { 1.0 };
     // Slower uphill.
     let dir = dir.normalize_or_zero();
     let rise = if pl.grounded { ((solids.floor(city, pl.pos.xz() + dir * 0.5, pl.pos.y + 0.6) - pl.pos.y) / 0.5).clamp(0.0, 1.0) } else { 0.0 };
     let speed = speed / (1.0 + 1.3 * rise);
-    pl.ap = (pl.ap + if run { -11.0 / (1.0 + 0.5 * pl.perk(Perk::Stamina) as f32) } else { 14.0 } * dt).clamp(0.0, 100.0);
+    pl.ap = (pl.ap + if run { -11.0 * pl.high(Item::Steam, 1.0, 2.0) / (1.0 + 0.5 * pl.perk(Perk::Stamina) as f32) } else { 14.0 } * dt).clamp(0.0, 100.0);
     let was = pl.pos.y;
     let due = if pl.grounded { was } else { was + (pl.vy - 14.0 * dt) * dt };
     let mut p = slide(city, solids, pl.pos, dir * speed * dt, RADIUS, HEIGHT);
@@ -332,6 +343,7 @@ pub fn walk(g: &mut Game) {
     if y <= floor + if pl.vy <= 0.0 { snap } else { 0.0 } {
         if pl.vy < -11.0 && pl.perk(Perk::Cat) == 0 {
             let v = -pl.vy - 11.0;
+            pl.wound(Limb::Leg, v * v * 2.0, log);
             pl.hurt(v * v * 2.0);
         }
         if !pl.grounded {
@@ -443,6 +455,7 @@ pub fn health(g: &mut Game) {
             pl.pos = pl.safe;
             pl.rads = pl.rads.min(300.0);
             pl.hp = pl.max_hp() * 0.6;
+            pl.limbs = [0.0; 3];
             log.say("Þú rankar við þér á kunnuglegum stað.");
         }
         return;
@@ -453,6 +466,9 @@ pub fn health(g: &mut Game) {
         pl.hp += h;
         pl.rads = (pl.rads + r).min(1000.0);
         pl.meal = (pl.meal.0 - h, pl.meal.1 - r);
+    }
+    if mode.live() {
+        pl.sober(dt);
     }
     pl.hp = pl.hp.min(pl.max_hp());
     if pl.hp <= 0.0 {
@@ -467,7 +483,7 @@ pub fn health(g: &mut Game) {
 
 /// Find what the crosshair is on.
 pub fn target(g: &mut Game) {
-    let Game { pl, mode, chunks, npcs, city, solids, target, .. } = g;
+    let Game { pl, mode, chunks, npcs, city, solids, target, search, eaten, .. } = g;
     *target = Target::default();
     if *mode != Mode::Play || pl.dead > 0.0 {
         return;
@@ -510,6 +526,12 @@ pub fn target(g: &mut Game) {
     }
     for n in npcs.iter() {
         if n.hp <= 0.0 && test(n.pos + Vec3::Y * 0.3, 0.8, 3.0) {
+            if pl.sneak && pl.perk(Perk::Cannibal) > 0 && n.kind.human() && !eaten.contains(&n.id) && *search != Some(n.id) {
+                target.prompt = format!("E) {}", n.kind.name());
+                target.loot = None;
+                target.what = Some(Hovered::Meal(n.id));
+                continue;
+            }
             target.prompt = n.kind.name().into();
             target.loot = Some(n.id);
             target.what = Some(Hovered::Corpse(n.kind));
@@ -539,18 +561,36 @@ fn container_name(m: &str) -> &'static str {
     }
 }
 
+/// Loot a body, or eat it.
+pub const CORPSE: [&str; 2] = ["LEITA Á LÍKINU", "ÉTA LÍKIÐ"];
+pub fn feast(g: &mut Game, id: u64) {
+    if g.cur == 0 {
+        g.search = Some(id);
+    } else {
+        g.eaten.insert(id);
+        g.pl.hp = (g.pl.hp + 25.0).min(g.pl.max_hp());
+        g.snd.play(Sound::Hit, 0.4);
+    }
+    g.mode = Mode::Play;
+}
+
 pub fn interact(g: &mut Game) {
     if g.mode == Mode::Play && g.input.just_pressed(Key::KeyE) && let Some(Hovered::Prop(bed)) = g.target.what.clone() && bed.kind == PropKind::Bed {
         if g.pl.perk(Perk::Beauty) > 0 {
             g.pl.rads = 0.0;
         }
+        g.pl.limbs = [0.0; 3];
+        crate::trade::SHOPS.iter().for_each(|s| _ = g.boxes.remove(&crate::trade::till(s.0)));
         let ok = crate::save::save(g);
         g.pl.blink = BLINK;
         g.log.say(if ok { "Þú sefur. Leikurinn er vistaður." } else { "Þú sefur, en ekki tókst að vista leikinn." });
         crate::stories::wake(&mut g.pop, &mut g.npcs, &bed, g.pl.pos, bed.pos.y);
         return;
     }
-    let Game { input: keys, pl, mode, target, boxes, chunks, log, snd, cur, looting, busy, npcs, .. } = g;
+    let Game { input: keys, pl, mode, target, boxes, chunks, log, snd, cur, looting, busy, npcs, search, .. } = g;
+    if *mode == Mode::Play && *search != target.loot {
+        *search = None;
+    }
     // What is in a container shows as soon as you look at it.
     if *looting != target.loot {
         *looting = target.loot;
@@ -614,6 +654,7 @@ pub fn interact(g: &mut Game) {
             _ => {}
         },
         Some(Hovered::Person(w)) => *mode = Mode::Talk(*w, 0),
+        Some(Hovered::Meal(id)) => *mode = Mode::Corpse(*id),
         Some(Hovered::Robot(id)) => {
             if let Some(n) = npcs.iter_mut().find(|n| n.id == *id) {
                 n.hp = 0.0;
@@ -717,14 +758,14 @@ pub fn fight(g: &mut Game) {
     pl.cooldown = pl.pace(&w);
     let (o, mut d) = (pl.eye(), pl.look());
     let t = *t;
-    let spread = w.spread * if keys.button[1] { 0.35 } else { 1.0 };
+    let spread = w.spread * if pl.lame(Limb::Arm) { 3.0 } else { 1.0 } * if keys.button[1] { 0.35 } else { 1.0 };
     d = (d + Vec3::new(fastrand(t) - 0.5, fastrand(t + 1.3) - 0.5, fastrand(t + 2.7) - 0.5) * 2.0 * spread).normalize();
     let mut reach = solids.ray(city, o, d, w.range).unwrap_or(w.range);
     let mut hit = None;
     for n in npcs.iter() {
-        if n.hp > 0.0 && let Some((t, head)) = n.kind.ray(n.pos, o, d, if w.ammo.is_none() { 0.35 } else { 0.0 }) && t < reach && (n.act != Act::Sleep || (o + d * t).y < n.pos.y + 0.7) {
+        if n.hp > 0.0 && let Some((t, limb)) = n.kind.ray(n.pos, o, d, if w.ammo.is_none() { 0.35 } else { 0.0 }) && t < reach && (n.act != Act::Sleep || (o + d * t).y < n.pos.y + 0.7) {
             reach = t;
-            hit = Some((n.id, head));
+            hit = Some((n.id, limb));
         }
     }
     let at = o + d * reach;
@@ -743,12 +784,21 @@ pub fn fight(g: &mut Game) {
         pl.kick += if item == Item::Rifle { 0.09 } else { 0.035 };
     }
     for n in npcs.iter_mut() {
-        if let Some((id, head)) = hit && n.id == id {
+        if let Some((id, limb)) = hit && n.id == id {
             let sly = pl.ambush(n, &w);
             if sly > 1.0 {
                 log.say(format!("Laumuárás: skaði × {sly}").replace('.', ","));
             }
-            n.hurt(pl.damage(&w) * sly * pl.against(n.kind) * if head { 2.0 + pl.perk(Perk::Headshot) as f32 } else { 1.0 });
+            let (odds, times) = pl.luck();
+            let lucky = sly == 1.0 && !matches!(n.kind, Kind::Survivor(_)) && fastrand(t + 4.1) < odds;
+            if lucky {
+                log.say(format!("Heppnishögg: skaði × {times}"));
+            }
+            let dmg = pl.damage(&w) * sly * pl.against(n.kind) * if lucky { times } else { 1.0 };
+            n.hurt(dmg * if limb == Limb::Head { 2.0 + pl.perk(Perk::Headshot) as f32 } else { 1.0 });
+            if n.maim(limb, dmg * pl.breaks()) && n.hp > 0.0 {
+                log.say(format!("{}: {}", n.kind.name(), limb.lamed()));
+            }
             snd.play(Sound::Hit, 0.6);
             if n.kind == Kind::Robot && w.ammo.is_none() {
                 snd.play(Sound::Clang, 0.4);

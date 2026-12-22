@@ -1,6 +1,7 @@
 #[macro_use]
 mod prelude;
 mod blast;
+mod body;
 mod buildings;
 mod city;
 mod computers;
@@ -34,6 +35,7 @@ mod streets;
 mod testdrive;
 mod timemachine;
 mod town;
+mod trade;
 mod ui;
 mod weather;
 mod world;
@@ -81,6 +83,11 @@ pub struct Game {
     pub cur: usize,
     /// The container or body whose contents are on show.
     pub looting: Option<u64>,
+    /// The body you chose to loot rather than eat, and those you have eaten of.
+    pub search: Option<u64>,
+    pub eaten: std::collections::HashSet<u64>,
+    /// Selling, not buying.
+    pub sell: bool,
     /// Section of the inventory on show.
     pub tab: usize,
     /// Section of the perks on show.
@@ -134,7 +141,7 @@ impl Game {
         let save = save::last();
         Game {
             input: default(), city, blast, cover, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), machine: default(), rig: default(), film: default(), boxes: default(), found: default(),
-            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, looting: None, tab: 0, branch: 0, hold: 0.0, target: default(), map: default(), holo: default(), pad: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
+            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, looting: None, search: None, eaten: default(), sell: false, tab: 0, branch: 0, hold: 0.0, target: default(), map: default(), holo: default(), pad: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
             lamp_on: false, placed: false, ready: false, busy: false, tick: 0.0, t: 0.0, dt: 0.0,
         }
     }
@@ -153,10 +160,15 @@ impl Game {
         ui::menus(self);
         ui::discover(self);
         npc::spawn(self);
+        let dt = self.dt;
+        if self.pl.on(items::Item::Steam) {
+            self.dt *= body::SLOW;
+        }
         npc::think(self);
         timemachine::step(self);
         stories::step(self);
         effects::step(self); // before new ones, so a flash is seen at its brightest
+        self.dt = dt;
         player::fight(self);
         weather::change(self);
     }

@@ -567,6 +567,44 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
             m.lathe(Plastic, Vec3::ZERO, Y, &[[0.0, 0.0], [0.024, 0.0], [0.026, 0.004], [0.026, 0.085], [0.02, 0.098], [0.008, 0.104], [0.004, 0.135], [0.0, 0.135]], 18, v3(0.55, 0.52, 0.42));
             m.lathe(Paint, v3(0.0, 0.02, 0.0), Y, &[[0.0264, 0.0], [0.0264, 0.05]], 18, v3(0.5, 0.35, 0.05));
         }
+        "flask" => {
+            m.lathe(Gloss, Vec3::ZERO, Y, &[[0.0, 0.0], [0.032, 0.0], [0.035, 0.005], [0.035, 0.07], [0.014, 0.09], [0.013, 0.11]], 20, v3(0.16, 0.07, 0.02));
+            m.cyl(Plastic, [0.0, 0.108, 0.0], Y, 0.017, 0.02, BLACK);
+            m.lathe(Paint, v3(0.0, 0.018, 0.0), Y, &[[0.0354, 0.0], [0.0354, 0.04]], 20, v3(0.5, 0.47, 0.38));
+        }
+        "bleach" => {
+            m.b(Plastic, [0.0, 0.09, 0.0], [0.05, 0.09, 0.034], 0.015, v3(0.5, 0.5, 0.46));
+            m.cyl(Plastic, [0.0, 0.178, 0.0], Y, 0.019, 0.035, v3(0.05, 0.14, 0.4));
+            m.b(Paint, [0.0, 0.085, 0.0342], [0.038, 0.045, 0.0006], 0.0003, v3(0.05, 0.14, 0.4));
+            m.b(Paint, [0.0, 0.1, 0.0348], [0.026, 0.008, 0.0006], 0.0003, v3(0.5, 0.5, 0.46));
+        }
+        "pills_white" | "pills_brown" => {
+            let (c, label) = if name == "pills_white" { (v3(0.5, 0.5, 0.46), v3(0.5, 0.28, 0.03)) } else { (v3(0.22, 0.09, 0.02), v3(0.5, 0.48, 0.4)) };
+            m.lathe(Plastic, Vec3::ZERO, Y, &[[0.0, 0.0], [0.022, 0.0], [0.024, 0.003], [0.024, 0.055], [0.019, 0.062], [0.019, 0.066]], 18, c);
+            m.cyl(Plastic, [0.0, 0.064, 0.0], Y, 0.022, 0.015, v3(0.5, 0.5, 0.48));
+            m.lathe(Paint, v3(0.0, 0.012, 0.0), Y, &[[0.0244, 0.0], [0.0244, 0.034]], 18, label);
+        }
+        "syringe_blue" | "syringe_red" => {
+            // Lying down, ready filled.
+            let c = if name == "syringe_blue" { v3(0.05, 0.16, 0.4) } else { v3(0.45, 0.03, 0.02) };
+            m.cyl(Gloss, [-0.045, 0.012, 0.0], X, 0.01, 0.08, c);
+            m.cyl(Plastic, [0.035, 0.012, 0.0], X, 0.006, 0.012, v3(0.5, 0.5, 0.48));
+            m.cyl(Steel, [0.047, 0.012, 0.0], X, 0.0011, 0.04, STEEL);
+            m.cyl(Plastic, [-0.049, 0.012, 0.0], X, 0.0165, 0.004, v3(0.5, 0.5, 0.48));
+            m.cyl(Plastic, [-0.085, 0.012, 0.0], X, 0.004, 0.038, v3(0.5, 0.5, 0.48));
+            m.cyl(Plastic, [-0.088, 0.012, 0.0], X, 0.012, 0.004, v3(0.5, 0.5, 0.48));
+        }
+        "inhaler" => {
+            m.b(Plastic, [0.0, 0.032, 0.0], [0.015, 0.032, 0.014], 0.006, v3(0.45, 0.1, 0.04));
+            m.b(Plastic, [0.0, 0.014, 0.026], [0.012, 0.011, 0.018], 0.005, v3(0.45, 0.1, 0.04));
+            m.b(Paint, [0.0, 0.014, 0.0443], [0.009, 0.008, 0.0006], 0.0003, BLACK);
+            m.cyl(Steel, [0.0, 0.05, 0.0], Y, 0.011, 0.04, v3(0.4, 0.4, 0.4));
+        }
+        "coins" => {
+            for (i, (x, z)) in [(0.0, 0.0), (0.004, 0.003), (-0.003, 0.002), (0.028, 0.012), (-0.02, 0.025)].into_iter().enumerate() {
+                m.cyl(Steel, [x, if i < 3 { i as f32 * 0.0024 } else { 0.0 }, z], Y, 0.0135, 0.0022, if i % 2 == 0 { BRASS } else { v3(0.4, 0.4, 0.4) });
+            }
+        }
         "rags" => {
             for i in 0..4 {
                 m.slab(Cloth, v3(0.004 * i as f32, 0.009 + i as f32 * 0.016, 0.0), v3(0.075 - 0.004 * i as f32, 0.009, 0.055), 0.007, ry(0.12 * i as f32 - 0.2), [v3(0.3, 0.27, 0.2), v3(0.14, 0.18, 0.2)][i % 2]);
@@ -1630,7 +1668,7 @@ mod tests {
     fn creatures_face_outwards() {
         creatures::ALL.into_iter().for_each(check);
     }
-    const OBJECTS: [&str; 100] = ["record", "ticket", "turntable", "horn", "terminal", "floppy", "old_radio", "handheld", "atom_clock", "radio_tube", "magnet_coil", "time_arch", "time_hoop", "steel_bits", "wood_bits", "plastic_bits", "glass_bits", "copper_coil", "chips", "glue", "rags", "oil_bottle", "screws", "armour_plate", "mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
+    const OBJECTS: [&str; 108] = ["flask", "bleach", "pills_white", "pills_brown", "syringe_blue", "syringe_red", "inhaler", "coins", "record", "ticket", "turntable", "horn", "terminal", "floppy", "old_radio", "handheld", "atom_clock", "radio_tube", "magnet_coil", "time_arch", "time_hoop", "steel_bits", "wood_bits", "plastic_bits", "glass_bits", "copper_coil", "chips", "glue", "rags", "oil_bottle", "screws", "armour_plate", "mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
     #[test]
     fn objects_face_outwards() {
         OBJECTS.into_iter().for_each(check);

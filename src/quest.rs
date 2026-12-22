@@ -29,6 +29,9 @@ pub enum Act {
     Dance,
     Shelve,
     TellOtto,
+    Trade,
+    /// Off whatever you are hooked on.
+    Wean,
 }
 
 /// What has happened in the smaller stories.
@@ -126,7 +129,7 @@ pub fn line(who: Who, node: u32, q: Quest, m: Machine, marks: &Marks, bag: &Bag)
         ),
         (Who::Bjarki, 0) => (
             "Bjarki. Ég var tannlæknir. Nú er ég spítalinn. Hvar er þér illt?",
-            vec![("Tjaslaðu mér saman.", Heal), ("Ég lýsi í myrkri. (1 Geislaskol)", Decontaminate), ("Einhver ráð?", Go(1)), ("Hvergi. Bless.", Bye)],
+            vec![("Tjaslaðu mér saman.", Heal), ("Ég lýsi í myrkri. (1 Geislaskol)", Decontaminate), ("Ég losna ekki við lyfin.", Wean), ("Hvað áttu til sölu?", Trade), ("Einhver ráð?", Go(1)), ("Hvergi. Bless.", Bye)],
         ),
         (Who::Bjarki, _) => (
             "Taktu í sundur það sem þú finnur. Það er vinnubekkur við vegginn. Glerið úr myndavél og innyflin úr ónýtri fartölvu eru meira virði en tækin voru ný. Vertu inni þegar tifið byrjar. Og draugarnir? Þeir voru fólk. Þeim er sama um gíginn. Þeim líður vel þar.",
@@ -139,7 +142,7 @@ pub fn line(who: Who, node: u32, q: Quest, m: Machine, marks: &Marks, bag: &Bag)
         (Who::Una, 1) => ("Refirnir koma í rökkrinu. Sumir stórir eins og folöld, og sköllóttir. Þeir snerta mig aldrei. Ég gaf einum að éta, áður fyrr.", vec![("Einmitt.", Go(0))]),
         (Who::Stella, 0) => (
             "Passaðu þig á köðlunum. Ef þú ert frá Tollurunum erum við búin að borga. Ef þú ert frá holunni, snúðu við. Ef þig vantar mat, sestu.",
-            vec![("Hverjir eru Tollararnir?", Go(1)), ("Hvað er að fólkinu við holuna?", Go(2)), ("Af hverju að búa í bát sem getur ekki siglt?", Go(3)), ("Góðan byr.", Bye)],
+            vec![("Hvað ertu með til sölu?", Trade), ("Hverjir eru Tollararnir?", Go(1)), ("Hvað er að fólkinu við holuna?", Go(2)), ("Af hverju að búa í bát sem getur ekki siglt?", Go(3)), ("Góðan byr.", Bye)],
         ),
         (Who::Stella, 1) => ("Strákar með skrotveggi. Þeir halda Austurvelli og Hlemmi og rukka fyrir að ganga á milli. Þetta var einu sinni nágrannavarsla, hvort sem þú trúir því eða ekki. Varslan entist. Nágrannarnir ekki.", vec![("Eitt enn.", Go(0))]),
         (Who::Stella, 2) => (
@@ -161,7 +164,7 @@ pub fn line(who: Who, node: u32, q: Quest, m: Machine, marks: &Marks, bag: &Bag)
         (Who::Kari, _) => ("Tollurum, aðallega. Þeir eru með virki úr timbri fyrir utan Hlemm. Draugarnir trufla okkur ekki. Þeir koma upp að veggnum, hlusta smástund og fara heim.", vec![("Einmitt.", Go(0))]),
         (Who::Ragna, 0) => (
             "Þetta er Skrot. Hver einasta plata hér var eitthvað annað einu sinni. Hliðið var Boeing. Hvort ertu hér til að kaupa, selja eða spyrja til vegar?",
-            vec![("Af hverju að byggja í kringum sprengju?", Go(1)), ("Það eru tómar búðir út um alla borg.", Go(2)), ("Bara að skoða.", Bye)],
+            vec![("Kaupa og selja.", Trade), ("Af hverju að byggja í kringum sprengju?", Go(1)), ("Það eru tómar búðir út um alla borg.", Go(2)), ("Bara að skoða.", Bye)],
         ),
         (Who::Ragna, 1) => ("Af því að enginn rænir bæ með sprengju í. Tollararnir komu einu sinni, fjörutíu talsins. Ottó stóð uppi á henni með hamar og bað þá að fara. Þeir fóru.", vec![("Eitt enn.", Go(0))]),
         (Who::Ragna, _) => ("Það vorum við, fyrstu tíu árin. Fjórar fjölskyldur, eldur, þvottasnúra. Sumir veiktust. Sumir borguðu of seint. Þeir klóku komu hingað og tóku þakið með sér.", vec![("Eitt enn.", Go(0))]),
@@ -182,7 +185,7 @@ pub fn line(who: Who, node: u32, q: Quest, m: Machine, marks: &Marks, bag: &Bag)
         (Who::Otto, _) => ("Hún raular. Lágt, alla nóttina. Holan á flugvellinum raular líka. Ég hef staðið mitt á milli með lokuð augun. Þær skiptast á.", vec![("Ég ætti að fara.", Bye)]),
         (Who::Disa, 0) => (
             "Sestu hvar sem eitthvað heldur þér. Það er súpa. Það var súpa í gær. Ef þér blæðir, láttu blæða á dúkinn, hann má þurrka.",
-            vec![("Geturðu tjaslað mér saman?", Heal), ("Eitthvað að frétta?", Go(1)), ("Ekkert fyrir mig.", Bye)],
+            vec![("Geturðu tjaslað mér saman?", Heal), ("Hvað ertu með á boðstólum?", Trade), ("Eitthvað að frétta?", Go(1)), ("Ekkert fyrir mig.", Bye)],
         ),
         (Who::Disa, 2) => ("Ekki þá sem eiga miða. Kári sá mann ganga beint í gegnum þau með boðsmiða úr Þjóðleikhúsinu og tómar hendur. Þau hneigðu sig. Svo tók hann upp byssuna, og þá var kurteisin búin.", vec![("Tómar hendur. Ég man það.", Bye)]),
         (Who::Disa, _) => ("Vélmennin í Hörpu eru byrjuð á nýrri dagskrá. Kári heyrði í þeim frá Sæbrautinni. Mahler, segir hann, og þau skilja eftir þagnir svo áheyrendur geti hóstað.", vec![("Skjóta þau áheyrendurna líka?", Go(2)), ("Gott hjá þeim.", Bye)]),
@@ -340,7 +343,13 @@ pub fn choose(act: Act, who: Who, q: &mut Quest, m: &mut Machine, rig: &mut Rig,
         }
         Act::Heal => {
             pl.hp = pl.max_hp();
+            pl.limbs = [0.0; 3];
             log.say("Búið er um sárin.");
+        }
+        Act::Trade => return Mode::Trade(who),
+        Act::Wean => {
+            log.say(if pl.hooked.is_empty() { "Þú ert ekki háð neinu lyfi." } else { "Löngunin er horfin." });
+            pl.hooked.clear();
         }
         Act::Decontaminate => {
             if pl.bag.take(Item::RadFlush, 1) {

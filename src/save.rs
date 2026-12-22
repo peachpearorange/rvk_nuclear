@@ -35,6 +35,12 @@ pub struct Save {
     xp: u32,
     #[serde(default)]
     perks: BTreeMap<Perk, u8>,
+    #[serde(default)]
+    drugs: BTreeMap<Item, f32>,
+    #[serde(default)]
+    hooked: BTreeSet<Item>,
+    #[serde(default)]
+    limbs: [f32; 3],
 }
 
 /// What was saved last time, if anything.
@@ -47,7 +53,7 @@ pub fn save(g: &mut Game) -> bool {
     let pl = &g.pl;
     let s = Save {
         pos: pl.pos.into(), yaw: pl.yaw, hp: pl.hp, rads: pl.rads, bag: pl.bag.clone(), weapon: pl.weapon, worn: pl.worn, clip: pl.clip.clone(), quest: g.quest, machine: g.machine,
-        boxes: g.boxes.clone(), found: g.found.clone(), taken: g.chunks.taken.clone(), disks: pl.disks.clone(), marks: pl.marks.clone(), xp: pl.xp, perks: pl.perks.clone(),
+        boxes: g.boxes.clone(), found: g.found.clone(), taken: g.chunks.taken.clone(), disks: pl.disks.clone(), marks: pl.marks.clone(), xp: pl.xp, perks: pl.perks.clone(), drugs: pl.drugs.clone(), hooked: pl.hooked.clone(), limbs: pl.limbs,
         dead: g.pop.dead.iter().copied().chain(g.npcs.iter().filter(|n| n.hp <= 0.0).map(|n| n.id)).collect(),
     };
     let ok = serde_json::to_string(&s).is_ok_and(|t| disk::write(&t));
@@ -63,6 +69,7 @@ pub fn load(g: &mut Game, s: Save) {
     (pl.bag, pl.weapon, pl.worn, pl.clip, pl.reload, pl.cooldown) = (s.bag, s.weapon, s.worn, s.clip, 0.0, 0.0);
     (g.quest, g.boxes, g.found, g.chunks.taken) = (s.quest, s.boxes, s.found, s.taken);
     (g.machine, g.rig) = (s.machine, Default::default());
+    (pl.drugs, pl.hooked, pl.limbs) = (s.drugs, s.hooked, s.limbs);
     pl.burst = s.hp <= ANOMALY;
     g.hurt = (s.hp, 0.0);
     // Everyone else comes back to where they live, except the dead.

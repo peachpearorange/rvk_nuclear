@@ -1,4 +1,5 @@
 //! Perks, and the experience that pays for them. There are no other numbers to raise.
+use crate::body::Limb;
 use crate::items::{Item, Use, Weapon};
 use crate::npc::{Kind, Npc};
 use crate::player::{Log, Player};
@@ -7,13 +8,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub enum Perk {
     // fighting
-    Guns, Reload, Headshot, Melee, Berserk, Explosives, Ambush, Frenzy, Throw, Hunter, Anomaly,
+    Guns, Reload, Headshot, Melee, Berserk, Explosives, Ambush, Frenzy, Throw, Hunter, Anomaly, Lucky, Deadly, Cripple,
     // body
-    Tough, Life, Stamina, Carry, Climb, Cat, Reaper, Light, Pack,
+    Tough, Life, Stamina, Carry, Climb, Cat, Reaper, Light, Pack, Bones,
     // survival
-    RadResist, Seal, Glow, Stomach, Medic, Animals, Beauty, Anatomy,
+    RadResist, Seal, Glow, Stomach, Medic, Animals, Beauty, Anatomy, Cannibal, Chemist,
     // cunning
-    Scrapper, Ammo, Gunsmith, Armourer, Robots, Finder, Explorer, Quiet, Learner,
+    Scrapper, Ammo, Gunsmith, Armourer, Robots, Finder, Explorer, Quiet, Learner, Haggle,
 }
 use Perk::*;
 
@@ -34,6 +35,9 @@ pub const BRANCHES: [(&str, &[Def]); 4] = [
         d(Guns, "Skotfimi", &[], &["Byssur valda 20 % meiri skaða.", "Byssur valda 40 % meiri skaða.", "Byssur valda 60 % meiri skaða."]),
         d(Reload, "Snögg handtök", &[(Guns, 1)], &["Það tekur þriðjungi styttri tíma að hlaða byssu.", "Það tekur helmingi styttri tíma að hlaða byssu."]),
         d(Headshot, "Dauðafæri", &[(Guns, 2)], &["Höfuðskot valda þreföldum skaða í stað tvöfalds."]),
+        d(Lucky, "Heppnishögg", &[], &["10 % högga og skota verða að heppnishöggum, sem valda tvöföldum skaða. Annars eru þau 5 %.", "15 % högga og skota verða að heppnishöggum."]),
+        d(Deadly, "Banahögg", &[(Lucky, 1)], &["Heppnishögg valda þreföldum skaða í stað tvöfalds."]),
+        d(Cripple, "Beinbrjótur", &[], &["Þú lamar höfuð, handleggi og fætur með helmingi minni skaða."]),
         d(Melee, "Barsmíð", &[], &["Kúbeinið veldur 25 % meiri skaða.", "Kúbeinið veldur 50 % meiri skaða.", "Kúbeinið veldur 75 % meiri skaða."]),
         d(Berserk, "Berserksgangur", &[(Melee, 2), (Tough, 1)], &["Þegar minna en þriðjungur er eftir af lífinu slærðu tvöfalt fastar og meiðist helmingi minna."]),
         d(Frenzy, "Vígamóður", &[(Melee, 2)], &["Þú slærð 30 % hraðar með kúbeininu."]),
@@ -46,6 +50,7 @@ pub const BRANCHES: [(&str, &[Def]); 4] = [
     ("LÍKAMI", &[
         d(Tough, "Harka", &[], &["Allt sem meiðir þig meiðir 10 % minna.", "Allt sem meiðir þig meiðir 20 % minna.", "Allt sem meiðir þig meiðir 30 % minna."]),
         d(Life, "Lífseigja", &[], &["Hámarkslíf hækkar um 20.", "Hámarkslíf hækkar um 40."]),
+        d(Bones, "Stálbein", &[(Tough, 1)], &["Höfuð, handleggir og fætur þola tvöfalt meira áður en þau lamast."]),
         d(Stamina, "Úthald", &[], &["Þú getur hlaupið 50 % lengur.", "Þú getur hlaupið tvöfalt lengur."]),
         d(Reaper, "Dauðasprettur", &[(Stamina, 1)], &["Þú færð allt úthaldið aftur þegar þú fellir einhvern."]),
         d(Light, "Léttfeti", &[(Stamina, 1)], &["Þú ferð 10 % hraðar þegar þú ert ekki í brynju."]),
@@ -60,8 +65,10 @@ pub const BRANCHES: [(&str, &[Def]); 4] = [
         d(Glow, "Glóð í æðum", &[(RadResist, 2)], &["Geislun græðir sárin. Því meiri, því hraðar."]),
         d(Beauty, "Fegurðarblundur", &[(RadResist, 1)], &["Öll geislun hverfur þegar þú sefur."]),
         d(Stomach, "Stálmagi", &[], &["Helmingi minni geislun úr mat.", "Engin geislun úr mat."]),
+        d(Cannibal, "Mannát", &[(Stomach, 1)], &["Þú getur étið lík af fólki. Læðstu að því og ýttu á E. Þú færð 25 líf."]),
         d(Medic, "Skyndihjálp", &[], &["Sjúkrakassar lækna 50 % meira.", "Sjúkrakassar lækna tvöfalt meira."]),
         d(Anatomy, "Líffærafræði", &[(Medic, 1)], &["Þú sérð hve mikið líf er eftir í þeim sem þú miðar á."]),
+        d(Chemist, "Lyfjagerð", &[(Medic, 1)], &["Þú getur búið til morfín, berserk, stera og gufu.", "Öll lyf virka tvöfalt lengur."]),
         d(Animals, "Dýravinur", &[(Quiet, 1)], &["Refir láta þig í friði ef þú lætur þá í friði.", "Köngulær og járnsmiðir líka."]),
     ]),
     ("KÆNSKA", &[
@@ -72,6 +79,7 @@ pub const BRANCHES: [(&str, &[Def]); 4] = [
         d(Robots, "Vélamál", &[(Scrapper, 1)], &["Þú getur slökkt á varðvélmennum ef þú kemst alveg að þeim, og þú skaðar þau 25 % meira."]),
         d(Finder, "Fundvísi", &[], &["Einn hlutur í viðbót í hverri hirslu.", "Tveir hlutir í viðbót í hverri hirslu."]),
         d(Explorer, "Landkönnuður", &[(Finder, 1)], &["Kortið sýnir merka staði sem þú hefur ekki fundið."]),
+        d(Haggle, "Prútt", &[], &["Þú borgar minna og færð meira fyrir það sem þú selur.", "Þú borgar enn minna og færð enn meira."]),
         d(Learner, "Námfýsi", &[], &["10 % meiri reynsla.", "20 % meiri reynsla.", "30 % meiri reynsla."]),
         d(Quiet, "Létt skref", &[], &["Þegar þú læðist sjá óvinir þig á fjórðungi styttra færi.", "Þegar þú læðist sjá óvinir þig á helmingi styttra færi og sofandi vakna ekki við þig.", "Þú læðist jafn hratt og þú gengur."]),
     ]),
@@ -157,7 +165,15 @@ impl Player {
         self.perk(Berserk) > 0 && self.hp < self.max_hp() / 3.0
     }
     pub fn damage(&self, w: &Weapon) -> f32 {
-        w.damage * if w.ammo.is_some() { 1.0 + 0.2 * self.perk(Guns) as f32 } else { (1.0 + 0.25 * self.perk(Melee) as f32) * if self.frenzy() { 2.0 } else { 1.0 } }
+        w.damage * self.high(Item::Berserk, 1.25, 0.75) * if w.ammo.is_some() { 1.0 + 0.2 * self.perk(Guns) as f32 } else { (1.0 + 0.25 * self.perk(Melee) as f32) * if self.frenzy() { 2.0 } else { 1.0 } * if self.lame(Limb::Arm) { 0.5 } else { 1.0 } }
+    }
+    /// How often a hit does more than usual, and how many times as much.
+    pub fn luck(&self) -> (f32, f32) {
+        (0.05 + 0.05 * self.perk(Lucky) as f32, if self.perk(Deadly) > 0 { 3.0 } else { 2.0 })
+    }
+    /// Times the damage to limbs.
+    pub fn breaks(&self) -> f32 {
+        if self.perk(Cripple) > 0 { 2.0 } else { 1.0 }
     }
     /// Times the damage, when you sneak up on someone who has not noticed.
     pub fn ambush(&self, n: &Npc, w: &Weapon) -> f32 {
@@ -195,14 +211,14 @@ impl Player {
     }
     /// Share of a blow that gets through skin and armour.
     pub fn soft(&self) -> f32 {
-        (1.0 - self.armour()) * (1.0 - 0.1 * self.perk(Tough) as f32) * if self.frenzy() { 0.5 } else { 1.0 }
+        (1.0 - self.armour()) * (1.0 - 0.1 * self.perk(Tough) as f32) * if self.frenzy() { 0.5 } else { 1.0 } * self.high(Item::Morphine, 0.75, 1.25)
     }
     /// Share of a blow that one plate stops.
     pub fn plate(&self) -> f32 {
         if self.perk(Armourer) > 1 { 0.16 } else { 0.12 }
     }
     pub fn carry(&self) -> f32 {
-        80.0 + 25.0 * self.perk(Carry) as f32
+        80.0 + 25.0 * self.perk(Carry) as f32 + if self.on(Item::Steroids) { 25.0 } else if self.craves(Item::Steroids) { -25.0 } else { 0.0 }
     }
     /// Seconds to reload.
     pub fn handling(&self) -> f32 {
@@ -210,7 +226,7 @@ impl Player {
     }
     /// Share of radiation that gets into you.
     pub fn exposed(&self) -> f32 {
-        1.0 - 0.25 * self.perk(RadResist) as f32
+        (1.0 - 0.25 * self.perk(RadResist) as f32) * self.high(Item::Iodine, 0.5, 1.0)
     }
     /// Share of the usual distance at which you are noticed, by someone who faces you or not.
     pub fn noticed(&self, faced: bool) -> f32 {
@@ -304,10 +320,10 @@ mod tests {
         pl.bag.add(Item::ArmourPlate, 1);
         pl.worn = true;
         let all = |pl: &Player| {
-            [pl.damage(&gun), pl.damage(&Item::Crowbar.weapon().unwrap()), pl.blast().0, pl.blast().1, pl.soft(), pl.carry(), pl.handling(), pl.exposed(), pl.noticed(true), pl.climbs(), pl.max_hp(), pl.dose(Item::MedKit).0, pl.dose(Item::Rations).1, pl.makes((Item::RifleAmmo, 5)) as f32, pl.pace(&Item::Crowbar.weapon().unwrap()), pl.throw(), pl.heft(Item::MedKit), pl.against(Kind::Fox), pl.against(Kind::Robot), pl.worth(20) as f32]
+            [pl.damage(&gun), pl.damage(&Item::Crowbar.weapon().unwrap()), pl.blast().0, pl.blast().1, pl.soft(), pl.carry(), pl.handling(), pl.exposed(), pl.noticed(true), pl.climbs(), pl.max_hp(), pl.dose(Item::MedKit).0, pl.dose(Item::Rations).1, pl.makes((Item::RifleAmmo, 5)) as f32, pl.pace(&Item::Crowbar.weapon().unwrap()), pl.throw(), pl.heft(Item::MedKit), pl.against(Kind::Fox), pl.against(Kind::Robot), pl.worth(20) as f32, pl.luck().0, pl.luck().1, pl.breaks(), pl.lasts(Item::Steam), pl.price(Item::MedKit).0 as f32, pl.price(Item::MedKit).1 as f32]
         };
         let plain = all(&pl);
-        assert_eq!(plain, [24.0, 22.0, 150.0, 7.5, 0.88, 80.0, 1.6, 1.0, 0.5, 2.1, 100.0, 60.0, 6.0, 5.0, 0.55, 14.0, 1.0, 1.0, 1.0, 20.0]);
+        assert_eq!(plain, [24.0, 22.0, 150.0, 7.5, 0.88, 80.0, 1.6, 1.0, 0.5, 2.1, 100.0, 60.0, 6.0, 5.0, 0.55, 14.0, 1.0, 1.0, 1.0, 20.0, 0.05, 2.0, 1.0, 10.0, 60.0, 20.0]);
         pl.perks = BRANCHES.iter().flat_map(|b| b.1).map(|d| (d.perk, d.levels.len() as u8)).collect();
         for (i, (a, b)) in plain.iter().zip(all(&pl)).enumerate() {
             assert!(*a != b, "{i}: {a}");

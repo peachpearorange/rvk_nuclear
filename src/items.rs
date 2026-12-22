@@ -7,17 +7,20 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 pub enum Item {
     // components
-    Steel, Wood, Plastic, Glass, Copper, Circuitry, Adhesive, Cloth, Oil, Screws,
+    Steel, Wood, Plastic, Glass, Copper, Circuitry, Adhesive, Cloth, Oil, Screws, Chemicals,
     // junk
     TinCan, AlarmClock, Boombox, PlasticJug, CircuitBoard, Wrench, Laptop, Camera, LightBulb, CassettePlayer,
-    Tape, Drill, Jerrycan, Lubricant, BrassPot, Gamepad, Thermos, Microwave, PropaneTank, RubberDuck,
+    Tape, Drill, Jerrycan, Lubricant, BrassPot, Gamepad, Thermos, Microwave, PropaneTank, RubberDuck, Bleach,
     // aid
     Rations, CannedFish, MedKit, RadFlush,
+    // drugs
+    Iodine, Morphine, Berserk, Steroids, Steam,
     // gear
     PistolAmmo, RifleAmmo, Crowbar, Pistol, Rifle, Grenade, ArmourPlate, PumpController,
     // for the time machine
     AtomClock, RadioTube, MagnetCoil,
     Record, Ticket,
+    Krona,
 }
 use Item::*;
 
@@ -29,6 +32,9 @@ pub enum Use {
     Aid(f32, f32),
     /// The same, but it takes a while to go down.
     Food(f32, f32),
+    /// Seconds it works, and the risk of getting hooked.
+    Drug(f32, f32),
+    Money,
     Ammo,
     Weapon(Weapon),
     /// Damage at the centre.
@@ -71,6 +77,7 @@ impl Item {
             Cloth => d("Tau", 0.1, "rags", 1.0, 0.0, Component),
             Oil => d("Olía", 0.1, "oil_bottle", 1.0, 0.0, Component),
             Screws => d("Skrúfur", 0.1, "screws", 1.0, 0.0, Component),
+            Chemicals => d("Íðefni", 0.1, "flask", 1.0, 0.0, Component),
             TinCan => d("Niðursuðudós", 0.2, "can", 1.0, 0.0, Junk(&[(Steel, 2)])),
             AlarmClock => d("Vekjaraklukka", 0.5, "alarm_clock", 1.0, 0.0, Junk(&[(Copper, 1), (Glass, 1), (Screws, 1)])),
             Boombox => d("Ferðatæki", 3.0, "boombox", 0.7, 0.0, Junk(&[(Plastic, 3), (Circuitry, 1), (Copper, 2)])),
@@ -91,10 +98,16 @@ impl Item {
             Microwave => d("Örbylgjuofn", 6.0, "microwave", 0.5, 0.0, Junk(&[(Steel, 4), (Circuitry, 1), (Glass, 1), (Copper, 1)])),
             PropaneTank => d("Gaskútur", 5.0, "propane_tank", 0.8, 0.0, Junk(&[(Steel, 4), (Oil, 1)])),
             RubberDuck => d("Gúmmíönd", 0.2, "rubber_duck", 0.6, 0.0, Junk(&[(Plastic, 1), (Cloth, 1)])),
+            Bleach => d("Klórbrúsi", 1.0, "bleach", 1.0, 0.0, Junk(&[(Chemicals, 3), (Plastic, 1)])),
             Rations => d("Neyðarskammtur", 0.5, "rations", 1.0, 0.0, Food(25.0, 6.0)),
             CannedFish => d("Fiskur í dós", 0.3, "fish_can", 1.6, 0.0, Food(15.0, 12.0)),
             MedKit => d("Sjúkrakassi", 1.0, "med_kit", 0.7, 0.0, Aid(60.0, 0.0)),
             RadFlush => d("Geislaskol", 0.2, "radflush", 1.0, 0.0, Aid(0.0, -300.0)),
+            Iodine => d("Joðtöflur", 0.1, "pills_white", 1.0, 0.0, Drug(240.0, 0.0)),
+            Morphine => d("Morfín", 0.1, "syringe_blue", 1.0, 0.0, Drug(120.0, 0.1)),
+            Berserk => d("Berserkur", 0.1, "syringe_red", 1.0, 0.0, Drug(120.0, 0.1)),
+            Steroids => d("Sterar", 0.1, "pills_brown", 1.0, 0.0, Drug(120.0, 0.1)),
+            Steam => d("Gufa", 0.1, "inhaler", 1.0, 0.0, Drug(10.0, 0.15)),
             PistolAmmo => d("9 mm skot", 0.01, "ammo_box", 0.8, 0.0, Ammo),
             RifleAmmo => d("7,62 skot", 0.02, "ammo_box", 1.0, 0.0, Ammo),
             Crowbar => d("Kúbein", 3.0, "crowbar", 1.0, 0.02, Weapon(self::Weapon { damage: 22.0, range: 2.4, delay: 0.55, ammo: None, clip: 0, spread: 0.0 })),
@@ -108,6 +121,7 @@ impl Item {
             MagnetCoil => d("Segulspóla", 6.0, "magnet_coil", 1.0, 0.0, Quest),
             Record => d("Plata nr. 5", 0.2, "record", 1.0, 0.0, Quest),
             Ticket => d("Boðsmiði í Hörpu", 0.0, "ticket", 1.0, 0.0, Quest),
+            Krona => d("Krónur", 0.0, "coins", 1.0, 0.0, Money),
         }
     }
     pub fn weapon(self) -> Option<Weapon> {
@@ -121,7 +135,7 @@ impl Item {
     pub fn section(self) -> usize {
         match self.def().usage {
             Use::Weapon(_) | Use::Thrown(_) | Use::Ammo => 0,
-            Use::Aid(..) | Use::Food(..) => 1,
+            Use::Aid(..) | Use::Food(..) | Use::Drug(..) => 1,
             _ if self == Item::ArmourPlate => 2,
             _ => 3,
         }
@@ -169,6 +183,11 @@ pub struct Recipe {
 pub const RECIPES: &[Recipe] = &[
     Recipe { makes: (MedKit, 1), needs: &[(Cloth, 1), (Adhesive, 1), (Plastic, 1)], perk: None },
     Recipe { makes: (RadFlush, 1), needs: &[(Plastic, 2), (Glass, 2), (Oil, 1)], perk: None },
+    Recipe { makes: (Iodine, 1), needs: &[(Chemicals, 2), (Plastic, 1)], perk: None },
+    Recipe { makes: (Morphine, 1), needs: &[(Chemicals, 3), (Glass, 1)], perk: Some(Perk::Chemist) },
+    Recipe { makes: (Berserk, 1), needs: &[(Chemicals, 2), (Glass, 1), (Oil, 1)], perk: Some(Perk::Chemist) },
+    Recipe { makes: (Steroids, 1), needs: &[(Chemicals, 3), (Plastic, 1), (Oil, 1)], perk: Some(Perk::Chemist) },
+    Recipe { makes: (Steam, 1), needs: &[(Chemicals, 2), (Plastic, 1), (Copper, 1)], perk: Some(Perk::Chemist) },
     Recipe { makes: (PistolAmmo, 12), needs: &[(Copper, 2), (Steel, 2)], perk: None },
     Recipe { makes: (RifleAmmo, 5), needs: &[(Copper, 2), (Steel, 3)], perk: None },
     Recipe { makes: (Grenade, 1), needs: &[(Steel, 3), (Oil, 2), (Circuitry, 1), (Screws, 1)], perk: Some(Perk::Explosives) },
@@ -179,16 +198,16 @@ pub const RECIPES: &[Recipe] = &[
 
 fn table(usage: &str) -> &'static [Item] {
     match usage {
-        "medical" => &[MedKit, RadFlush, Tape, Tape, PlasticJug, Laptop, LightBulb],
+        "medical" => &[MedKit, RadFlush, Tape, Tape, PlasticJug, Laptop, LightBulb, Bleach, Bleach, Morphine, Iodine, Steroids],
         "food" => &[CannedFish, Rations, TinCan, BrassPot, Microwave, PlasticJug, Thermos],
-        "bar" => &[CannedFish, TinCan, Boombox, BrassPot, LightBulb, PistolAmmo],
+        "bar" => &[CannedFish, TinCan, Boombox, BrassPot, LightBulb, PistolAmmo, Steam],
         "workshop" => &[Wrench, Drill, Jerrycan, Lubricant, PropaneTank, CircuitBoard, TinCan, Tape],
-        "police" => &[PistolAmmo, PistolAmmo, RifleAmmo, Grenade, MedKit, CircuitBoard, Laptop],
+        "police" => &[PistolAmmo, PistolAmmo, RifleAmmo, Grenade, MedKit, CircuitBoard, Laptop, Berserk],
         "office" => &[Laptop, LightBulb, CircuitBoard, Thermos, Tape, Camera, PistolAmmo],
         "school" => &[Laptop, LightBulb, Tape, Gamepad, Thermos, RubberDuck],
         "hotel" => &[AlarmClock, AlarmClock, LightBulb, Camera, Rations, RubberDuck, Boombox],
         "shop" => &[Camera, CassettePlayer, Gamepad, Boombox, PlasticJug, RubberDuck, Rations],
-        _ => &[TinCan, TinCan, AlarmClock, LightBulb, PlasticJug, CassettePlayer, BrassPot, RubberDuck, Gamepad, CannedFish, CannedFish, Rations, Tape, Thermos, Wrench, Boombox, Microwave],
+        _ => &[TinCan, TinCan, AlarmClock, LightBulb, PlasticJug, CassettePlayer, BrassPot, RubberDuck, Gamepad, CannedFish, CannedFish, Rations, Tape, Thermos, Wrench, Boombox, Microwave, Bleach],
     }
 }
 pub fn loot_item(usage: &str, r: &mut Rng) -> Item {
@@ -211,6 +230,9 @@ pub fn loot_bag(usage: &str, r: &mut Rng) -> Bag {
     if r.chance(0.4) {
         b.add(*r.pick(&[Wood, Cloth, Screws, Adhesive]), 1 + (r.u() % 3) as u32);
     }
+    if r.chance(0.3) {
+        b.add(Krona, 3 + (r.u() % 13) as u32);
+    }
     b
 }
 
@@ -231,13 +253,13 @@ mod tests {
     #[test]
     fn everything_has_a_model() {
         let made = RECIPES.iter().flat_map(|r| r.needs.iter().map(|n| n.0).chain([r.makes.0]));
-        for i in ["medical", "food", "bar", "workshop", "police", "office", "school", "hotel", "shop", ""].iter().flat_map(|u| table(u).to_vec()).chain(made).chain([Crowbar, PumpController, AtomClock, RadioTube, MagnetCoil, Record, Ticket]) {
+        for i in ["medical", "food", "bar", "workshop", "police", "office", "school", "hotel", "shop", ""].iter().flat_map(|u| table(u).to_vec()).chain(made).chain([Crowbar, PumpController, AtomClock, RadioTube, MagnetCoil, Record, Ticket, Krona]) {
             assert!(crate::models::build(i.def().model, 2.2).iter().any(|m| !m.geo.is_empty()), "{i:?}");
         }
     }
     #[test]
     fn every_recipe_component_comes_from_some_junk_or_container() {
-        let all = [TinCan, AlarmClock, Boombox, PlasticJug, CircuitBoard, Wrench, Laptop, Camera, LightBulb, CassettePlayer, Tape, Drill, Jerrycan, Lubricant, BrassPot, Gamepad, Thermos, Microwave, PropaneTank, RubberDuck];
+        let all = [TinCan, AlarmClock, Boombox, PlasticJug, CircuitBoard, Wrench, Laptop, Camera, LightBulb, CassettePlayer, Tape, Drill, Jerrycan, Lubricant, BrassPot, Gamepad, Thermos, Microwave, PropaneTank, RubberDuck, Bleach];
         let mut have = vec![Wood];
         for i in all {
             if let Use::Junk(p) = i.def().usage {

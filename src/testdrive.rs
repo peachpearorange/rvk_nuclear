@@ -2,7 +2,7 @@
 //!   RVK_TEST="go 0 0 90 -5; shot out/a; key KeyE; wait 5; state"
 //! go X Z YAW PITCH (degrees) | at PLACE YAW PITCH [back metres] | scene KIND METRES [ANGLE] | fly Y | key/hold/release NAME | click
 //! | front KIND N METRES UP [ANGLE] (the Nth settlement of a kind and folk, from in front and above)
-//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | gallery METRES MODEL... | shot PATH | hurt HP DX DZ (from there) | learn XP | perk NAME LEVEL | state. The game exits at the end.
+//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | gallery METRES MODEL... | shot PATH | hurt HP DX DZ (from there) | learn XP | perk NAME LEVEL | slay KIND | talk WHO | break LIMB | state. The game exits at the end.
 use crate::player::*;
 use crate::Game;
 use crate::npc::*;
@@ -186,6 +186,13 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
         }
         "give" => *pl.bag.0.entry(serde_json::from_str(&format!("\"{}\"", a[1])).expect("item")).or_default() += 1,
         "perk" => _ = pl.perks.insert(serde_json::from_str(&format!("\"{}\"", a[1])).expect("perk"), f(2) as u8),
+        "slay" => {
+            if let Some(n) = npcs.iter_mut().filter(|n| n.hp > 0.0 && format!("{:?}", n.kind).starts_with(a[1])).min_by(|x, y| x.pos.distance(pl.pos).total_cmp(&y.pos.distance(pl.pos))) {
+                n.hp = 0.0;
+            }
+        }
+        "talk" => *mode = npcs.iter().find_map(|n| if let Kind::Survivor(w) = n.kind && format!("{w:?}") == a[1] { Some(Mode::Talk(w, 0)) } else { None }).expect("person"),
+        "break" => pl.limbs[f(1) as usize] = crate::body::LIMB,
         "learn" => pl.learn(f(1) as u32, &mut g.log),
         "hurt" => {
             pl.hurt(f(1));

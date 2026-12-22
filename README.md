@@ -42,7 +42,19 @@ You are slower, and seen at half the distance, or an eighth from behind. The fir
 
 Killing things, finding named places and finishing quests give experience. Every level gives one perk to choose, on the P page. There are no skills or attributes besides.
 You can do most things from the start, but making grenades, rifles and armour plates takes a perk. Perks make you better at it or let you do more: climb higher, take junk apart anywhere, switch off robots, walk past foxes.
-Some have several levels and some need others first. All 37 are in one table in `src/perks.rs`, with what they do to numbers right below it.
+Some have several levels and some need others first. All 44 are in one table in `src/perks.rs`, with what they do to numbers right below it.
+
+Eating the dead is one of them: sneak up to the body of a person and press E, and you choose between searching it and eating it.
+
+## Drugs, limbs and luck
+
+Morphine, berserk, steroids, steam and iodine tablets work for a while: less pain, more damage, more health and strength, everyone else slowed down, half the radiation. All but the iodine can hook you, and then you are worse off whenever you go without. Bjarki in Hallgrímskirkja gets you off them. Iodine can be made at any workbench, the rest takes the perk Lyfjagerð.
+
+One hit in twenty does double damage. Head, arms and legs can be crippled, theirs and yours. A crippled leg slows you down and stops you running, an arm spoils your aim and weakens your blows, and with a crippled head the compass no longer shows enemies. Enemies walk slower, hit less and see less. A med kit, a bed, Bjarki or Dísa puts you right.
+
+## Shops
+
+Ragna and Dísa in Skrot, Stella on Grandi and Bjarki buy and sell for krónur, which lie in containers and in raiders' pockets. They have new stock after you have slept.
 
 ## Who is out there
 

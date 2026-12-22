@@ -1,6 +1,7 @@
 //! Everything that moves: draugar, mutant foxes, raiders, robots and the last people in town.
 use crate::Game;
 use crate::blast::Blast;
+use crate::body::Limb;
 use crate::buildings::up;
 use crate::city::*;
 use crate::creatures;
@@ -116,11 +117,12 @@ impl Kind {
         match self {
             Kind::Raider => {
                 b.add(Item::PistolAmmo, 5 + (r.u() % 8) as u32);
-                for (i, p) in [(Item::MedKit, 0.3), (Item::Rations, 0.4), (Item::RifleAmmo, 0.25), (Item::ArmourPlate, 0.12), (Item::Tape, 0.3), (Item::Grenade, 0.25)] {
+                for (i, p) in [(Item::MedKit, 0.3), (Item::Rations, 0.4), (Item::RifleAmmo, 0.25), (Item::ArmourPlate, 0.12), (Item::Tape, 0.3), (Item::Grenade, 0.25), (Item::Morphine, 0.12), (Item::Berserk, 0.12), (Item::Steam, 0.1), (Item::Steroids, 0.08)] {
                     if r.chance(p) {
                         b.add(i, 1 + (i == Item::RifleAmmo) as u32 * 3);
                     }
                 }
+                b.add(Item::Krona, 5 + (r.u() % 21) as u32);
             }
             Kind::Robot => {
                 b.add(Item::Circuitry, 2 + (r.u() % 3) as u32);
@@ -147,8 +149,12 @@ impl Kind {
         }
         b
     }
-    /// Ray against an upright cylinder. Returns distance and whether it hit the head.
-    pub fn ray(self, feet: Vec3, o: Vec3, d: Vec3, fat: f32) -> Option<(f32, bool)> {
+    /// Someone you could call a person.
+    pub fn human(self) -> bool {
+        matches!(self, Kind::Raider | Kind::Ember | Kind::Survivor(_))
+    }
+    /// Ray against an upright cylinder. Returns distance and what it hit.
+    pub fn ray(self, feet: Vec3, o: Vec3, d: Vec3, fat: f32) -> Option<(f32, Limb)> {
         let s = self.stats();
         let (p, v) = ((o - feet).xz(), d.xz());
         let (a, b, c) = (v.dot(v), p.dot(v), p.dot(p) - (s.radius + fat).powi(2));
@@ -163,7 +169,12 @@ impl Kind {
             t = (top - o.y) / d.y;
         }
         let y = o.y + d.y * t - feet.y;
-        ((-b + disc.sqrt()) > a * t && y > -fat && y < s.height + fat).then_some((t, y > s.height * 0.82))
+        ((-b + disc.sqrt()) > a * t && y > -fat && y < s.height + fat).then_some((t, {
+            // How far to the side of the middle it goes.
+            let aside = p.perp_dot(v).abs() / a.sqrt();
+            let arms = !matches!(self, Kind::Fox | Kind::Spider | Kind::Beetle);
+            if y > s.height * 0.82 { Limb::Head } else if y < s.height * 0.47 { Limb::Leg } else if arms && aside > s.radius * 0.55 { Limb::Arm } else { Limb::Body }
+        }))
     }
 }
 
@@ -172,6 +183,8 @@ pub struct Npc {
     pub kind: Kind,
     pub pos: Vec3,
     pub hp: f32,
+    /// Damage to each limb.
+    limbs: [f32; 3],
     /// Seconds of remembering where the player is.
     pub alert: f32,
     home: Vec2,
@@ -193,7 +206,7 @@ pub struct Npc {
 impl Npc {
     /// Standing at p, doing this.
     pub fn posed(kind: Kind, pos: Vec3, yaw: f32, act: Act, clock: f32) -> Npc {
-        Npc { id: 0, kind, pos, hp: 100.0, alert: 0.0, home: Vec2::ZERO, wander: Vec2::ZERO, wait: 0.0, cooldown: 0.0, windup: 0.0, aim: Vec2::ZERO, dodge: 0.0, stuck: 0.0, yaw, act, clock, was: (act, clock) }
+        Npc { id: 0, kind, pos, hp: 100.0, limbs: [0.0; 3], alert: 0.0, home: Vec2::ZERO, wander: Vec2::ZERO, wait: 0.0, cooldown: 0.0, windup: 0.0, aim: Vec2::ZERO, dodge: 0.0, stuck: 0.0, yaw, act, clock, was: (act, clock) }
     }
     pub fn act(&mut self, a: Act) {
         if self.act != a {
@@ -207,6 +220,18 @@ impl Npc {
         }
         self.hp -= d * if self.kind == Kind::Robot { 0.75 } else { 1.0 };
         self.alert = 15.0;
+    }
+    /// Put out of action by a third of what would kill it.
+    pub fn lame(&self, l: Limb) -> bool {
+        self.limbs[l as usize] >= self.kind.stats().hp * 0.35
+    }
+    /// Damage to one limb. True if that was the last it could take.
+    pub fn maim(&mut self, l: Limb, d: f32) -> bool {
+        if l == Limb::Body || self.lame(l) || matches!(self.kind, Kind::Survivor(_)) {
+            return false;
+        }
+        self.limbs[l as usize] += d;
+        self.lame(l)
     }
 }
 
@@ -459,7 +484,7 @@ pub fn think(g: &mut Game) {
             log.say("Varðvélmenni: GÓÐA KVÖLDIÐ. SÝNINGIN HEFST AÐ LOKNU HLÉI.");
         }
         let faced = n.alert > 0.0 || to.xz().dot(Vec2::new(n.yaw.sin(), n.yaw.cos())) > 0.0;
-        let sees = !polite && pl.dead == 0.0 && flat < st.sight * if n.alert > 0.0 { 1.6 } else { 1.0 } * pl.noticed(faced) && solids.sees(city, mouth, eye);
+        let sees = !polite && pl.dead == 0.0 && flat < st.sight * if n.lame(Limb::Head) { 0.5 } else { 1.0 } * if n.alert > 0.0 { 1.6 } else { 1.0 } * pl.noticed(faced) && solids.sees(city, mouth, eye);
         if sees {
             if n.alert == 0.0 {
                 let call = match n.kind {
@@ -493,7 +518,8 @@ pub fn think(g: &mut Game) {
                     let open: Vec<Vec3> = parts.into_iter().filter(|p| solids.sees(city, mouth, *p)).collect();
                     let off = n.aim.distance(pl.pos.xz());
                     let chance = (0.75 - flat / st.shoots * 0.4) * open.len() as f32 / 5.0 * (1.0 - pl.speed.min(7.0) * 0.05) * (-(off / 0.7).powi(2)).exp();
-                    let hit = fastrand(seed) < chance;
+                    let shaky = |l| if n.lame(l) { 0.5 } else { 1.0 };
+                    let hit = fastrand(seed) < chance * shaky(Limb::Arm) * shaky(Limb::Head);
                     let miss = Vec3::new(fastrand(seed + 1.0) - 0.5, fastrand(seed + 2.0) * 0.8, fastrand(seed + 3.0) - 0.5) * 2.2;
                     let gun = mouth - Vec3::Y * 0.2 + up(to.xz().normalize_or_zero() * 0.6, 0.0);
                     let mut end = if hit { open[open.len() / 2] } else { eye - Vec3::Y * 0.35 + miss };
@@ -505,12 +531,12 @@ pub fn think(g: &mut Game) {
                     }
                     if n.kind == Kind::Robot { fx.laser(gun, end) } else { fx.shot(gun, (end - gun).normalize_or(Vec3::Z), end, 1.3) }
                     if hit {
-                        pl.hurt(st.damage);
+                        pl.struck(st.damage, fastrand(seed + 4.0), log);
                         pl.hits.push((n.pos.xz(), 1.5));
                         snd.play(Sound::Hurt, 0.6);
                     }
                 } else if flat < reach + 0.5 && to.y.abs() < 1.8 {
-                    pl.hurt(st.damage);
+                    pl.struck(st.damage * if n.lame(Limb::Arm) { 0.5 } else { 1.0 }, fastrand(now + n.id as f32 * 0.37), log);
                     pl.hits.push((n.pos.xz(), 1.5));
                     if matches!(n.kind, Kind::Draugur | Kind::Ember | Kind::Haugbui) {
                         pl.rads = (pl.rads + 9.0 * pl.exposed()).min(1000.0);
@@ -547,6 +573,7 @@ pub fn think(g: &mut Game) {
             }
             (n.wander, 1.3)
         };
+        let speed = speed * if n.lame(Limb::Leg) { 0.5 } else { 1.0 };
         n.act(if hunting && speed > 2.5 { Act::Run } else { Act::Walk });
         let here = n.pos.xz();
         let mut dir = (goal - here).normalize_or_zero();

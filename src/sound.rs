@@ -10,12 +10,12 @@ pub enum Sound {
     /// One of `GUSTS`.
     Gust(u8),
     // these play over and over
-    Wind, Rain, Music,
+    Wind, Rain, Music, Tower,
 }
 
 const RATE: f32 = 22050.0;
 /// Always playing, and how loud at first.
-const LOOPS: [(Sound, f32); 3] = [(Sound::Wind, 0.2), (Sound::Rain, 0.0), (Sound::Music, MUSIC)];
+const LOOPS: [(Sound, f32); 5] = [(Sound::Wind, 0.2), (Sound::Rain, 0.0), (Sound::Music, MUSIC), (Sound::Radio, 0.0), (Sound::Tower, 0.0)];
 pub const MUSIC: f32 = 0.22;
 fn wav(len: f32, mut f: impl FnMut(f32) -> f32) -> Vec<f32> {
     (0..(len * RATE) as u32).map(|i| f(i as f32 / RATE).clamp(-1.0, 1.0)).collect()
@@ -132,6 +132,34 @@ fn gust(seed: u64) -> Vec<f32> {
         (howl(n, bend) * 0.8 + over(n, bend) * 0.3 * f + roar(n, 1.0) * 1.6 + n * 0.05 * f + grit) * f
     }), 0.9)
 }
+/// The last recording from the control tower: a voice over a telephone line, reading out the weather, and then only the line.
+fn tower() -> Vec<f32> {
+    let mut r = Rng::new(14);
+    let mut v = vec![0.0; (26.0 * RATE) as usize];
+    // Phrases as (when, syllables). No words can be made out; Marteinn knows them.
+    for (at, n) in [(1.0, 5), (3.2, 8), (6.4, 6), (8.6, 9), (12.4, 4), (14.6, 5)] {
+        let mut t = at;
+        for i in 0..n {
+            const VOWELS: [[f32; 3]; 5] = [[720.0, 1250.0, 2500.0], [420.0, 2000.0, 2700.0], [310.0, 2250.0, 3000.0], [480.0, 900.0, 2400.0], [340.0, 800.0, 2300.0]];
+            let (a, b, len) = (*r.pick(&VOWELS), *r.pick(&VOWELS), r.range(0.13, 0.24));
+            let hz = 205.0 - 45.0 * i as f32 / n as f32 + r.range(-12.0, 12.0);
+            let s = voice(r.u(), len, 0.15, 0.1, |x| (hz, [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * x)), |x| (x * 6.0).min(1.0) * ((1.0 - x) * 4.0).min(1.0));
+            s.iter().enumerate().for_each(|(k, x)| v[(t * RATE) as usize + k] += x);
+            t += len + r.range(0.0, 0.05);
+        }
+    }
+    let (mut line, mut pop) = (band(1300.0, 0.8), 0.0);
+    let v = v.into_iter().enumerate().map(|(i, x)| {
+        // The voice goes, and most of the noise with it.
+        let on = if (i as f32) < 17.0 * RATE { 1.0 } else { 0.35 };
+        if r.chance(0.0005) {
+            pop = r.range(-0.3, 0.3);
+        }
+        pop *= 0.7;
+        (line(x + r.range(-0.12, 0.12) * on, 1.0) * 2.0).tanh() + pop
+    }).collect();
+    level(v, 0.9)
+}
 fn synth() -> HashMap<Sound, Vec<f32>> {
     let mut r = Rng::new(3);
     let mut n = move || r.range(-1.0, 1.0);
@@ -203,6 +231,7 @@ fn synth() -> HashMap<Sound, Vec<f32>> {
         hiss += y * 0.25;
         y * 0.16 + if n() > 0.996 { n() * 0.5 } else { 0.0 }
     }));
+    m.insert(Sound::Tower, tower());
     m.insert(Sound::Radio, level(crate::music::radio(RATE), 0.9));
     m.insert(Sound::Music, crate::music::compose(RATE));
     m

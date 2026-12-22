@@ -131,6 +131,9 @@ impl Kept {
         let (p, yaw) = crate::intro::stage(church);
         Kept { p: p - church.axis * 5.0, yaw, half: Vec2::new(4.0, 15.0) }
     }
+    pub fn round(p: Vec2, half: f32) -> Kept {
+        Kept { p, yaw: 0.0, half: Vec2::splat(half) }
+    }
     pub fn covers(&self, p: Vec2, by: f32) -> bool {
         let (s, c) = self.yaw.sin_cos();
         let d = p - self.p;

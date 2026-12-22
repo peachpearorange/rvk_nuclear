@@ -236,8 +236,12 @@ pub fn discover(g: &mut Game) {
         return;
     }
     for (n, p) in &g.city.places {
-        if v(p).distance(g.pl.pos.xz()) < 55.0 && !g.found.contains(n) {
+        let near = if n == crate::stories::THIRD { 7.0 } else { 55.0 };
+        if v(p).distance(g.pl.pos.xz()) < near && !g.found.contains(n) {
             g.found.insert(n.clone());
+            if n == crate::stories::THIRD {
+                g.pl.marks.insert(Mark::Beside);
+            }
             g.log.say(format!("FUNDIÐ: {}", n.to_uppercase()));
         }
     }
@@ -282,7 +286,7 @@ fn rows(mode: Mode, tab: usize, pl: &Player, talk: (Quest, Machine)) -> Vec<Stri
             }))
             .collect(),
         Mode::Start => vec!["HALDA ÁFRAM".into(), "NÝR LEIKUR".into()],
-        Mode::Talk(w, n) => line(w, n, talk.0, talk.1, &pl.bag).1.iter().map(|x| x.0.to_string()).collect(),
+        Mode::Talk(w, n) => line(w, n, talk.0, talk.1, &pl.marks, &pl.bag).1.iter().map(|x| x.0.to_string()).collect(),
         _ => vec![],
     }
 }
@@ -302,6 +306,7 @@ pub fn menus(g: &mut Game) {
         }
         return;
     }
+    let me = g.pl.pos.xz() + crate::stories::drift(g);
     let Game { input: keys, mode, cur, tab, hold, pl, quest, machine, rig, log, snd, chunks, last_mode: last, map, city, dt, .. } = g;
     if *mode != Mode::Start && keys.just_pressed(Key::Tab) || keys.just_pressed(Key::Escape) && !matches!(*mode, Mode::Play | Mode::Start) {
         *mode = if *mode == Mode::Play && pl.dead == 0.0 { Mode::Items } else { Mode::Play };
@@ -319,12 +324,12 @@ pub fn menus(g: &mut Game) {
     if *last != *mode {
         *last = *mode;
         *cur = 0;
-        *map = MapView { at: pl.pos.xz(), zoom: map.zoom.max(1.0), ..*map };
-        map.steer(keys, 0.0, Vec2::from(city.half), pl.pos.xz());
+        *map = MapView { at: me, zoom: map.zoom.max(1.0), ..*map };
+        map.steer(keys, 0.0, Vec2::from(city.half), me);
         return;
     }
     if *mode == Mode::Map {
-        map.steer(keys, *dt, Vec2::from(city.half), pl.pos.xz());
+        map.steer(keys, *dt, Vec2::from(city.half), me);
         return;
     }
     if *mode == Mode::Play {
@@ -441,7 +446,7 @@ pub fn menus(g: &mut Game) {
             }
         }
         Mode::Talk(w, node) if ok => {
-            let act = line(w, node, *quest, *machine, &pl.bag).1[*cur].1;
+            let act = line(w, node, *quest, *machine, &pl.marks, &pl.bag).1[*cur].1;
             *mode = choose(act, w, quest, machine, rig, pl, log);
             *last = *mode;
             *cur = 0;
@@ -603,7 +608,7 @@ fn hud(g: &Game, u: &mut Ui) {
         u.rect(x, h - 50.0, 250.0, 13.0, DIM);
         u.rect(x + 2.0, h - 48.0, 246.0 * v.clamp(0.0, 100.0) / 100.0, 9.0, GREEN);
     }
-    let goals = goals(g.quest, g.machine, &pl.bag);
+    let goals = goals(g.quest, g.machine, &pl.marks, &pl.bag);
     let fed = if pl.meal.0 > 0.0 { format!(" +{DIGEST:.0}/s") } else { String::new() };
     let rate = if pl.rad_rate > 0.05 { format!("  +{:.1}/s", pl.rad_rate).replace('.', ",") } else { String::new() };
     u.text(40.0, h - 78.0, 20.0, 0.0, &format!("LÍF {:.0}/{:.0}{fed}   RAD {:.0}{rate}", pl.hp.max(0.0), pl.max_hp(), pl.rads));
@@ -664,7 +669,7 @@ fn talk(g: &Game, u: &mut Ui, who: Who, node: u32) {
     let (w, size) = (780.0, 21.0);
     let line_h = size * 1.2;
     let n = ((w - 36.0) / u.cell(size)) as usize;
-    let (says, _) = line(who, node, g.quest, g.machine, &g.pl.bag);
+    let (says, _) = line(who, node, g.quest, g.machine, &g.pl.marks, &g.pl.bag);
     let says = wrap(says, n);
     let answers = rows(g.mode, 0, &g.pl, (g.quest, g.machine));
     let h = 74.0 + (says.lines().count() + answers.len()) as f32 * line_h;
@@ -737,6 +742,7 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
     let (x, w) = (x + 26.0, w - 52.0);
     let title = match mode {
         Mode::Items => format!("[HLUTIR]  KORT      ÞYNGD {:.0}/80   LÍF {:.0}/{:.0}   RAD {:.0}", pl.bag.weight(), pl.hp, pl.max_hp(), pl.rads) + &if pl.armour() > 0.0 { format!("   VÖRN {:.0}%", pl.armour() * 100.0) } else { String::new() },
+        Mode::Map if crate::stories::drift(g).length() > 5.0 => " HLUTIR  [KORT]     GULT: þú   SEGULTRUFLUN".into(),
         Mode::Map => " HLUTIR  [KORT]     GULT: þú   RAUTT: markmið".into(),
         Mode::Craft => "VINNUBEKKUR".into(),
         Mode::Note(n) => NOTES[n].title.into(),
@@ -804,12 +810,12 @@ fn map_page(g: &Game, u: &mut Ui) {
         u.rect(p.x - 4.0, p.y - 4.0, 8.0, 8.0, GREEN);
         u.text(p.x + 9.0, p.y - 10.0, 18.0, 0.0, n);
     }
-    for (_, n) in goals(g.quest, g.machine, &g.pl.bag) {
+    for (_, n) in goals(g.quest, g.machine, &g.pl.marks, &g.pl.bag) {
         let p = at(g.city.place(n));
         u.rect(p.x - 6.0, p.y - 6.0, 12.0, 12.0, [255, 77, 51, 255]);
     }
     // You, and a few dots the way you face.
-    let p = at(g.pl.pos.xz());
+    let p = at(g.pl.pos.xz() + crate::stories::drift(g));
     u.rect(p.x - 6.0, p.y - 6.0, 12.0, 12.0, [255, 204, 51, 255]);
     for i in 1..4 {
         let q = p - Vec2::new(g.pl.yaw.sin(), g.pl.yaw.cos()) * (6.0 + 6.0 * i as f32);

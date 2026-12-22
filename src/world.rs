@@ -129,10 +129,12 @@ pub fn make() -> (City, Blast, Cover) {
     cover.strew(&city, &blast);
     city.index_buildings();
     pile(&mut city, harpa);
-    for (_, name) in crate::quest::PARTS {
+    for name in crate::quest::PARTS.map(|p| p.1).into_iter().chain([crate::stories::FINDS[0].1, "Hljómskálinn"]) {
         let c = city.buildings[city.named(name)].centre;
         city.places.insert(name.into(), [c.x, -c.y]);
     }
+    let c = crate::stories::third(&city);
+    city.places.insert(crate::stories::THIRD.into(), [c.x, -c.y]);
     (city, blast, cover)
 }
 /// Turn a building into a hill of itself.
@@ -165,7 +167,9 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
     }
     scatter(city, blast, cover, church, sites, &mut chunks);
     let keep_off = |p: Vec2| p.distance(church.at(0.0, 30.0)) < 44.0 || p.distance(blast.zero) < blast.crater_r * 1.3 || p.distance(city.place("Sólfar")) < 11.0 || sites.taken(p) || town::taken(city, p) || p.distance(kiosk_at(city)) < 7.0;
-    let scenes = details::plan(city, blast, cover, &keep_off);
+    let mut scenes = details::plan(city, blast, cover, &keep_off);
+    // Afterwards, so that the others keep their numbers in saved games.
+    scenes.retain(|s| s.p.distance(sites.speaker) > 9.0);
     info!("{} scenes", scenes.len());
     let (lo, hi) = (chunk_of(-half), chunk_of(half));
     for x in lo.x..=hi.x {
@@ -176,6 +180,7 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
     // Cars and trees from the walled streets went into the walls and the fires.
     let mut kept = details::kept(&scenes);
     kept.push(details::Kept::stage(church));
+    kept.push(details::Kept::round(sites.speaker, 3.0));
     for c in chunks.map.values_mut() {
         c.outdoor.retain(|o| {
             let p = match o {
@@ -282,7 +287,7 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     gfx.add_static([&g, &none, &none, &none], false, false);
 
     // Landmarks are few and must show on the skyline, so they are always at full detail.
-    for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b), &|b: &mut Built| glass_hill(city, b), &|b: &mut Built| crate::timemachine::build(city, sites.machine, b), &|b: &mut Built| crate::intro::build(city, church, b)] {
+    for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b), &|b: &mut Built| glass_hill(city, b), &|b: &mut Built| crate::timemachine::build(city, sites.machine, b), &|b: &mut Built| crate::intro::build(city, church, b), &|b: &mut Built| crate::stories::build(city, sites, b)] {
         let mut b = Built::default();
         build(&mut b);
         gfx.add_static([&b.geo[0], &b.geo[1], &b.small[0], &b.small[1]], false, true);

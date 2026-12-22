@@ -16,6 +16,7 @@ pub enum Item {
     PistolAmmo, RifleAmmo, Crowbar, Pistol, Rifle, Grenade, ArmourPlate, PumpController,
     // for the time machine
     AtomClock, RadioTube, MagnetCoil,
+    Record, Ticket,
 }
 use Item::*;
 
@@ -104,6 +105,8 @@ impl Item {
             AtomClock => d("Atómklukka", 4.0, "atom_clock", 1.0, 0.0, Quest),
             RadioTube => d("Sendilampi", 1.0, "radio_tube", 1.0, 0.0, Quest),
             MagnetCoil => d("Segulspóla", 6.0, "magnet_coil", 1.0, 0.0, Quest),
+            Record => d("Plata nr. 5", 0.2, "record", 1.0, 0.0, Quest),
+            Ticket => d("Boðsmiði í Hörpu", 0.0, "ticket", 1.0, 0.0, Quest),
         }
     }
     pub fn weapon(self) -> Option<Weapon> {
@@ -225,7 +228,7 @@ mod tests {
     #[test]
     fn everything_has_a_model() {
         let made = RECIPES.iter().flat_map(|r| r.needs.iter().map(|n| n.0).chain([r.makes.0]));
-        for i in ["medical", "food", "bar", "workshop", "police", "office", "school", "hotel", "shop", ""].iter().flat_map(|u| table(u).to_vec()).chain(made).chain([Crowbar, PumpController, AtomClock, RadioTube, MagnetCoil]) {
+        for i in ["medical", "food", "bar", "workshop", "police", "office", "school", "hotel", "shop", ""].iter().flat_map(|u| table(u).to_vec()).chain(made).chain([Crowbar, PumpController, AtomClock, RadioTube, MagnetCoil, Record, Ticket]) {
             assert!(crate::models::build(i.def().model, 2.2).iter().any(|m| !m.geo.is_empty()), "{i:?}");
         }
     }

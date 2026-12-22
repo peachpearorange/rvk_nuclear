@@ -3,6 +3,7 @@ use crate::items::*;
 use crate::npc::Who;
 use crate::player::*;
 use crate::timemachine::Rig;
+use std::collections::BTreeSet;
 
 #[derive(Default, PartialEq, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Quest {
@@ -21,7 +22,29 @@ pub enum Act {
     Launch,
     Heal,
     Decontaminate,
+    WantRecord,
+    Play,
+    /// He never hears what is on it, or does and puts it away.
+    Dance,
+    Shelve,
+    TellOtto,
 }
+
+/// What has happened in the smaller stories.
+#[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Mark {
+    /// Marteinn waits for the fifth record.
+    Record,
+    /// He plays it, or something else.
+    Played,
+    Dance,
+    /// Harpa's robots have greeted you.
+    Welcome,
+    /// You have stood beside the third, and Ottó knows.
+    Beside,
+    Third,
+}
+pub type Marks = BTreeSet<Mark>;
 
 /// Ísleifur's time machine.
 #[derive(Default, PartialEq, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
@@ -39,7 +62,7 @@ fn all_parts(bag: &Bag) -> bool {
 }
 
 /// What there is to do, each with the name of the place where.
-pub fn goals(q: Quest, m: Machine, bag: &Bag) -> Vec<(String, &'static str)> {
+pub fn goals(q: Quest, m: Machine, marks: &Marks, bag: &Bag) -> Vec<(String, &'static str)> {
     let mut to = vec![];
     match q {
         Quest::FindHill => to.push(("Finndu fólkið í Hallgrímskirkju".into(), "Hallgrímskirkja")),
@@ -52,11 +75,14 @@ pub fn goals(q: Quest, m: Machine, bag: &Bag) -> Vec<(String, &'static str)> {
         Machine::Seeking => to.extend(PARTS.iter().filter(|(i, _)| bag.count(*i) == 0).map(|(i, at)| (format!("{}: {at}", i.def().name), *at))),
         _ => {}
     }
+    if marks.contains(&Mark::Record) && !marks.contains(&Mark::Played) && !marks.contains(&Mark::Dance) {
+        to.push(if bag.count(Item::Record) > 0 { ("Færðu Marteini fimmtu plötuna".into(), "Hljómskálinn") } else { ("Finndu fimmtu plötuna í Safnahúsinu".into(), "Safnahúsið") });
+    }
     to
 }
 
 /// What people in the small settlements have to say: a greeting, a question to it, and the answer.
-const SETTLERS: [((&str, &str), &str); 10] = [
+const SETTLERS: [((&str, &str), &str); 13] = [
     (("Þú gekkst ekki í gegnum neitt á leiðinni upp. Gott. Hálft af þessu er bárujárn og hinn helmingurinn er bjartsýni.", "Hver smíðaði þetta?"), "Við öll. Þegar gólfið gaf sig lögðum við annað gólf ofan á gatið. Þegar þakið fór settum við bíldyr í staðinn. Húsið er orðið meira viðgerð en hús."),
     (("Komdu inn úr vindinum. Hér rænir enginn neinn, það er ekkert að hafa.", "Af hverju búið þið hér?"), "Veggirnir voru til. Það er meira en flestir geta sagt. Og draugarnir eru latir við að klifra."),
     (("Ertu að selja eitthvað? Nei? Þá ertu fyrsti gesturinn á árinu sem er það ekki.", "Hverjir koma hingað?"), "Fólk frá Skroti, með málm. Tollarar, með reikning. Refir, með tennur. Ég kann best við refina, þeir ljúga ekki."),
@@ -67,10 +93,14 @@ const SETTLERS: [((&str, &str), &str); 10] = [
     (("Við erum bara nokkur. Við tökum ekki pláss frá neinum.", "Láta Tollararnir ykkur í friði?"), "Þeir komu einu sinni og töldu okkur. Svo töldu þeir þrepin upp til okkar og fóru heim. Hæð er besta vörnin gegn letingjum."),
     (("Þetta þak hélt í nótt. Ég segi það á hverjum morgni, og einn daginn hef ég rangt fyrir mér.", "Vantar ykkur eitthvað?"), "Nagla. Alltaf nagla. Og kaffi, en það er eins og að biðja um tunglið."),
     (("Ég hélt þú værir Lilla. Hún fór að sækja vatn. Það var á þriðjudaginn.", "Á ég að svipast um eftir henni?"), "Nei. Hún gerir þetta stundum. Hún kemur aftur með vatn og segir ekkert, og við spyrjum ekki."),
+    (("Áttu nokkuð skrúfjárn? Nei, slepptu því, ég nota hnífinn aftur.", "Hvað ertu að gera við?"), "Útvarp. Það nær engu nema suði, en ljósið á skífunni er grænt og fallegt. Við kveikjum á því þegar við borðum, eins og kerti."),
+    (("Ekki stíga á þessa fjöl, hún er bara til skrauts. Stígðu á bitann.", "Er húsið að hrynja?"), "Það hefur verið að hrynja í tuttugu ár. Það flýtir sér ekkert. Við setjum fötu undir lekann og færum hana þegar vindurinn snýst."),
+    (("Við fundum tekassa í gær. Það er pappírsbragð af því, en það er heitt.", "Hvar funduð þið það?"), "Í bókabúð á Laugavegi. Það sátu þrír við borð í kaffihorninu og höfðu ekki snert kökugafflana. Þau hafa verið að bíða eftir þeim fjórða."),
 ];
 
-pub fn line(who: Who, node: u32, q: Quest, m: Machine, bag: &Bag) -> (&'static str, Vec<(&'static str, Act)>) {
+pub fn line(who: Who, node: u32, q: Quest, m: Machine, marks: &Marks, bag: &Bag) -> (&'static str, Vec<(&'static str, Act)>) {
     use Act::*;
+    let has = |m| marks.contains(&m);
     match (who, node) {
         (Who::Sigrun, 0) => match q {
             Quest::FindHill => (
@@ -134,15 +164,27 @@ pub fn line(who: Who, node: u32, q: Quest, m: Machine, bag: &Bag) -> (&'static s
         ),
         (Who::Ragna, 1) => ("Af því að enginn rænir bæ með sprengju í. Tollararnir komu einu sinni, fjörutíu talsins. Ottó stóð uppi á henni með hamar og bað þá að fara. Þeir fóru.", vec![("Eitt enn.", Go(0))]),
         (Who::Ragna, _) => ("Það vorum við, fyrstu tíu árin. Fjórar fjölskyldur, eldur, þvottasnúra. Sumir veiktust. Sumir borguðu of seint. Þeir klóku komu hingað og tóku þakið með sér.", vec![("Eitt enn.", Go(0))]),
-        (Who::Otto, 0) => ("Uss. Leggðu höndina á hana. Svona nú. Volg, ekki satt?", vec![("Mun hún springa?", Go(1)), ("Hvað þýðir NR 2?", Go(2)), ("Ég hef hendurnar bara hjá mér.", Bye)]),
+        (Who::Otto, 0) => (
+            "Uss. Leggðu höndina á hana. Svona nú. Volg, ekki satt?",
+            vec![("Mun hún springa?", Go(1)), ("Hvað þýðir NR 2?", Go(if marks.contains(&Mark::Third) { 5 } else { 2 })), ("Ég hef hendurnar bara hjá mér.", Bye)],
+        ),
         (Who::Otto, 1) => ("Ég var rafvirki. Ég hef tekið hlífina af. Það er engin kveikja í henni. Það er enginn staður fyrir kveikju í henni. Einhver lét þetta falla á okkur af mikilli vandvirkni, og þetta er ekki sprengja.", vec![("Hvað er þetta þá?", Go(3))]),
-        (Who::Otto, 2) => ("Að það var til númer eitt. Þú hefur séð holuna. Ég hugsa oft um hver var að telja, og hversu langt var talið.", vec![("Hm.", Go(0))]),
+        (Who::Otto, 2) => (
+            "Að það var til númer eitt. Þú hefur séð holuna. Ég hugsa oft um hver var að telja, og hversu langt var talið.",
+            if has(Mark::Beside) { vec![("Ég fann aðra. Það stendur NR 3 á henni.", Go(4)), ("Hm.", Go(0))] } else { vec![("Hm.", Go(0))] },
+        ),
+        (Who::Otto, 4) => (
+            "Í Tjörninni? Þar hef ég staðið og hlustað. Ég hélt að þær skiptust á tvær, en það vantaði alltaf slag. Nú veit ég hvað þögnin var. Óðstu út í? Taktu þetta, ég nota það aldrei.",
+            vec![("Takk. Hversu langt var talið, heldurðu?", TellOtto)],
+        ),
+        (Who::Otto, 5) => ("Þú spyrð hversu langt var talið. Fyrst hélt ég tvær, svo þrjár. Nú er ég hættur að halda. En ég er farinn að sofa í skónum.", vec![("Það er sennilega vissara.", Go(0))]),
         (Who::Otto, _) => ("Hún raular. Lágt, alla nóttina. Holan á flugvellinum raular líka. Ég hef staðið mitt á milli með lokuð augun. Þær skiptast á.", vec![("Ég ætti að fara.", Bye)]),
         (Who::Disa, 0) => (
             "Sestu hvar sem eitthvað heldur þér. Það er súpa. Það var súpa í gær. Ef þér blæðir, láttu blæða á dúkinn, hann má þurrka.",
             vec![("Geturðu tjaslað mér saman?", Heal), ("Eitthvað að frétta?", Go(1)), ("Ekkert fyrir mig.", Bye)],
         ),
-        (Who::Disa, _) => ("Vélmennin í Hörpu eru byrjuð á nýrri dagskrá. Kári heyrði í þeim frá Sæbrautinni. Mahler, segir hann, og þau skilja eftir þagnir svo áheyrendur geti hóstað.", vec![("Gott hjá þeim.", Bye)]),
+        (Who::Disa, 2) => ("Ekki þá sem eiga miða. Kári sá mann ganga beint í gegnum þau með boðsmiða úr Þjóðleikhúsinu og tómar hendur. Þau hneigðu sig. Svo tók hann upp byssuna, og þá var kurteisin búin.", vec![("Tómar hendur. Ég man það.", Bye)]),
+        (Who::Disa, _) => ("Vélmennin í Hörpu eru byrjuð á nýrri dagskrá. Kári heyrði í þeim frá Sæbrautinni. Mahler, segir hann, og þau skilja eftir þagnir svo áheyrendur geti hóstað.", vec![("Skjóta þau áheyrendurna líka?", Go(2)), ("Gott hjá þeim.", Bye)]),
         (Who::Isleifur, 0) => match m {
             Machine::Seeking if all_parts(bag) => (
                 "Þú fannst þetta. Allt saman. Leyfðu mér að halda á klukkunni. Heyrirðu? Hún gengur enn.",
@@ -166,6 +208,54 @@ pub fn line(who: Who, node: u32, q: Quest, m: Machine, bag: &Bag) -> (&'static s
             vec![("Ég skal leita.", Seek), ("Kannski seinna.", Bye)],
         ),
         (Who::Isleifur, _) => ("Þá varst þú aldrei undir Landakoti, og við hittumst aldrei. Ég biðst afsökunar á því, fyrir fram.", vec![("Eitt enn.", Go(0))]),
+        (Who::Marteinn, 0) if has(Mark::Played) => (
+            "Hún byrjar á veðrinu. Vindur hægur, skyggni gott. Ég læt hana ganga. Kannski kemur einhver og sest við Tjörnina og segir ekki neitt.",
+            vec![("Þetta var þá endirinn.", Go(6)), ("Bless.", Bye)],
+        ),
+        (Who::Marteinn, 0) if has(Mark::Dance) => (
+            "Ég fann eina danslagaplötu undir gólfinu. Hún er ekki endirinn á neinu. Það er ágætt.",
+            if bag.count(Item::Record) > 0 { vec![("Fimmta platan er ekki brotin. Hún er hér.", Go(4)), ("Bless.", Bye)] } else { vec![("Bless.", Bye)] },
+        ),
+        (Who::Marteinn, 0) if has(Mark::Record) && bag.count(Item::Record) > 0 => (
+            "Fannstu hana?",
+            vec![("Já. Gjörðu svo vel.", Play), ("Já, en það er búið að skera yfir hana.", Go(4)), ("Nei. Hún var brotin.", Dance), ("Ekki strax.", Bye)],
+        ),
+        (Who::Marteinn, 0) if has(Mark::Record) => (
+            "Safnahúsið er austan við Arnarhól, stóra hvíta húsið. Platan er merkt með fimm. Farðu varlega með hana. Hún hefur beðið nógu lengi.",
+            vec![("Ég er að leita.", Bye)],
+        ),
+        (Who::Marteinn, 0) => (
+            "Passaðu þig á snúrunni. Hér æfði lúðrasveitin einu sinni. Nú erum við bara tvö eftir, ég og gjallarhornið.",
+            vec![("Ég kem undan Landakoti.", Go(1)), ("Hvað ætlarðu að spila?", Go(2)), ("Bless.", Bye)],
+        ),
+        (Who::Marteinn, 1) => (
+            "Úr skýlinu? Þá eruð það þið. Fjórar plötur í láni, aldrei skilað. Ég átti plötubúðina. Sektin stendur í fimm hundruð sextíu og fimm þúsund krónum, en ég skal fella hana niður ef þú svarar mér einu: tókuð þið aldrei eftir því að það vantaði endinn?",
+            vec![("Vantaði endinn?", Go(3))],
+        ),
+        (Who::Marteinn, 2) => ("Ekkert. Ég á grammófón, gjallarhorn og enga plötu. Þær bestu voru í láni þegar þetta gerðist. Einhverjir í skýli hinum megin við Tjörnina.", vec![("Það vorum við.", Go(1)), ("Leitt að heyra. Bless.", Bye)]),
+        (Who::Marteinn, 3) => (
+            "Þær voru fimm í kassanum. Sú fimmta var í viðgerð í Safnahúsinu. Þrjátíu og eitt ár hafið þið hlustað á þetta, og þú veist ekki hvernig það endar. Ég er farinn að gleyma því sjálfur.",
+            vec![("Ég skal ná í hana.", WantRecord), ("Kannski seinna.", Bye)],
+        ),
+        (Who::Marteinn, 4) => (
+            "Skera yfir hana? Hvað er þá á henni?",
+            vec![("Flugturninn. Síðustu mínúturnar.", Go(5))],
+        ),
+        (Who::Marteinn, 5) => (
+            "Ég þekkti röddina í turninum. Það gerðu allir, hún las líka veðrið í símann. Ég gæti spilað þetta yfir alla Tjörnina. Eða ég gæti látið það vera. Þú hefur haldið á henni, ekki ég. Hvað finnst þér?",
+            vec![("Spilaðu hana. Einhver ætti að heyra þetta.", Play), ("Settu eitthvað annað á.", Shelve)],
+        ),
+        (Who::Marteinn, _) => ("Já. Ekki sá sem ég mundi eftir. En þið höfðuð byrjunina hjá ykkur allan tímann, og nú er þetta allt á sama stað.", vec![("Bless.", Bye)]),
+        (Who::Halldor, 0) => (
+            "Fyrirgefðu. Ég ætlaði ekki að vekja þig. Ég kemst bara á fætur þegar einhver annar sefur.",
+            vec![("Hver ert þú?", Go(1)), ("Hvar ertu annars?", Go(2)), ("Sofðu rótt.", Bye)],
+        ),
+        (Who::Halldor, 1) => ("Halldór. Klefi fjögur í Hegningarhúsinu. Þau opnuðu fyrir okkur og sögðu okkur að fara, en veggirnir voru þykkir svo ég var kyrr. Þeir héldu næstum öllu úti.", vec![("Hvar ertu annars?", Go(2)), ("Sofðu rótt.", Bye)]),
+        (Who::Halldor, 2) => (
+            "Ég ligg þar enn, innst inni. Ef þú kemur þekki ég þig ekki, og þá stend ég upp. Hinum megin í húsinu faldi ég geislaskol, þrjá skammta. Taktu þá. En komdu ekki nær mér en þú þarft.",
+            vec![("Og ef þú vaknar?", Go(3)), ("Ég læðist.", Bye)],
+        ),
+        (Who::Halldor, _) => ("Þá skaltu hlaupa. Hitt væri líka í lagi. En þá stendur enginn hér næst, og mér finnst gott að standa.", vec![("Ég læðist.", Bye)]),
         (Who::Settler(n), 0) => {
             let (hello, ask) = SETTLERS[n as usize / 3 % SETTLERS.len()].0;
             (hello, vec![(ask, Go(1)), ("Bless.", Bye)])
@@ -212,6 +302,31 @@ pub fn choose(act: Act, who: Who, q: &mut Quest, m: &mut Machine, rig: &mut Rig,
             rig.t = Some(0.0);
             log.say("Ísleifur: Farðu frá. Lengra. Og takk.");
         }
+        Act::WantRecord => {
+            pl.marks.insert(Mark::Record);
+            log.say("SEKT FELLD NIÐUR: 565.750 kr.");
+            log.say("NÝTT VERKEFNI: Fimmta platan");
+        }
+        Act::Play => {
+            pl.bag.take(Item::Record, 1);
+            pl.marks.remove(&Mark::Dance);
+            pl.marks.insert(Mark::Played);
+            log.say("VERKEFNI LOKIÐ: Fimmta platan");
+        }
+        Act::Dance | Act::Shelve => {
+            if matches!(act, Act::Shelve) {
+                pl.bag.take(Item::Record, 1);
+            }
+            if pl.marks.insert(Mark::Dance) {
+                log.say("VERKEFNI LOKIÐ: Fimmta platan");
+            }
+        }
+        Act::TellOtto => {
+            pl.marks.insert(Mark::Third);
+            pl.bag.add(Item::RadFlush, 2);
+            log.say("Bætt við: Geislaskol (2)");
+            return Mode::Talk(who, 5);
+        }
         Act::Heal => {
             pl.hp = pl.max_hp();
             log.say("Búið er um sárin.");
@@ -233,15 +348,19 @@ mod tests {
     use super::*;
     #[test]
     fn every_dialogue_can_end() {
-        for who in [Who::Sigrun, Who::Bjarki, Who::Una, Who::Stella, Who::Gunnar, Who::Ragna, Who::Otto, Who::Disa, Who::Kari, Who::Isleifur].into_iter().chain((0..30).map(Who::Settler)) {
-            for (q, m) in [(Quest::FindHill, Machine::Unmet), (Quest::GetController, Machine::Seeking), (Quest::Done, Machine::Gone)] {
+        use Mark::*;
+        let mut bag = Bag::default();
+        bag.add(Item::Record, 1);
+        for who in [Who::Sigrun, Who::Bjarki, Who::Una, Who::Stella, Who::Gunnar, Who::Ragna, Who::Otto, Who::Disa, Who::Kari, Who::Isleifur, Who::Marteinn, Who::Halldor].into_iter().chain((0..30).map(Who::Settler)) {
+            for (q, m, marks) in [(Quest::FindHill, Machine::Unmet, vec![]), (Quest::GetController, Machine::Seeking, vec![Record, Beside]), (Quest::Done, Machine::Gone, vec![Record, Played, Beside, Third]), (Quest::Done, Machine::Gone, vec![Record, Dance])] {
+                let marks = Marks::from_iter(marks);
                 let (mut seen, mut todo, mut ends) = (vec![], vec![0], false);
                 while let Some(n) = todo.pop() {
                     if seen.contains(&n) {
                         continue;
                     }
                     seen.push(n);
-                    for (_, a) in line(who, n, q, m, &Bag::default()).1 {
+                    for (_, a) in line(who, n, q, m, &marks, &bag).1 {
                         match a {
                             Act::Go(n) => todo.push(n),
                             _ => ends = true,

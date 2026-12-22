@@ -9,6 +9,7 @@ use crate::gfx::Scene;
 use crate::items::*;
 use crate::landmarks::{Church, Sites};
 use crate::player::*;
+use crate::quest::Mark;
 use crate::sound::*;
 use crate::town;
 use crate::world::*;
@@ -28,6 +29,8 @@ pub enum Who {
     Disa,
     Kari,
     Isleifur,
+    Marteinn,
+    Halldor,
     /// One of the many in the small settlements.
     Settler(u16),
 }
@@ -44,6 +47,8 @@ impl Who {
             Who::Disa => "Dísa á kaffihúsinu",
             Who::Kari => "Kári í hliðinu",
             Who::Isleifur => "Ísleifur á Arnarhóli",
+            Who::Marteinn => "Marteinn við Hljómskálann",
+            Who::Halldor => "Halldór í klefa 4",
             // In step with the four bodies in creatures.rs.
             Who::Settler(n) => {
                 const NAMES: [&str; 20] = ["Birta", "Hildur", "Þorsteinn", "Aron", "Lilja", "Guðrún", "Sveinn", "Tómas", "Sóley", "Steinunn", "Helgi", "Daníel", "Embla", "Ásta", "Baldur", "Jónas", "Freyja", "Erla", "Magnús", "Elías"];
@@ -349,6 +354,9 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
     let p = city.place("Sólfar") + Vec2::new(-9.0, 6.0);
     add(&mut pop, Kind::Survivor(Who::Una), up(p, city.ground(p)));
     add(&mut pop, Kind::Survivor(Who::Isleifur), crate::timemachine::stand(city, sites.machine));
+    add(&mut pop, Kind::Survivor(Who::Marteinn), crate::stories::stand(city, sites));
+    // Afterwards, so that the others keep their numbers in saved games.
+    pop.spawns.retain(|s| matches!(s.kind, Kind::Survivor(_)) || s.at.xz().distance(sites.speaker) > 60.0);
     info!("{} creatures and people", pop.spawns.len());
     pop
 }
@@ -395,8 +403,11 @@ const STIRS: f32 = 6.5;
 
 pub fn think(g: &mut Game) {
     let dt = g.dt;
-    let Game { npcs, pl, city, solids, fx, snd, t: now, mode, rig, .. } = g;
+    let Game { npcs, pl, city, solids, fx, snd, t: now, mode, rig, log, .. } = g;
     let now = *now;
+    // Harpa's robots take you for one of the audience.
+    let harpa = city.place("Harpa");
+    let guest = pl.away && pl.bag.count(Item::Ticket) > 0;
     // Menus pause the world, as in Fallout.
     if !mode.live() {
         return;
@@ -439,7 +450,13 @@ pub fn think(g: &mut Game) {
         n.cooldown = (n.cooldown - dt).max(0.0);
         n.alert = (n.alert - dt).max(0.0);
         let mouth = n.pos + Vec3::Y * st.height * 0.8;
-        let sees = pl.dead == 0.0 && flat < if n.alert > 0.0 { st.sight * 1.6 } else { st.sight } && solids.sees(city, mouth, eye);
+        // Hurt one, and it takes a while to forget.
+        let polite = guest && n.kind == Kind::Robot && n.alert < 7.5 && n.home.distance(harpa) < 90.0;
+        if polite && flat < 12.0 && solids.sees(city, mouth, eye) && pl.marks.insert(Mark::Welcome) {
+            snd.play(Sound::Beep, 0.4);
+            log.say("Varðvélmenni: GÓÐA KVÖLDIÐ. SÝNINGIN HEFST AÐ LOKNU HLÉI.");
+        }
+        let sees = !polite && pl.dead == 0.0 && flat < if n.alert > 0.0 { st.sight * 1.6 } else { st.sight } && solids.sees(city, mouth, eye);
         if sees {
             if n.alert == 0.0 {
                 let call = match n.kind {

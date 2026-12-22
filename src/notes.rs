@@ -5,11 +5,16 @@ use Faction::*;
 
 pub struct Note {
     who: Option<Faction>,
+    /// The one building it lies in; empty for those found anywhere.
+    pub place: &'static str,
     pub title: &'static str,
     pub body: &'static str,
 }
 const fn n(who: Option<Faction>, title: &'static str, body: &'static str) -> Note {
-    Note { who, title, body }
+    Note { who, place: "", title, body }
+}
+const fn at(place: &'static str, title: &'static str, body: &'static str) -> Note {
+    Note { who: None, place, title, body }
 }
 pub const NOTES: &[Note] = &[
     n(None, "STÍLABÓK ÚR SKÓLA", "Dagur 3. Pabbi segir að flauturnar hafi bara verið æfing. Hann setti samt dýnurnar fyrir gluggann.\n\nDagur 6. Snjórinn er grár. Við megum ekki smakka hann. Ég smakkaði hann.\n\nDagur 11. Hárið á mér er að detta af og pabbi segir að það sé bara kuldinn."),
@@ -31,12 +36,23 @@ pub const NOTES: &[Note] = &[
     n(Some(Hill), "FEST Á HURÐ", "REGLUR HÆÐARINNAR\n\nAllir borða. Allir grafa. Enginn fer að skoða holuna.\n\nEf þið heyrið í orgelinu á nóttunni er það Bjarki. Ef þið heyrið í því og Bjarki er við hliðina á ykkur, vekið Sigrúnu."),
     n(Some(Shore), "DAGBÓK SKIPSTJÓRA", "Þorskur: 14. Ýsa: 6. Eitt með hendur: sleppt.\n\nLjósin komu fyrir nesið klukkan 04:00, eins og allar nætur. Þau hægja á sér þegar þau fara fram hjá okkur. Ég er farin að skilja eitt af okkar eftir kveikt. Annað væri dónaskapur."),
     n(Some(Shore), "MERKI Á NETI", "EIGN GRANDABÁTANNA\n\nTaktu fisk ef þig vantar mat. Skildu eftir bolta ef þú átt hann til. Ef þú skerð á þetta net mun ég þekkja þig á hnútunum þínum."),
+    n(None, "ÁMINNING Á ÍSSKÁP", "Taka úr frysti.\nSkrúfa fyrir ofnana.\nVökva pálmann.\n\n(tússpenni, yfir hitt) Pálminn dó í hitteðfyrra. Ég vökva hann samt á sunnudögum, annars veit ég ekki hvaða dagur er. Í dag er pálmasunnudagur."),
+    n(None, "MIÐI UNDIR RÚÐUÞURRKU", "Fyrirgefðu þetta með spegilinn. Ég sá hann ekki í öskunni.\n\nÉg er ekki lengur með símanúmer og tryggingafélagið brann á þriðjudaginn, svo ég skil eftir tvær dósir af maís í hanskahólfinu. Þær eru óopnaðar."),
+    n(None, "ÍBÚASKRÁ, INNAN Á HURÐ", "Hér bjuggu:\nPáll (fór norður)\nRósa (fór norður)\nGunnar (fór út að leita að sígarettum, kom ekki aftur)\nKötturinn (fór á eftir Gunnari, kom aftur með sígarettupakka)\n\nKötturinn ræður hérna núna."),
+    n(None, "ÚRKLIPPA ÚR DAGBLAÐI", "„Veðurstofan gerir ráð fyrir hægri suðlægri átt og léttskýjuðu um land allt. Hiti 12 til 17 stig.“\n\n(á spássíunni) Þegar mér er kalt tek ég þetta upp og les það upphátt fyrir fingurna á mér."),
+    n(Some(Tollmen), "VAKTSKÝRSLA, SUÐURHLIÐ", "Ekkert að frétta til klukkan fjögur. Þá kom draugur gangandi eftir Laugaveginum, í jakkafötum.\n\nÉg kallaði og bað um toll. Hann stoppaði, tók upp veski, rétti mér þúsundkall og hélt áfram. Ég skaut hann ekki. Peningurinn er í kassanum."),
+    n(Some(Ember), "BRÉF TIL SYSTUR", "Hættu að senda okkur mat. Við erum hætt að nota magann.\n\nEf þú kemur í heimsókn skaltu skilja skóna eftir við Hringbraut. Glerið í grasinu sker fyrst, en svo grær það fast við iljarnar og þá rennur maður aldrei til í hálku."),
+    n(Some(Hill), "MINNISBLAÐ FRÁ GUNNARI", "Refurinn er kominn aftur í rófubeðið. Hann étur ekki rófurnar. Hann grefur þær upp, raðar þeim eftir stærð á gangstéttina og fer.\n\nEkki skjóta hann. Ég vil sjá hvað hann gerir þegar hann er búinn að flokka þær allar."),
+    n(Some(Shore), "AFLASKRÁ", "Mánudagur: 8 þorskar.\nÞriðjudagur: stýrishjól af togara.\nMiðvikudagur: stígvél, númer 43, vinstri fótur.\n\nEf einhver veiðir hægri fótinn má láta mig vita. Ég er orðin þreytt á að vera blaut öðrum megin."),
+    n(Some(Shore), "SKILABOÐ Á BRYGGJUSTAUR", "Ekki róa út fyrir Engey í þoku.\n\nÁttavitinn fer að snúast í hringi og svo heyrist í lúðrasveit. Við eltum hljóðið í fyrradag og komum að landi á sama stað og við lögðum úr, nema þá var kominn fimmtudagur."),
+    at("Þjóðleikhúsið", "TIL GESTA Á FRUMSÝNINGU", "Boðsmiðinn gildir fyrir einn í Hörpu.\n\nGestir eru beðnir að koma með tómar hendur. Varðvélmenni stöðva alla sem halda á regnhlíf, kúbeini eða skotvopni, en trufla ekki aðra gesti.\n\nHléið er tuttugu mínútur.\n\n(handskrifað) Það hefur staðið í þrjátíu og eitt ár."),
+    at("Bjarnaborg", "MIÐI Á KODDA", "Rúmið er laust. Ég nota það bara þegar einhver annar sefur í því.\n\nEkki láta þér bregða þegar þú vaknar. Ég stend stundum við rúmið. Ég geri ekki neitt.\n\nEf ég kem ekki hefur einhver hitt mig.\n\nH."),
 ];
 
 /// Usually something written by whoever holds these streets.
 pub fn pick(who: Option<Faction>, r: &mut Rng) -> usize {
-    let own: Vec<usize> = (0..NOTES.len()).filter(|&i| NOTES[i].who == who).collect();
-    let any: Vec<usize> = (0..NOTES.len()).filter(|&i| NOTES[i].who.is_none()).collect();
+    let own: Vec<usize> = (0..NOTES.len()).filter(|&i| NOTES[i].place.is_empty() && NOTES[i].who == who).collect();
+    let any: Vec<usize> = (0..NOTES.len()).filter(|&i| NOTES[i].place.is_empty() && NOTES[i].who.is_none()).collect();
     let theirs = who.is_some() && r.chance(0.6);
     *r.pick(if theirs { &own } else { &any })
 }

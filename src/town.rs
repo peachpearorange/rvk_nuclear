@@ -347,6 +347,21 @@ fn bomb(k: &mut Kit) {
     let ring: Vec<Vec2> = (0..18).map(|i| i as f32 * 0.349).map(|a| g.xz() + Vec2::from_angle(a) * (3.2 + 0.35 * (a * 3.0).sin())).collect();
     k.out.g(Mat::Water).poly(&ring, |_| g.y + 0.05, true, Vec3::new(0.05, 0.075, 0.04));
     let x = Xf { o: g + Vec3::Y * 1.05, q: Quat::from_rotation_y(k.at.yaw + 0.7) * Quat::from_rotation_x(0.42) };
+    shell(k, x, "NR 2");
+    k.out.shapes.push(Shape::Box { at: g.xz(), half: Vec2::new(0.75, 1.6), rot: yaw_rot(k.at.yaw + 0.7), y0: g.y - 1.0, y1: g.y + 2.2 });
+    for i in 0..26 {
+        let a = i as f32 * 0.52 + 0.2;
+        let r = 3.9 + (i % 3) as f32 * 0.3;
+        k.candle(a.sin() * r, a.cos() * r);
+    }
+    for (x, z, t) in [(-4.4, -2.4, 1.0), (4.8, 0.4, -1.4)] {
+        k.prop("plastic_chair", x, z, t, PropKind::Scenery, Vec2::ZERO, 0.0);
+    }
+    k.bar(Mat::Planks, [2.6, 0.0, 4.2], [2.6, 1.5, 4.2], 0.05, Vec3::splat(0.4));
+    k.scrap(2.6, 4.3, 2.7, 1.5, 0.0, Some("EKKI SPARKA"));
+}
+/// One of them, with its nose along z.
+pub fn shell(k: &mut Kit, x: Xf, name: &str) {
     // profile along the axis: (z, radius, colour)
     let green = Vec3::new(0.13, 0.15, 0.1);
     let yellow = Vec3::new(0.42, 0.3, 0.05);
@@ -371,18 +386,10 @@ fn bomb(k: &mut Kit) {
         y.block(k.out.g(Mat::Metal), [0.0, 0.98, -2.45], [0.75, 0.025, 0.24], green * 0.7);
     }
     let q = x.q;
-    write(k.out.g(Mat::Paint), &mut k.r, "NR 2", x.at(0.82, 0.12, 0.45), -(q * Vec3::Z), q * Vec3::Y, 0.36, 3.0, Vec3::splat(0.5));
-    k.out.shapes.push(Shape::Box { at: g.xz(), half: Vec2::new(0.75, 1.6), rot: yaw_rot(k.at.yaw + 0.7), y0: g.y - 1.0, y1: g.y + 2.2 });
-    for i in 0..26 {
-        let a = i as f32 * 0.52 + 0.2;
-        let r = 3.9 + (i % 3) as f32 * 0.3;
-        k.candle(a.sin() * r, a.cos() * r);
-    }
-    for (x, z, t) in [(-4.4, -2.4, 1.0), (4.8, 0.4, -1.4)] {
-        k.prop("plastic_chair", x, z, t, PropKind::Scenery, Vec2::ZERO, 0.0);
-    }
-    k.bar(Mat::Planks, [2.6, 0.0, 4.2], [2.6, 1.5, 4.2], 0.05, Vec3::splat(0.4));
-    k.scrap(2.6, 4.3, 2.7, 1.5, 0.0, Some("EKKI SPARKA"));
+    write(k.out.g(Mat::Paint), &mut k.r, name, x.at(0.82, 0.12, 0.45), -(q * Vec3::Z), q * Vec3::Y, 0.36, 3.0, Vec3::splat(0.5));
+    // And on a fin, where it shows when the rest is under water.
+    let fin = Xf { q: x.q * Quat::from_rotation_z(0.785), ..x };
+    write(k.out.g(Mat::Paint), &mut k.r, name, fin.at(0.75, 0.03, -1.72), -(fin.q * Vec3::Z), -(fin.q * Vec3::X), 0.24, 2.0, Vec3::splat(0.5));
 }
 
 /// What is in a room depends on whose it is.

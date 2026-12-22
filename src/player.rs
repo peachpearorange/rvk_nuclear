@@ -11,6 +11,7 @@ use crate::computers::DISKS;
 use crate::notes::NOTES;
 use crate::npc::*;
 use crate::prelude::*;
+use crate::quest::Mark;
 use crate::sound::*;
 use std::collections::{BTreeSet, HashMap};
 
@@ -35,6 +36,8 @@ pub struct Player {
     pub bag: Bag,
     /// Floppy disks, by number.
     pub disks: BTreeSet<usize>,
+    /// What has happened in the smaller stories.
+    pub marks: BTreeSet<Mark>,
     pub weapon: Item,
     /// Has the armour on.
     pub worn: bool,
@@ -119,7 +122,7 @@ impl Player {
         bag.add(i, n);
     }
         Player {
-            pos, vy: 0.0, grounded: true, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(),
+            pos, vy: 0.0, grounded: true, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(),
             weapon: Item::Pistol, worn: false, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
         }
     }
@@ -494,10 +497,11 @@ fn container_name(m: &str) -> &'static str {
 }
 
 pub fn interact(g: &mut Game) {
-    if g.mode == Mode::Play && g.input.just_pressed(Key::KeyE) && matches!(&g.target.what, Some(Hovered::Prop(p)) if p.kind == PropKind::Bed) {
+    if g.mode == Mode::Play && g.input.just_pressed(Key::KeyE) && let Some(Hovered::Prop(bed)) = g.target.what.clone() && bed.kind == PropKind::Bed {
         let ok = crate::save::save(g);
         g.pl.blink = BLINK;
         g.log.say(if ok { "Þú sefur. Leikurinn er vistaður." } else { "Þú sefur, en ekki tókst að vista leikinn." });
+        crate::stories::wake(&mut g.pop, &mut g.npcs, &bed, g.pl.pos, bed.pos.y);
         return;
     }
     let Game { input: keys, pl, mode, target, boxes, chunks, log, snd, cur, looting, busy, .. } = g;

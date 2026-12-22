@@ -45,6 +45,14 @@ pub const PAGES: &[Page] = &[
     p("Þjóðskjalasafnið", "LEITARVÉL SKJALASAFNS", "LEITARORÐ: hvernig byrjaði þetta\nNIÐURSTÖÐUR: 0\n\nLEITARORÐ: hver byrjaði\nNIÐURSTÖÐUR: 0\n\nLEITARORÐ: undirbúningur\nNIÐURSTÖÐUR: 41.206 skjöl, öll frá því í fyrra"),
     p("Háskólabíó", "SÝNINGARTÍMAR", "Salur 1: 17:00, 20:00\nSalur 2: 20:00, 22:30\n\nSalur 1 er gluggalaus og fullur af fólki. Við sýnum sömu gamanmyndina áttunda daginn í röð. Þau hlæja enn, á réttum stöðum."),
     p("Loftskeytastöð", "HLUSTUN: SÍÐASTA NÓTT", "02:14 Eftirlitsstöð A svarar ekki.\n02:15 Eftirlitsstöð B svarar ekki.\n02:16 Óþekkt stöð telur niður. Rödd barns.\n02:17 Hún byrjar aftur á tíu.\n\nHún telur enn. Ég tek hana upp og sendi hana ekki áfram."),
+    p("Safnahúsið", "HLJÓÐRITASAFN: PLATA 5", "Upptökutæki Flugturnsins er bilað. Við tökum upp fyrir þau í gegnum símalínu á meðan.\n\nAuðar plötur eru búnar. Ég skar þetta yfir plötu 5 úr lánssetti sem var hér í viðgerð. Eigandinn skilur það vonandi.\n\n„... Flug 14, þú ert næst inn. Vindur hægur, skyggni gott. Þetta er fallegur dagur. Flug 14, bíddu aðeins.“\n\nLínan þagnaði þar. Ég lét plötuna klárast."),
+    p("Sundhöll Reykjavíkur", "LAUGARVÖRÐUR: DAGBÓK", "Hiti í laug ........ 38 stig\nHiti í potti ....... 84 stig (lokaður)\n\nFólk kemur enn á morgnana og situr á bakkanum með fæturna ofan í. Enginn syndir. Ég þarf ekki að blása í flautuna lengur. Það hleypur enginn."),
+    p("Þjóðarbókhlaðan", "ÚTLÁN: YFIRLIT", "Bækur í útláni ..... 14.209\nBækur í vanskilum .. 14.209\n\nEf þið þurfið að brenna bækur til að halda á ykkur hita, byrjið á lögfræðinni. Ljóðin brenna of hratt."),
+    p("Rúgbrauðsgerðin", "FRAMLEIÐSLUSKRÁ", "Ofn 1 .............. slökkt\nOfn 2 .............. slökkt\nGólf í pökkunarsal . 95 stig\n\nVið þurfum ekki rafmagn lengur. Deigið fer beint á gólfið í horninu og bakast á tólf tímum. Það tifar aðeins í skorpunni, en brauðið geymist endalaust."),
+    p("Dómkirkjan", "MINNISBLAÐ PRESTS", "Þakið hélt en rúðurnar fóru. Það snjóar á altarið.\n\nKlukkan í turninum stöðvaðist fyrsta daginn. Í fyrrakvöld sló hún þrettán högg. Það er enginn kólfur í henni lengur, svo ég fór ekki upp að gá."),
+    p("Tollhúsið", "ÓAFGREIDDAR SENDINGAR", "Gámur 402: 800 kassar af jólaskrauti\nGámur 403: varahlutir í dráttarvélar\nGámur 404: 12.000 plastflautur\n\nVið opnuðum allt í leit að mat. Það var enginn matur. Ef einhvern vantar glimmer eða kúplingu í Ferguson er nóg til."),
+    p("Reykjavikurapótek", "AFGREIÐSLUKERFI", "Síðasta sala: hóstasaft (1), teygjubindi (2)\n\nÞau brutu rúðuna til að ná í verkjalyfin og skildu allt hitt eftir. Hér eru fjögur hundruð glös af lýsi sem enginn vill. Ég tek eina skeið á morgnana, til að muna bragðið af fiski sem lýsir ekki."),
+    p("Hæstiréttur Íslands", "DÓMABÓK, SÍÐASTA MÁL", "Ákæruvaldið gegn veðrinu.\n\nVeðrið mætti ekki. Dómarar voru tveir og annar þeirra var húsvörðurinn, því hann fann skikkjuna.\n\nMálinu er vísað frá. Húsinu er lokað vegna dragsúgs."),
 ];
 pub const DISKS: &[Page] = &[
     p("home", "BARNAMYNDIR 1-40", "MYND01  afmæli\nMYND02  afmæli, kakan dottin\nMYND17  fyrsti skóladagur\nMYND40  tekin út um gluggann. Himinninn er hvítur. Yfirlýst, segir forritið. Reyna aftur?"),
@@ -62,6 +70,9 @@ pub const DISKS: &[Page] = &[
     p("workshop", "TEIKNING: BRYNJA, 3. ÚTGÁFA", "Þyngd: 210 kg. Lyftir sér sjálf ef rafhlaðan heldur.\nVörn: allt sem við áttum til að skjóta á hana.\n\nTvær smíðaðar. Önnur fór út um hliðið sama dag og við vitum ekki hver er í henni."),
     p("", "ÓMERKTUR DISKLINGUR", "10 PRENTA \"ER EINHVER ÞARNA\"\n20 BÍÐA\n30 FARA Í 10\n\nKeyrt 9.803.117 sinnum."),
     p("", "STILLINGAR. EKKI EYÐA!", "Einhver eyddi þeim."),
+    p("home", "SKÁKFORRIT 2.0", "1. e4 e5\n2. Rf3 Rc6\n3. Bb5 a6\n\nLEIKUR 44: TÖLVAN HUGSAR.\nLiðinn tími: 11.314 dagar.\n\nViltu bjóða jafntefli? (J/N)"),
+    p("office", "LAUNAKEYRSLA: JÚLÍ", "Starfsmaður ........ 0041\nÚtborgað ........... 412.000\nOrlofsréttur ....... 24 dagar\n\n(athugasemd) Ég keyrði þetta á réttum tíma. Enginn banki svaraði, en bókhaldið stemmir upp á krónu."),
+    p("medical", "RÖNTGENMYND 09", "Sjúklingur: óþekktur. Kom gangandi úr Vatnsmýrinni.\n\nMyndin er alveg hvít. Tækið er ekki bilað. Það var ekki búið að kveikja á því.\n\nHann bað um plástur á vísifingur og fór."),
 ];
 
 /// Something that belongs in this building: its own page if it has one, unless `again`.

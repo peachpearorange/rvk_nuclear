@@ -26,6 +26,7 @@ mod save;
 mod sculpt;
 mod settle;
 mod sound;
+mod stories;
 mod streets;
 #[cfg(not(target_arch = "wasm32"))]
 mod testdrive;
@@ -119,6 +120,7 @@ impl Game {
         let (chunks, scenes) = world::lay_out(&city, &blast, &cover, &church, &sites);
         cover.kept = details::kept(&scenes);
         cover.kept.push(details::Kept::stage(&church));
+        cover.kept.push(details::Kept::round(sites.speaker, 3.0));
         let pl = Player::new(&city);
         let pop = npc::populate(&city, &blast, &cover, &church, &sites, &scenes, pl.pos.xz());
         let mut log = player::Log::default();
@@ -147,6 +149,7 @@ impl Game {
         npc::spawn(self);
         npc::think(self);
         timemachine::step(self);
+        stories::step(self);
         effects::step(self); // before new ones, so a flash is seen at its brightest
         player::fight(self);
         weather::change(self);

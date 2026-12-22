@@ -9,7 +9,9 @@ use crate::details;
 use crate::geo::*;
 use crate::items::*;
 use crate::kit::*;
+use crate::notes::NOTES;
 use crate::npc::{Kind, Spawn};
+use crate::stories;
 use crate::world::Cover;
 use crate::prelude::*;
 
@@ -1289,13 +1291,46 @@ impl<'a> Plan<'a> {
             }
         }
         self.leftovers(&furnished, [i0, i1, j0, j1], out);
-        // Something Ísleifur wants, just inside the door or on top of what is left.
-        if let Some((item, _)) = crate::quest::PARTS.iter().find(|p| self.b.name.as_deref() == Some(p.1)) {
-            let (o, d) = open.first().map_or((self.b.centre, Vec2::X), |&(ei, i)| (self.edges[ei].at(i).lerp(self.edges[ei].at(i + 1), 0.5), -self.edges[ei].out));
-            // Nothing lying over it.
-            let clear = |p: &Vec2| inside(&self.b.poly, *p) && !out.geo.iter().chain(&out.small).flat_map(|g| &g.blocks).any(|(c, h, _)| (c.y - y0 - self.mound(*p)).abs() < 2.0 && c.xz().distance(*p) < h.length() + 0.25);
-            let p = (3..20).flat_map(|k| [0.0, 0.5, -0.5, 1.0, -1.0].map(|a| o + Vec2::from_angle(a).rotate(d) * k as f32 * 0.4)).find(clear).unwrap_or(o + d * 1.7);
-            out.props.push(item_prop((1 << 40) + 90 + *item as u64, *item, up(p, y0 + self.mound(p) + 0.03), 0.4));
+        // What the stories need, just inside the door or on top of what is left.
+        let name = self.b.name.as_deref().unwrap_or("");
+        let (o, d) = open.first().map_or((self.b.centre, Vec2::X), |&(ei, i)| (self.edges[ei].at(i).lerp(self.edges[ei].at(i + 1), 0.5), -self.edges[ei].out));
+        // Nothing lying over it.
+        let clear = |out: &Built, p: Vec2| inside(&self.b.poly, p) && !out.geo.iter().chain(&out.small).flat_map(|g| &g.blocks).any(|(c, h, _)| (c.y - y0 - self.mound(p)).abs() < 2.0 && c.xz().distance(p) < h.length() + 0.25);
+        let notes = || NOTES.iter().enumerate().filter(|(_, n)| !name.is_empty() && n.place == name).map(|n| n.0);
+        let paper = |n: usize, pos: Vec3| Prop { id: (1 << 40) + 3700 + n as u64, model: "clipboard", scale: 1.0, pos, yaw: 0.4, kind: PropKind::Note(n), usage: String::new() };
+        let mut used: Vec<Vec2> = vec![];
+        let mut spot = |out: &Built| {
+            let p = (3..20).flat_map(|k| [0.0, 0.5, -0.5, 1.0, -1.0].map(|a| o + Vec2::from_angle(a).rotate(d) * k as f32 * 0.4)).find(|p| clear(out, *p) && used.iter().all(|u| u.distance(*p) > 0.7)).unwrap_or(o + d * 1.7);
+            used.push(p);
+            up(p, y0 + self.mound(p) + 0.03)
+        };
+        for item in stories::finds(self.b) {
+            let p = spot(out);
+            out.props.push(item_prop((1 << 40) + 90 + item as u64, item, p, 0.4));
+        }
+        if name != stories::BED.1 && name != stories::CELL_FOUR.1 {
+            notes().for_each(|n| out.props.push(paper(n, spot(out))));
+            return;
+        }
+        // Places on the ground floor with room all round, those furthest in first.
+        let mut roomy: Vec<Vec2> = (i0..i1).flat_map(|i| (j0..j1).map(move |j| (i, j))).filter(|&(i, j)| [(0, 0), (-1, 0), (0, -1), (-1, -1)].iter().all(|(a, b)| whole(i + a, j + b) && !is_stair(i + a, j + b))).map(|(i, j)| self.corners(i, j)[0]).collect();
+        roomy.retain(|p| self.mound(*p) < 0.05 && clear(out, *p) && out.props.iter().all(|q| q.pos.y > y0 + STOREY - 0.5 || matches!(q.kind, PropKind::Item(_)) || q.pos.xz().distance(*p) > 1.4) && inner_walls.iter().all(|(s, a, b)| *s > 0 || edge(&[*a, *b], *p) > 1.1));
+        roomy.sort_by(|a, b| b.distance(o).total_cmp(&a.distance(o)));
+        let Some(&p) = roomy.first() else { return };
+        if name == stories::BED.1 {
+            out.props.retain(|q| !(matches!(q.kind, PropKind::Item(_)) && q.pos.xz().distance(p) < 1.2 && q.pos.y < y0 + STOREY - 0.5));
+            let (half, yaw) = (Vec2::new(0.96, 0.43), -self.u.to_angle());
+            out.shapes.push(Shape::Box { at: p, half, rot: yaw_rot(yaw), y0, y1: y0 + 0.5 });
+            out.props.push(Prop { id: stories::BED.0, model: "bed", scale: 1.0, pos: up(p, y0), yaw, kind: PropKind::Bed, usage: String::new() });
+            notes().for_each(|n| out.props.push(paper(n, up(p - self.u * 0.62, y0 + 0.62))));
+        } else {
+            out.sleepers.push(Spawn { id: stories::CELL_FOUR.0, kind: Kind::Draugur, at: up(p, y0) });
+            // Far enough off to be fetched without waking him.
+            if let Some(q) = roomy.iter().filter(|q| q.distance(p) > 8.0).min_by(|a, b| a.distance(p).total_cmp(&b.distance(p))) {
+                for k in 0..3u64 {
+                    out.props.push(item_prop(stories::CELL_FOUR.0 + 1 + k, Item::RadFlush, up(*q + Vec2::from_angle(k as f32 * 2.1) * 0.2, y0 + 0.02), k as f32));
+                }
+            }
         }
     }
 

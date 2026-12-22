@@ -44,9 +44,14 @@ The clicking gets faster where it is worse: the crater, and downwind to the east
 
 - **Ísleifur**: is building a time machine on Arnarhóll, and is a few parts short.
 
+- **Marteinn**: has a loudspeaker by the ruins of Hljómskálinn and nothing to play on it.
+
 - **Settlers**: small groups with no colours, on rooftops, in broken houses, in shacks and walled streets. Friendly. Raiders live the same way, and shoot.
 
 Also draugar, foxes and sentry robots. In some houses draugar, mutated spiders or mutated beetles lie dormant until you walk in on them. They do not exist until you are within 30 m, and then cost one distance check a frame. Cairns with orange rags mark safe paths.
+
+Some things are not in any list of quests: Harpa's robots leave guests with a ticket and empty hands alone, somebody owns the bed in Bjarnaborg,
+and the map is wrong near Tjörnin.
 
 ## How the city is made
 
@@ -65,7 +70,7 @@ Also draugar, foxes and sentry robots. In some houses draugar, mutated spiders o
    gardens, graves, shrines, wrecks, settlements, raider forts. Some settlements and all forts are streets
    shut at both ends with trash walls between houses that still stand, and barricades reach from house to house.
    `src/settle.rs` builds the settlements in, on and against houses: ramps up to a flat roof or a broken floor, patched floors
-   and roofs, shacks, trash walls where the house is open, planks to the next roof, and two-storey rows of shacks. `src/town.rs` builds Skrot, `src/timemachine.rs` the time machine, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read, `src/computers.rs` what is on the computers and floppy disks.
+   and roofs, shacks, trash walls where the house is open, planks to the next roof, and two-storey rows of shacks. `src/town.rs` builds Skrot, `src/timemachine.rs` the time machine, `src/stories.rs` the smaller stories tied to one place, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read, `src/computers.rs` what is on the computers and floppy disks.
 
 ## How it is drawn
 
@@ -80,7 +85,7 @@ Also draugar, foxes and sentry robots. In some houses draugar, mutated spiders o
 `tools/fetch_assets.py` rebuilds the textures. None of the tools are needed to play.
 
 `cargo test` checks the blast curve, that doors and stairs are walkable, that every piece of slab in a ruin has a wall under it, that no hill comes up
-through a floor, that scenes are dense, clear of walls and cheap enough to draw, that nearly everyone in the settlements can be reached on foot, that computers and sleepers are where they should be, that the bus in the opening can be walked through, and crafting, and that every model can be built. `src/testdrive.rs` plays the game
+through a floor, that scenes are dense, clear of walls and cheap enough to draw, that nearly everyone in the settlements can be reached on foot, that computers and sleepers are where they should be, that the bus in the opening can be walked through, that what the smaller stories need can be walked to, and crafting, and that every model can be built. `src/testdrive.rs` plays the game
 from a script in `RVK_TEST`.
 
 Every push builds the web version and puts it on GitHub Pages (`.github/workflows/pages.yml`). To try it locally: `trunk serve --release`.

@@ -225,7 +225,7 @@ pub fn step(g: &mut Game) {
         for n in npcs.iter_mut().filter(|n| n.hp > 0.0) {
             let d = hurt(n.pos + Vec3::Y);
             if d > 0.0 {
-                n.hurt(d * pl.ambush(n));
+                n.hurt(d);
                 fx.wound(n.kind, n.pos + Vec3::Y, (n.pos - at).normalize_or(Vec3::Y));
                 if n.hp <= 0.0 {
                     pl.fell(n.kind, log);

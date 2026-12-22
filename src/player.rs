@@ -18,12 +18,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub const EYE: f32 = 1.65;
 pub const HEIGHT: f32 = 1.75;
+/// How much lower the eyes are when sneaking.
+const CROUCH: f32 = 0.6;
 pub const RADIUS: f32 = 0.3;
 
 pub struct Player {
     pub pos: Vec3,
     pub vy: f32,
     pub grounded: bool,
+    pub sneak: bool,
     pub yaw: f32,
     pub pitch: f32,
     pub hp: f32,
@@ -100,7 +103,11 @@ impl Player {
         self.whole() * (1.0 - self.rads / 1000.0)
     }
     pub fn eye(&self) -> Vec3 {
-        self.pos + Vec3::Y * (EYE + self.bob() + self.knees.x + self.step)
+        self.pos + Vec3::Y * (EYE * self.tall() + self.bob() + self.knees.x + self.step)
+    }
+    /// Share of your height that is up.
+    pub fn tall(&self) -> f32 {
+        if self.sneak { 1.0 - CROUCH / EYE } else { 1.0 }
     }
     /// The head dips with every step: more, the faster you go.
     fn bob(&self) -> f32 {
@@ -129,7 +136,7 @@ impl Player {
         bag.add(i, n);
     }
         Player {
-            pos, vy: 0.0, grounded: true, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(), xp: 0, perks: default(),
+            pos, vy: 0.0, grounded: true, sneak: false, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(), xp: 0, perks: default(),
             weapon: Item::Pistol, worn: false, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
         }
     }
@@ -275,7 +282,11 @@ pub fn walk(g: &mut Game) {
             }
         }
         pl.spent = keys.pressed(Key::ShiftLeft) && (pl.spent || pl.ap <= 0.0);
-        run = keys.pressed(Key::ShiftLeft) && dir != Vec2::ZERO && !pl.spent;
+        if keys.just_pressed(Key::KeyC) {
+            pl.sneak = !pl.sneak;
+            pl.step += if pl.sneak { CROUCH } else { -CROUCH };
+        }
+        run = keys.pressed(Key::ShiftLeft) && !pl.sneak && dir != Vec2::ZERO && !pl.spent;
         if keys.just_pressed(Key::Space) && pl.grounded && let Some((over, to)) = (dir != Vec2::ZERO).then(|| [2.1, pl.climbs()].into_iter().find_map(|h| ledge(city, solids, pl.pos, dir.normalize(), h))).flatten() {
             pl.climb = Some(Climb { from: pl.pos, over, to, t: 0.0, long: 0.45 + 0.3 * (over.y - pl.pos.y) });
             return;
@@ -287,7 +298,7 @@ pub fn walk(g: &mut Game) {
         }
     }
     let wet = city.water(pl.pos.xz()).is_some_and(|w| pl.pos.y < w - 0.6);
-    let speed = if run { 6.8 } else { 4.2 } * if wet && pl.perk(Perk::Seal) == 0 { 0.5 } else { 1.0 } * if pl.bag.weight() > pl.carry() { 0.45 } else { 1.0 };
+    let speed = if run { 6.8 } else if pl.sneak && pl.perk(Perk::Quiet) < 3 { 2.1 } else { 4.2 } * if wet && pl.perk(Perk::Seal) == 0 { 0.5 } else { 1.0 } * if pl.bag.weight() > pl.carry() { 0.45 } else { 1.0 };
     // Slower uphill.
     let dir = dir.normalize_or_zero();
     let rise = if pl.grounded { ((solids.floor(city, pl.pos.xz() + dir * 0.5, pl.pos.y + 0.6) - pl.pos.y) / 0.5).clamp(0.0, 1.0) } else { 0.0 };
@@ -444,6 +455,7 @@ pub fn health(g: &mut Game) {
         pl.dead = 4.0;
         pl.meal = (0.0, 0.0);
         pl.climb = None;
+        pl.sneak = false;
         *mode = Mode::Play;
     }
 }
@@ -720,7 +732,11 @@ pub fn fight(g: &mut Game) {
     }
     for n in npcs.iter_mut() {
         if let Some((id, head)) = hit && n.id == id {
-            n.hurt(pl.damage(&w) * pl.ambush(n) * if head { 2.0 + pl.perk(Perk::Headshot) as f32 } else { 1.0 });
+            let sly = pl.ambush(n, &w);
+            if sly > 1.0 {
+                log.say(format!("Laumuárás: skaði × {sly}").replace('.', ","));
+            }
+            n.hurt(pl.damage(&w) * sly * if head { 2.0 + pl.perk(Perk::Headshot) as f32 } else { 1.0 });
             snd.play(Sound::Hit, 0.6);
             if n.kind == Kind::Robot && w.ammo.is_none() {
                 snd.play(Sound::Clang, 0.4);
@@ -778,7 +794,7 @@ pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, b
         let act = if pl.dead > 0.0 { Act::Die } else if pl.speed > 1.0 { Act::Run } else { Act::Idle };
         let clock = if pl.dead > 0.0 { 4.0 - pl.dead } else { *t };
         let name = crate::creatures::pose(Kind::Survivor(Who::Una), act, clock, (act, clock), pl.speed, &mut bones);
-        let at = Mat4::from_rotation_translation(Quat::from_rotation_y(pl.yaw + std::f32::consts::PI), pl.pos);
+        let at = Mat4::from_rotation_translation(Quat::from_rotation_y(pl.yaw + std::f32::consts::PI), pl.pos) * Mat4::from_scale(Vec3::new(1.0, pl.tall(), 1.0));
         bones.iter_mut().for_each(|b| *b = at * *b);
         s.add(model(name, true), pl.pos + Vec3::Y, 1.2, &bones, Vec3::ONE);
         s.items.last_mut().unwrap().ghost = true;

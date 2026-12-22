@@ -207,13 +207,13 @@ fn up2(p: Vec2, y: f32) -> Vec3 {
 
 #[derive(serde::Deserialize)]
 enum KeyName {
-    KeyP, KeyW, KeyA, KeyS, KeyD, KeyE, KeyR, KeyX, KeyM, KeyF, KeyG, KeyQ, Tab, Space, ShiftLeft, Digit1, Digit2, Digit3, Escape,
+    KeyC, KeyP, KeyW, KeyA, KeyS, KeyD, KeyE, KeyR, KeyX, KeyM, KeyF, KeyG, KeyQ, Tab, Space, ShiftLeft, Digit1, Digit2, Digit3, Escape,
 }
 impl KeyName {
     fn code(&self) -> Key {
         use KeyName::*;
         match self {
-            KeyP => Key::KeyP, KeyW => Key::KeyW, KeyA => Key::KeyA, KeyS => Key::KeyS, KeyD => Key::KeyD, KeyE => Key::KeyE,
+            KeyC => Key::KeyC, KeyP => Key::KeyP, KeyW => Key::KeyW, KeyA => Key::KeyA, KeyS => Key::KeyS, KeyD => Key::KeyD, KeyE => Key::KeyE,
             KeyR => Key::KeyR, KeyX => Key::KeyX, KeyM => Key::KeyM, KeyF => Key::KeyF, KeyG => Key::KeyG, KeyQ => Key::KeyQ, Tab => Key::Tab, Space => Key::Space,
             ShiftLeft => Key::ShiftLeft, Digit1 => Key::Digit1, Digit2 => Key::Digit2, Digit3 => Key::Digit3, Escape => Key::Escape,
         }

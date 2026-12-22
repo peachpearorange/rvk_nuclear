@@ -419,7 +419,7 @@ pub fn think(g: &mut Game) {
     for n in npcs.iter_mut() {
         if n.act == Act::Sleep && n.hp > 0.0 {
             // Costs next to nothing: one distance, and a look only when that is short.
-            let near = inside && pl.perk(Perk::Quiet) < 2 && pl.dead == 0.0 && n.pos.distance_squared(pl.pos) < STIRS * STIRS && (n.pos.y - pl.pos.y).abs() < 1.5;
+            let near = inside && !(pl.sneak && pl.perk(Perk::Quiet) > 1) && pl.dead == 0.0 && n.pos.distance(pl.pos) < STIRS * pl.noticed(true) && (n.pos.y - pl.pos.y).abs() < 1.5;
             if !(n.alert > 0.0 || near && solids.sees(city, n.pos + Vec3::Y * 0.4, eye)) {
                 continue;
             }
@@ -458,7 +458,8 @@ pub fn think(g: &mut Game) {
             snd.play(Sound::Beep, 0.4);
             log.say("Varðvélmenni: GÓÐA KVÖLDIÐ. SÝNINGIN HEFST AÐ LOKNU HLÉI.");
         }
-        let sees = !polite && pl.dead == 0.0 && flat < if n.alert > 0.0 { st.sight * 1.6 } else { st.sight * pl.noticed() } && solids.sees(city, mouth, eye);
+        let faced = n.alert > 0.0 || to.xz().dot(Vec2::new(n.yaw.sin(), n.yaw.cos())) > 0.0;
+        let sees = !polite && pl.dead == 0.0 && flat < st.sight * if n.alert > 0.0 { 1.6 } else { 1.0 } * pl.noticed(faced) && solids.sees(city, mouth, eye);
         if sees {
             if n.alert == 0.0 {
                 let call = match n.kind {
@@ -488,7 +489,7 @@ pub fn think(g: &mut Game) {
                     let seed = now + n.id as f32 * 0.37;
                     // Every part of you behind something is a part it can't hit, moving makes it harder, and changing
                     // course after it took aim harder still.
-                    let parts = [1.55, 1.25, 0.95, 0.6, 0.25].map(|y| pl.pos + Vec3::Y * y);
+                    let parts = [1.55, 1.25, 0.95, 0.6, 0.25].map(|y| pl.pos + Vec3::Y * y * pl.tall());
                     let open: Vec<Vec3> = parts.into_iter().filter(|p| solids.sees(city, mouth, *p)).collect();
                     let off = n.aim.distance(pl.pos.xz());
                     let chance = (0.75 - flat / st.shoots * 0.4) * open.len() as f32 / 5.0 * (1.0 - pl.speed.min(7.0) * 0.05) * (-(off / 0.7).powi(2)).exp();

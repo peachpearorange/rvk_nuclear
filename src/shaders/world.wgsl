@@ -116,6 +116,18 @@ fn cloud(p: vec3<f32>) -> f32 {
     let b = mix(mix(hash3(i + e.xxy), hash3(i + e.yxy), u.x), mix(hash3(i + e.xyy), hash3(i + e.yyy), u.x), u.y);
     return mix(a, b, u.z);
 }
+// Detail for things held close, down to a millimetre. Each size fades out before it is smaller than a pixel.
+fn grain(p: vec3<f32>, px: f32) -> f32 {
+    var s = 0.0;
+    var f = 250.0;
+    var k = 0.5;
+    for (var i = 0; i < 4 && f * px < 0.7; i++) {
+        s += (cloud(p * f) - 0.5) * k * (1.0 - smoothstep(0.3, 0.7, f * px));
+        f *= 2.3;
+        k *= 0.8;
+    }
+    return s;
+}
 // Distance to the nearest edge between Voronoi cells: a net of cracks.
 fn cracks(p: vec2<f32>) -> f32 {
     let i = floor(p);
@@ -250,6 +262,7 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
     var pit = 1.0;
     let p = i.own;
     let next = Next(dpdx(i.world), dpdy(i.world), dpdx(p), dpdy(p));
+    let px = length(abs(next.px) + abs(next.py));
     if i.mat < 7u {
         col *= tex.rgb * 1.5;
         pit = tex.a;
@@ -312,9 +325,11 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
         rough = 0.14;
     } else if i.mat == 11u { // painted metal
         let c = cloud(p * 9.0) * 0.6 + cloud(p * 31.0) * 0.3 + cloud(p * 90.0) * 0.1;
-        let chip = smoothstep(0.56, 0.6, c);
-        let rust = vec3(0.13, 0.055, 0.025) * (0.6 + cloud(p * 60.0));
-        col = mix(col * (0.72 + 0.5 * cloud(p * 5.0)), rust, chip);
+        let g = grain(p, px);
+        let edge = clamp(px * 12.0, 0.003, 0.02);
+        let chip = smoothstep(0.58 - edge, 0.58 + edge, c + 0.12 * g);
+        let rust = vec3(0.13, 0.055, 0.025) * (0.6 + cloud(p * 60.0)) * (1.0 + 1.6 * g);
+        col = mix(col * (0.72 + 0.5 * cloud(p * 5.0)) * (1.0 + 0.3 * g), rust, chip);
         rough = mix(0.5, 0.9, chip);
         metal = 0.2;
     } else if i.mat == 12u { // cloth
@@ -326,12 +341,12 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
         col *= 0.8 + 0.35 * cloud(p * 26.0) - 0.12 * cloud(p * 110.0);
         rough = 0.6;
     } else if i.mat == 14u { // plastic
-        col = mix(col, vec3(0.09, 0.075, 0.055), 0.55 * smoothstep(0.42, 0.8, cloud(p * 8.0) * 0.7 + cloud(p * 40.0) * 0.3));
+        col = mix(col, vec3(0.09, 0.075, 0.055), 0.55 * smoothstep(0.42, 0.8, cloud(p * 8.0) * 0.7 + cloud(p * 40.0) * 0.3 + 0.3 * grain(p, px)));
         rough = 0.45;
     } else if i.mat == 15u { // gloss
         rough = 0.12;
     } else if i.mat == 16u { // steel
-        let c = cloud(p * 14.0) * 0.6 + cloud(p * 70.0) * 0.4;
+        let c = cloud(p * 14.0) * 0.6 + cloud(p * 70.0) * 0.4 + 0.35 * grain(p, px);
         col = mix(col, vec3(0.12, 0.07, 0.04), smoothstep(0.55, 0.75, c) * 0.7);
         rough = 0.35 + 0.35 * c;
         metal = 0.75;

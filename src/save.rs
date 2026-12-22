@@ -73,7 +73,7 @@ pub fn load(g: &mut Game, s: Save) {
     }
     g.chunks.wait = 0.0;
     g.ready = false;
-    (pl.climb, pl.step, pl.blink) = (None, 0.0, OPENING);
+    (pl.climb, pl.step, pl.blink, pl.sneak) = (None, 0.0, OPENING, false);
     (pl.away, pl.meal) = (false, (0.0, 0.0));
     pl.hits.clear();
     g.mode = Mode::Play;

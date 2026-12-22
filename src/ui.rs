@@ -284,8 +284,12 @@ fn rows(mode: Mode, tab: usize, pl: &Player, talk: (Quest, Machine)) -> Vec<Stri
             .collect(),
         Mode::Craft => std::iter::once("TAKA ALLT DRASL Í SUNDUR".to_string())
             .chain(RECIPES.iter().map(|r| {
+                let what = count(&r.makes.0, &pl.makes(r.makes));
+                if let Some(p) = r.perk.filter(|p| pl.perk(*p) == 0) {
+                    return format!("- {what:<30}KREFST: {} I", perks::def(p).name);
+                }
                 let ok = r.needs.iter().all(|(i, n)| pl.bag.count(*i) >= *n);
-                format!("{} {:<30}{}", if ok { "+" } else { "-" }, count(&r.makes.0, &pl.makes(r.makes)), r.needs.iter().map(|(i, n)| format!("{} {}/{n}", i.def().name, pl.bag.count(*i))).collect::<Vec<_>>().join("  "))
+                format!("{} {what:<30}{}", if ok { "+" } else { "-" }, r.needs.iter().map(|(i, n)| format!("{} {}/{n}", i.def().name, pl.bag.count(*i))).collect::<Vec<_>>().join("  "))
             }))
             .collect(),
         Mode::Perks => BRANCHES[tab]
@@ -470,7 +474,7 @@ pub fn menus(g: &mut Game) {
         }
         Mode::Craft if ok => {
             let r = &RECIPES[*cur - 1];
-            if r.needs.iter().all(|(i, n)| pl.bag.count(*i) >= *n) {
+            if r.perk.is_none_or(|p| pl.perk(p) > 0) && r.needs.iter().all(|(i, n)| pl.bag.count(*i) >= *n) {
                 for (i, n) in r.needs {
                     pl.bag.take(*i, *n);
                 }
@@ -687,6 +691,10 @@ fn hud(g: &Game, u: &mut Ui) {
         u.text(w / 2.0, h * 0.42, 40.0, 0.5, "DAUÐINN SÓTTI ÞIG");
     } else if free {
         u.rect(w / 2.0 - 2.5, h / 2.0 - 2.5, 5.0, 5.0, GREEN);
+        if pl.sneak {
+            let seen = g.npcs.iter().any(|n| n.hp > 0.0 && n.alert > 0.0 && !matches!(n.kind, Kind::Survivor(_)) && !pl.friends(n.kind));
+            u.text(w / 2.0, 32.0, 23.0, 0.5, if seen { "[SÉST]" } else { "[Í FELUM]" });
+        }
     }
     let glare = g.rig.glare() * (1.0 - pl.pos.xz().distance(g.sites.machine) / 120.0).max(0.0);
     u.rect(0.0, 0.0, w, h, [235, 245, 255, (glare * 255.0) as u8]);

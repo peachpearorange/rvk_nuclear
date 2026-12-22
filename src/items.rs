@@ -1,5 +1,6 @@
 //! Items, what junk breaks down into, loot tables and crafting recipes. All plain data.
 use crate::city::Rng;
+use crate::perks::Perk;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -165,16 +166,18 @@ impl Bag {
 pub struct Recipe {
     pub makes: (Item, u32),
     pub needs: &'static [(Item, u32)],
+    /// What you have to know.
+    pub perk: Option<Perk>,
 }
 pub const RECIPES: &[Recipe] = &[
-    Recipe { makes: (MedKit, 1), needs: &[(Cloth, 1), (Adhesive, 1), (Plastic, 1)] },
-    Recipe { makes: (RadFlush, 1), needs: &[(Plastic, 2), (Glass, 2), (Oil, 1)] },
-    Recipe { makes: (PistolAmmo, 12), needs: &[(Copper, 2), (Steel, 2)] },
-    Recipe { makes: (RifleAmmo, 5), needs: &[(Copper, 2), (Steel, 3)] },
-    Recipe { makes: (Grenade, 1), needs: &[(Steel, 3), (Oil, 2), (Circuitry, 1), (Screws, 1)] },
-    Recipe { makes: (ArmourPlate, 1), needs: &[(Steel, 8), (Cloth, 2), (Screws, 3), (Adhesive, 1)] },
-    Recipe { makes: (Pistol, 1), needs: &[(Steel, 10), (Screws, 6), (Oil, 2)] },
-    Recipe { makes: (Rifle, 1), needs: &[(Steel, 16), (Wood, 4), (Screws, 8), (Glass, 2), (Oil, 3)] },
+    Recipe { makes: (MedKit, 1), needs: &[(Cloth, 1), (Adhesive, 1), (Plastic, 1)], perk: None },
+    Recipe { makes: (RadFlush, 1), needs: &[(Plastic, 2), (Glass, 2), (Oil, 1)], perk: None },
+    Recipe { makes: (PistolAmmo, 12), needs: &[(Copper, 2), (Steel, 2)], perk: None },
+    Recipe { makes: (RifleAmmo, 5), needs: &[(Copper, 2), (Steel, 3)], perk: None },
+    Recipe { makes: (Grenade, 1), needs: &[(Steel, 3), (Oil, 2), (Circuitry, 1), (Screws, 1)], perk: Some(Perk::Explosives) },
+    Recipe { makes: (ArmourPlate, 1), needs: &[(Steel, 8), (Cloth, 2), (Screws, 3), (Adhesive, 1)], perk: Some(Perk::Armourer) },
+    Recipe { makes: (Pistol, 1), needs: &[(Steel, 10), (Screws, 6), (Oil, 2)], perk: None },
+    Recipe { makes: (Rifle, 1), needs: &[(Steel, 16), (Wood, 4), (Screws, 8), (Glass, 2), (Oil, 3)], perk: Some(Perk::Gunsmith) },
 ];
 
 fn table(usage: &str) -> &'static [Item] {

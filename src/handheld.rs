@@ -24,8 +24,8 @@ pub const AT: [Vec3; PARTS] = [
 /// Held close and drawn small, so it does not reach into walls.
 const SCALE: f32 = 0.4;
 /// Half of everything, and the middle of it: the generator sits on top.
-const HALF: Vec2 = Vec2::new(0.318, 0.182);
-const MID: f32 = 0.044;
+const HALF: Vec2 = Vec2::new(0.311, 0.18);
+const MID: f32 = 0.045;
 
 #[derive(Default)]
 pub struct Handheld {

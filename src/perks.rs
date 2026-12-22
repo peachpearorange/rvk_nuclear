@@ -13,7 +13,7 @@ pub enum Perk {
     // survival
     RadResist, Seal, Glow, Stomach, Medic, Animals,
     // cunning
-    Scrapper, Ammo, Armourer, Robots, Finder, Explorer, Quiet,
+    Scrapper, Ammo, Gunsmith, Armourer, Robots, Finder, Explorer, Quiet,
 }
 use Perk::*;
 
@@ -36,8 +36,8 @@ pub const BRANCHES: [(&str, &[Def]); 4] = [
         d(Headshot, "Dauðafæri", &[(Guns, 2)], &["Höfuðskot valda þreföldum skaða í stað tvöfalds."]),
         d(Melee, "Barsmíð", &[], &["Kúbeinið veldur 25 % meiri skaða.", "Kúbeinið veldur 50 % meiri skaða.", "Kúbeinið veldur 75 % meiri skaða."]),
         d(Berserk, "Berserksgangur", &[(Melee, 2), (Tough, 1)], &["Þegar minna en þriðjungur er eftir af lífinu slærðu tvöfalt fastar og meiðist helmingi minna."]),
-        d(Explosives, "Sprengjur", &[], &["Handsprengjur valda 40 % meiri skaða.", "Handsprengjur ná 40 % lengra.", "Þínar eigin sprengjur skaða þig ekki."]),
-        d(Ambush, "Launvíg", &[(Quiet, 1)], &["Tvöfaldur skaði á þá sem hafa ekki tekið eftir þér."]),
+        d(Explosives, "Sprengjur", &[], &["Þú getur búið til handsprengjur, og þær valda 40 % meiri skaða.", "Handsprengjur ná 40 % lengra.", "Þínar eigin sprengjur skaða þig ekki."]),
+        d(Ambush, "Launvíg", &[(Quiet, 1)], &["Laumuárás með byssu margfaldar skaðann með 2,5 og með kúbeini með 4.", "Laumuárás með byssu margfaldar skaðann með 3 og með kúbeini með 5.", "Laumuárás með byssu margfaldar skaðann með 3,5 og með kúbeini með 10."]),
     ]),
     ("LÍKAMI", &[
         d(Tough, "Harka", &[], &["Allt sem meiðir þig meiðir 10 % minna.", "Allt sem meiðir þig meiðir 20 % minna.", "Allt sem meiðir þig meiðir 30 % minna."]),
@@ -58,11 +58,12 @@ pub const BRANCHES: [(&str, &[Def]); 4] = [
     ("KÆNSKA", &[
         d(Scrapper, "Skrotari", &[], &["Þú getur tekið drasl í sundur hvar sem er. Veldu það í hlutalistanum.", "Einu fleira af hverju efni úr öllu drasli."]),
         d(Ammo, "Skotfæragerð", &[(Scrapper, 1)], &["Tvöfalt fleiri skot úr sama efni."]),
-        d(Armourer, "Brynjusmiður", &[(Scrapper, 1), (Tough, 1)], &["Hver brynplata ver 16 % í stað 12 %."]),
+        d(Gunsmith, "Byssusmiður", &[(Scrapper, 1)], &["Þú getur smíðað veiðiriffil."]),
+        d(Armourer, "Brynjusmiður", &[(Scrapper, 1), (Tough, 1)], &["Þú getur smíðað brynplötur.", "Hver brynplata ver 16 % í stað 12 %."]),
         d(Robots, "Vélamál", &[(Scrapper, 1)], &["Þú getur slökkt á varðvélmennum ef þú kemst alveg að þeim."]),
         d(Finder, "Fundvísi", &[], &["Einn hlutur í viðbót í hverri hirslu.", "Tveir hlutir í viðbót í hverri hirslu."]),
         d(Explorer, "Landkönnuður", &[(Finder, 1)], &["Kortið sýnir merka staði sem þú hefur ekki fundið."]),
-        d(Quiet, "Létt skref", &[], &["Óvinir taka eftir þér á fjórðungi styttra færi.", "Óvinir taka eftir þér á helmingi styttra færi og sofandi vakna ekki við þig."]),
+        d(Quiet, "Létt skref", &[], &["Þegar þú læðist sjá óvinir þig á fjórðungi styttra færi.", "Þegar þú læðist sjá óvinir þig á helmingi styttra færi og sofandi vakna ekki við þig.", "Þú læðist jafn hratt og þú gengur."]),
     ]),
 ];
 pub fn def(p: Perk) -> &'static Def {
@@ -141,9 +142,10 @@ impl Player {
     pub fn damage(&self, w: &Weapon) -> f32 {
         w.damage * if w.ammo.is_some() { 1.0 + 0.2 * self.perk(Guns) as f32 } else { (1.0 + 0.25 * self.perk(Melee) as f32) * if self.frenzy() { 2.0 } else { 1.0 } }
     }
-    /// Times the damage, to someone who has not noticed you.
-    pub fn ambush(&self, n: &Npc) -> f32 {
-        if self.perk(Ambush) > 0 && n.alert == 0.0 { 2.0 } else { 1.0 }
+    /// Times the damage, when you sneak up on someone who has not noticed.
+    pub fn ambush(&self, n: &Npc, w: &Weapon) -> f32 {
+        let k = if w.ammo.is_some() { [2.0, 2.5, 3.0, 3.5] } else { [2.0, 4.0, 5.0, 10.0] };
+        if self.sneak && n.alert == 0.0 { k[self.perk(Ambush) as usize] } else { 1.0 }
     }
     /// Damage at the centre of a grenade, and how far it reaches.
     pub fn blast(&self) -> (f32, f32) {
@@ -156,7 +158,7 @@ impl Player {
     }
     /// Share of a blow that one plate stops.
     pub fn plate(&self) -> f32 {
-        if self.perk(Armourer) > 0 { 0.16 } else { 0.12 }
+        if self.perk(Armourer) > 1 { 0.16 } else { 0.12 }
     }
     pub fn carry(&self) -> f32 {
         80.0 + 25.0 * self.perk(Carry) as f32
@@ -169,9 +171,12 @@ impl Player {
     pub fn exposed(&self) -> f32 {
         1.0 - 0.25 * self.perk(RadResist) as f32
     }
-    /// Share of the usual distance at which you are noticed.
-    pub fn noticed(&self) -> f32 {
-        1.0 - 0.25 * self.perk(Quiet) as f32
+    /// Share of the usual distance at which you are noticed, by someone who faces you or not.
+    pub fn noticed(&self, faced: bool) -> f32 {
+        if !self.sneak {
+            return 1.0;
+        }
+        0.5 * (1.0 - 0.25 * self.perk(Quiet).min(2) as f32) * if faced { 1.0 } else { 0.25 }
     }
     /// Highest thing you can climb, metres.
     pub fn climbs(&self) -> f32 {
@@ -239,20 +244,35 @@ mod tests {
         assert!(log.0.len() == 1 && !pl.choose(def(Reload)) && pl.choose(def(Guns)) && !pl.choose(def(Guns)));
     }
     #[test]
+    fn sneaking_up_pays() {
+        let (mut pl, gun, bar) = (someone(), Item::Pistol.weapon().unwrap(), Item::Crowbar.weapon().unwrap());
+        let mut n = Npc::posed(Kind::Raider, glam::Vec3::ZERO, 0.0, crate::npc::Act::Idle, 0.0);
+        assert_eq!(pl.ambush(&n, &gun), 1.0);
+        pl.sneak = true;
+        assert_eq!((pl.ambush(&n, &gun), pl.noticed(true), pl.noticed(false)), (2.0, 0.5, 0.125));
+        pl.perks.insert(Ambush, 3);
+        assert_eq!((pl.ambush(&n, &gun), pl.ambush(&n, &bar)), (3.5, 10.0));
+        n.alert = 1.0;
+        assert_eq!(pl.ambush(&n, &bar), 1.0);
+    }
+    #[test]
     fn nothing_changes_without_perks_and_everything_with() {
         let mut pl = someone();
+        pl.sneak = true;
         let gun = Item::Pistol.weapon().unwrap();
         pl.bag.add(Item::ArmourPlate, 1);
         pl.worn = true;
         let all = |pl: &Player| {
-            [pl.damage(&gun), pl.damage(&Item::Crowbar.weapon().unwrap()), pl.blast().0, pl.blast().1, pl.soft(), pl.carry(), pl.handling(), pl.exposed(), pl.noticed(), pl.climbs(), pl.max_hp(), pl.dose(Item::MedKit).0, pl.dose(Item::Rations).1, pl.makes((Item::RifleAmmo, 5)) as f32]
+            [pl.damage(&gun), pl.damage(&Item::Crowbar.weapon().unwrap()), pl.blast().0, pl.blast().1, pl.soft(), pl.carry(), pl.handling(), pl.exposed(), pl.noticed(true), pl.climbs(), pl.max_hp(), pl.dose(Item::MedKit).0, pl.dose(Item::Rations).1, pl.makes((Item::RifleAmmo, 5)) as f32]
         };
         let plain = all(&pl);
-        assert_eq!(plain, [24.0, 22.0, 150.0, 7.5, 0.88, 80.0, 1.6, 1.0, 1.0, 2.1, 100.0, 60.0, 6.0, 5.0]);
+        assert_eq!(plain, [24.0, 22.0, 150.0, 7.5, 0.88, 80.0, 1.6, 1.0, 0.5, 2.1, 100.0, 60.0, 6.0, 5.0]);
         pl.perks = BRANCHES.iter().flat_map(|b| b.1).map(|d| (d.perk, d.levels.len() as u8)).collect();
         for (i, (a, b)) in plain.iter().zip(all(&pl)).enumerate() {
             assert!(*a != b, "{i}: {a}");
         }
+        pl.sneak = false;
+        assert_eq!(pl.noticed(false), 1.0);
         // Angry when nearly dead.
         let calm = pl.soft();
         pl.hp = 20.0;

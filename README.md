@@ -20,6 +20,7 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 | Looking into a container or at a body | wheel to select, E to take, R to take everything |
 | 1 2 3 | crowbar, pistol, rifle |
 | G | throw a grenade |
+| C | sneak, and stand up again |
 | F | light |
 | Tab, M, P | items, map, perks (Q switches between them), on a console that runs on plutonium |
 | In lists | W/S or wheel to select (hold to keep going), A/D for the sections of items and perks |
@@ -33,11 +34,15 @@ Dying takes you back to where you last slept. The game keeps one save, in `~/.rv
 Junk breaks down into components at a workbench: raider forts, dead hamlets and old workshops have them. Old food heals slowly and adds radiation. Radiation lowers your maximum health until you flush it.
 The clicking gets faster where it is worse: the crater, and downwind to the east.
 
+## Sneaking
+
+You are slower, and seen at half the distance, or an eighth from behind. The first blow on someone who has not noticed does double damage. The sign at the top says whether anyone has: `[Í FELUM]` hidden, `[SÉST]` seen.
+
 ## Perks
 
 Killing things, finding named places and finishing quests give experience. Every level gives one perk to choose, on the P page. There are no skills or attributes besides.
-You can do nearly everything from the start. Perks make you better at it or let you do more: climb higher, take junk apart anywhere, switch off robots, walk past foxes.
-Some have several levels and some need others first. All 26 are in one table in `src/perks.rs`, with what they do to numbers right below it.
+You can do most things from the start, but making grenades, rifles and armour plates takes a perk. Perks make you better at it or let you do more: climb higher, take junk apart anywhere, switch off robots, walk past foxes.
+Some have several levels and some need others first. All 27 are in one table in `src/perks.rs`, with what they do to numbers right below it.
 
 ## Who is out there
 

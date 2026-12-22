@@ -457,21 +457,16 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
                 for x in [-0.212, -0.1, 0.0, 0.1, 0.212] {
                     m.screw([x, s * (SCREEN.y + 0.0125), 0.006], Z, 0.0045);
                 }
-                // The controllers, one blue and one red, with rubber on the corners.
+                // The controllers, one blue and one red.
                 let paint = if s < 0.0 { v3(0.02, 0.27, 0.42) } else { v3(0.5, 0.06, 0.045) };
                 m.b(Metal, [s * 0.268, 0.0, -0.02], [0.043, 0.134, 0.02], 0.01, paint);
                 m.b(Steel, [s * 0.2255, 0.0, -0.012], [0.0025, 0.13, 0.014], 0.001, STEEL);
-                for y in [-0.118, 0.118] {
-                    m.b(Leather, [s * 0.3, y, -0.02], [0.018, 0.022, 0.026], 0.008, rubber);
-                    m.screw([s * 0.303, y, 0.006], Z, 0.004);
-                }
             }
-            // Speaker slots, a lamp, and a strip of plaster where the paint came off for good.
+            // Speaker slots and a lamp.
             for i in 0..5 {
                 m.b(Paint, [-0.266 + (i as f32 - 2.0) * 0.007, -0.098, 0.0002], [0.0016, 0.011, 0.0005], 0.0002, BLACK * 0.3);
             }
             m.b(Glow, [-0.234, 0.112, 0.0005], [0.003, 0.003, 0.001], 0.0005, v3(0.1, 1.4, 0.3));
-            m.slab(Cloth, v3(0.262, -0.128, -0.02), v3(0.02, 0.013, 0.0212), 0.004, rz(0.08), v3(0.4, 0.37, 0.28));
             // The generator: a finned drum on brackets, hot at both ends.
             let (y, z) = (0.18, -0.035);
             let drum = v3(0.13, 0.125, 0.115);

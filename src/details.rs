@@ -80,8 +80,7 @@ use Spot::*;
 impl Spot {
     fn radius(self) -> f32 {
         match self {
-            Hamlet => 11.0,
-            Stockade => 9.5,
+            Hamlet | Stockade => 11.0,
             Checkpoint | Containers => 7.0,
             Garden | Shrine | Boat => 5.5,
             Barricade | Pileup | Graves | Shack | FishRack | Heap | Tower | Playground | Laundry => 4.5,
@@ -95,10 +94,129 @@ pub struct Placed {
     pub scene: Spot,
     pub p: Vec2,
     pub yaw: f32,
-    /// Road width, for things that block roads.
+    /// From house to house, for things that block roads.
     pub width: f32,
+    /// Half the length of the street it takes up, for things between two walls.
+    pub half: i32,
     pub who: Option<Faction>,
     pub id: u64,
+}
+
+/// How far from the middle of a street to look for its houses.
+const REACH: f32 = 16.0;
+/// Distance to the first house in this direction, and which one, if enough of it stands to build against.
+fn front(city: &City, blast: &Blast, p: Vec2, n: Vec2) -> Option<(f32, usize)> {
+    let hit = |i: i32| city.building_at(p + n * i as f32 * 0.1);
+    let far = (0..=(REACH * 2.0) as i32).map(|i| i * 5).find(|&i| hit(i).is_some())?;
+    let i = (far - 4..=far).find(|&i| hit(i).is_some())?;
+    hit(i).filter(|&b| blast.damage[b].amount < 0.8).map(|b| (i as f32 * 0.1, b))
+}
+/// Middle, direction and width of the street here, from house to house.
+fn across(city: &City, blast: &Blast, p: Vec2, dir: Vec2) -> Option<(Vec2, f32)> {
+    let n = Vec2::new(dir.y, -dir.x); // local +x
+    let (l, r) = (front(city, blast, p, -n)?.0, front(city, blast, p, n)?.0);
+    Some((p + n * (r - l) / 2.0, l + r))
+}
+/// A stretch of street with a wall at each end, and the houses along it.
+struct Street<'a> {
+    at: At<'a>,
+    half: i32,
+    /// House fronts on the left and right, every metre from `-half` to `half`.
+    sides: [Vec<Option<(f32, usize)>>; 2],
+}
+impl<'a> Street<'a> {
+    fn new(city: &'a City, blast: &Blast, p: Vec2, yaw: f32, half: i32) -> Street<'a> {
+        let at = At { city, p, yaw, level: None };
+        let n = at.xz(1.0, 0.0) - p;
+        let sides = [-n, n].map(|n| (-half..=half).map(|z| front(city, blast, at.xz(0.0, z as f32), n)).collect());
+        Street { at, half, sides }
+    }
+    fn shorten(&mut self) {
+        self.half -= 1;
+        for s in &mut self.sides {
+            s.pop();
+            s.remove(0);
+        }
+    }
+    fn front(&self, side: usize, z: i32) -> Option<f32> {
+        self.sides[side][(z + self.half) as usize].map(|f| f.0)
+    }
+    /// Can the ends be shut and the gaps between the houses filled?
+    fn fits(&self) -> bool {
+        let y = |x: f32, z: i32| self.at.city.ground(self.at.xz(x, z as f32));
+        let h = self.half;
+        (0..2).all(|s| {
+            let gap = self.sides[s].split(|f| f.is_some()).map(|g| g.len()).max().unwrap_or(0);
+            let built = self.sides[s].iter().flatten().count() as i32;
+            // Each end wall needs a flat piece of house to lean on.
+            let flat = [-h, h].iter().all(|&e| (0..4).all(|i| matches!((self.front(s, e), self.front(s, e - e.signum() * i)), (Some(a), Some(b)) if (a - b).abs() < 1.0)));
+            gap <= 12 && built * 10 >= (h * 2 + 1) * 6 && flat
+        }) && (-h..=h).all(|z| (y(-3.0, z) - y(3.0, z)).abs() < 0.8 && (z + 4 > h || (y(0.0, z) - y(0.0, z + 4)).abs() < 0.5))
+            && (-7..=7).all(|z| (0..2).all(|s| self.front(s, z).unwrap_or(REACH) > 4.3))
+    }
+    /// Places to live with the back against a house: across, along, and which side.
+    fn berths(&self, city: &City, blast: &Blast) -> Vec<(f32, f32, f32)> {
+        let mut houses: Vec<usize> = self.sides.iter().flatten().flatten().map(|f| f.1).collect();
+        houses.sort();
+        houses.dedup();
+        let doors: Vec<Vec2> = houses.iter().flat_map(|&b| Plan::new(city, blast, b).fronts(city)).map(|d| self.at.local(d.0)).collect();
+        let fit = |s: usize, z: i32| {
+            let f: Option<Vec<f32>> = (z - 2..=z + 2).map(|z| self.front(s, z)).collect();
+            let f = f?;
+            let (lo, hi) = f.iter().fold((f32::MAX, 0.0f32), |(l, h), &x| (l.min(x), h.max(x)));
+            let other = (z - 2..=z + 2).filter_map(|z| self.front(1 - s, z)).fold(REACH, f32::min);
+            let side = s as f32 * 2.0 - 1.0;
+            let door = doors.iter().any(|d| d.x * side > 0.0 && (d.y - z as f32).abs() < 2.8);
+            (hi - lo < 1.2 && lo + other > 6.6 && !door).then_some((side * (lo - 1.95), z as f32, side))
+        };
+        let (mut all, mut s, mut last) = (vec![], 0, i32::MIN / 2);
+        for z in 4 - self.half..=self.half - 4 {
+            if z.abs() < 9 || z - last < 5 {
+                continue;
+            }
+            if let Some(b) = fit(s, z).or_else(|| fit(1 - s, z)) {
+                (s, last) = (if b.2 > 0.0 { 0 } else { 1 }, z);
+                all.push(b);
+            }
+        }
+        all
+    }
+    /// Shut both ends, with a gate in the far one, and every gap between the houses.
+    /// Returns where the gate is.
+    fn enclose(&self, k: &mut Kit, style: Wall, words: &[&str]) -> f32 {
+        let (h, z) = (self.half, self.half as f32);
+        let end = |z: i32| [self.front(0, z), self.front(1, z)].map(|f| f.unwrap_or(REACH) + 0.4);
+        let (near, far) = (end(-h), end(h));
+        let gate = (far[1] - far[0]) / 2.0;
+        k.wall(Vec2::new(-far[0], z), Vec2::new(far[1], z), Some(gate + far[0]), style, words);
+        k.wall(Vec2::new(near[1], -z), Vec2::new(-near[0], -z), None, style, words);
+        for s in 0..2 {
+            let side = s as f32 * 2.0 - 1.0;
+            let hits: Vec<(f32, f32, usize)> = (-h..=h).zip(&self.sides[s]).filter_map(|(z, f)| f.map(|(x, b)| (x, z as f32, b))).collect();
+            for w in hits.windows(2) {
+                let ((x0, z0, a), (x1, z1, b)) = (w[0], w[1]);
+                let deep = x0.max(x1) + 0.5;
+                let shut = (0..=((z1 - z0) * 10.0) as i32).all(|i| k.at.city.building_at(self.at.xz(side * deep, z0 + i as f32 * 0.1)).is_some());
+                if a == b && z1 - z0 < 1.5 && (x1 - x0).abs() < 1.5 || shut {
+                    continue;
+                }
+                let (p, q) = (Vec2::new(side * (x0 + 0.4), z0), Vec2::new(side * (x1 + 0.4), z1));
+                if s == 0 { k.wall(p, q, None, style, &[]) } else { k.wall(q, p, None, style, &[]) }
+            }
+        }
+        gate
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Wall {
+    /// Whatever was lying about, propped up.
+    Scrap,
+    /// The same with spikes on it.
+    Toll,
+    /// Too high to climb.
+    High,
+    /// High, with sharpened timber.
+    Fort,
 }
 
 /// Decide where every scene goes. Done once at startup.
@@ -107,7 +225,15 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
     let mut all: Vec<Placed> = vec![];
     let mut grid: std::collections::HashMap<IVec2, Vec<usize>> = default();
     let cell = |p: Vec2| (p / 24.0).floor().as_ivec2();
-    let mut add = |all: &mut Vec<Placed>, scene: Spot, p: Vec2, yaw: f32, width: f32| {
+    let mut add = |all: &mut Vec<Placed>, scene: Spot, p: Vec2, yaw: f32, width: f32, half: i32| {
+        // Inside somebody's walls there is no room for anything else.
+        let shut = |s: &Placed| {
+            let q = At { city, p: s.p, yaw: s.yaw, level: None }.local(p);
+            q.x.abs() < s.width / 2.0 + scene.radius() && q.y.abs() < s.half as f32 + 2.0 + scene.radius().max(half as f32)
+        };
+        if all.iter().take_while(|s| s.half > 0).any(shut) {
+            return false;
+        }
         for x in -1..=1 {
             for y in -1..=1 {
                 for &i in grid.get(&(cell(p) + IVec2::new(x, y))).into_iter().flatten() {
@@ -118,13 +244,13 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
             }
         }
         grid.entry(cell(p)).or_default().push(all.len());
-        all.push(Placed { scene, p, yaw, width, who: faction(city, blast, p), id: (1 << 43) | (all.len() as u64) << 8 });
+        all.push(Placed { scene, p, yaw, width, half, who: faction(city, blast, p), id: (1 << 43) | (all.len() as u64) << 8 });
         true
     };
-    let half = Vec2::from(city.half) - 25.0;
+    let edge = Vec2::from(city.half) - 25.0;
     let clear = |p: Vec2, rad: f32| {
         let h = city.ground(p);
-        p.abs().cmplt(half).all()
+        p.abs().cmplt(edge).all()
             && !keep_off(p)
             && (0..9).all(|i| {
                 let q = if i == 8 { p } else { p + Vec2::from_angle(i as f32 * 0.785) * rad };
@@ -132,6 +258,42 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
             })
     };
 
+    // ---- whole settlements wall off a street between its houses, so they choose first
+    let mut spots: Vec<(Vec2, Vec2)> = vec![];
+    for road in city.roads.iter().filter(|w| w.w >= 4.5) {
+        for s in road.pts.windows(2) {
+            let (a, b) = (v(&s[0]), v(&s[1]));
+            spots.extend((0..(a.distance(b) / 4.0) as i32).map(|i| (a + (b - a).normalize() * (i as f32 * 4.0 + 2.0), (b - a).normalize())));
+        }
+    }
+    for i in (1..spots.len()).rev() {
+        spots.swap(i, r.u() as usize % (i + 1));
+    }
+    for (i, (p, dir)) in spots.into_iter().enumerate() {
+        let who = faction(city, blast, p);
+        let s = if i % 3 == 0 && matches!(who, None | Some(Tollmen)) { Stockade } else if who.is_none() || who == Some(Shore) { Hamlet } else { continue };
+        if all.iter().any(|o| o.scene == s && o.p.distance(p) < 120.0) || p.distance(blast.zero) < blast.crater_r * 2.0 {
+            continue;
+        }
+        let Some((p, _)) = across(city, blast, p, dir) else { continue };
+        let dir = if r.chance(0.5) { dir } else { -dir };
+        let yaw = dir.x.atan2(dir.y);
+        // The street has to run straight on, not end or turn.
+        let open = |q: Vec2| q.abs().cmplt(edge).all() && cover.at(q).x > 0.3 && !keep_off(q) && city.water(q).is_none() && city.building_at(q).is_none();
+        let half = (0..=26).take_while(|&z| open(p + dir * z as f32) && open(p - dir * z as f32)).count() as i32 - 1;
+        if half < 14 {
+            continue;
+        }
+        let mut st = Street::new(city, blast, p, yaw, half);
+        while st.half >= 14 {
+            if st.fits() && st.berths(city, blast).len() >= 2 {
+                let wide = st.sides.iter().flatten().flatten().map(|f| f.0).fold(0.0, f32::max) * 2.0;
+                add(&mut all, s, p, yaw, wide, st.half);
+                break;
+            }
+            st.shorten();
+        }
+    }
     // ---- on the roads
     for road in &city.roads {
         let pts: Vec<Vec2> = road.pts.iter().map(v).collect();
@@ -148,7 +310,16 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
                 }
                 let toll = faction(city, blast, p) == Some(Tollmen);
                 let yaw = dir.x.atan2(dir.y);
-                add(&mut all, if toll && r.chance(0.7) || r.chance(0.2) { Barricade } else { Pileup }, p, yaw, road.w);
+                // Anything that shuts a street needs a house at both ends.
+                let shut = across(city, blast, p, dir).filter(|s| (6.0..26.0).contains(&s.1) && !keep_off(s.0));
+                if shut.is_none() && wait > -30.0 {
+                    continue;
+                }
+                match shut {
+                    Some((p, w)) if toll && r.chance(0.7) || r.chance(0.35) => add(&mut all, Barricade, p, yaw, w, 0),
+                    Some((p, w)) if !toll && w > 11.0 && r.chance(0.15) => add(&mut all, Checkpoint, p, yaw, w, 0),
+                    _ => add(&mut all, Pileup, p, yaw, road.w, 0),
+                };
                 wait = if toll { r.range(60.0, 110.0) } else { r.range(55.0, 190.0) };
             }
         }
@@ -158,17 +329,7 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
     for _ in 0..220 {
         let p = yard + Vec2::new(r.range(-75.0, 75.0), r.range(-75.0, 75.0));
         if cover.at(p).z > 0.5 && clear(p, 3.5) {
-            add(&mut all, Graves, p, 0.3, 0.0);
-        }
-    }
-    // ---- whole settlements need the most room, so they choose before the small things
-    for i in 0..9000 {
-        let p = Vec2::new(r.range(-half.x, half.x), r.range(-half.y, half.y));
-        let near = |scene: Spot| all.iter().filter(|s| s.scene == scene).any(|s| s.p.distance(p) < 170.0);
-        let who = faction(city, blast, p);
-        let s = if i % 3 == 0 && matches!(who, None | Some(Tollmen)) { Stockade } else if who.is_none() || who == Some(Shore) { Hamlet } else { continue };
-        if cover.at(p).x < 0.2 && !near(s) && clear(p, s.radius()) {
-            add(&mut all, s, p, r.range(0.0, 6.28), 0.0);
+            add(&mut all, Graves, p, 0.3, 0.0, 0);
         }
     }
     // ---- everywhere else
@@ -195,11 +356,11 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
                     Some(Shore) => &[FishRack, FishRack, Boat, Boat, Containers, Containers, Containers, Shack, Dump, Laundry],
                     None if ruin > 0.5 => &[Heap, Heap, Heap, Heap, Dump, LastStand, Camp, Wreck],
                     None if near_sea => &[Boat, FishRack, Rocks, Rocks, Containers, Shack, Dump, Wreck],
-                    None if green => &[Graves, Rocks, Rocks, Camp, Playground, Checkpoint, Garden, Cairn, LastStand, Wreck],
-                    None => &[Wreck, Wreck, Dump, Dump, Heap, Camp, Shack, Garden, Graves, Laundry, LastStand, Containers, Cairn, Checkpoint, Playground, Rocks],
+                    None if green => &[Graves, Rocks, Rocks, Camp, Playground, Garden, Cairn, LastStand, Wreck],
+                    None => &[Wreck, Wreck, Dump, Dump, Heap, Camp, Shack, Garden, Graves, Laundry, LastStand, Containers, Cairn, Playground, Rocks],
                 };
                 let s = *r.pick(list);
-                if clear(p, s.radius()) && add(&mut all, s, p, r.range(0.0, 6.28), 0.0) {
+                if clear(p, s.radius()) && add(&mut all, s, p, r.range(0.0, 6.28), 0.0, 0) {
                     got += 1;
                 }
             }
@@ -321,6 +482,57 @@ impl Kit<'_, '_> {
             }
         }
     }
+    /// Trash wall from `a` to `b` in the local frame, wherever no house is in the way. The outside
+    /// is on the left. `gate` is how far along to leave an opening.
+    fn wall(&mut self, a: Vec2, b: Vec2, gate: Option<f32>, style: Wall, words: &[&str]) {
+        let (len, d) = (a.distance(b), (b - a).normalize_or_zero());
+        let turn = (-d.y).atan2(d.x);
+        let out = Vec2::new(turn.sin(), turn.cos());
+        let open = |s: f32| gate.is_none_or(|g| (s - g).abs() > 1.3) && self.at.city.building_at({ let p = a + d * s; self.at.xz(p.x, p.y) }).is_none();
+        let mut runs: Vec<(f32, f32)> = vec![];
+        for i in 0..(len * 10.0) as i32 {
+            let s = i as f32 * 0.1;
+            if open(s + 0.05) {
+                match runs.last_mut() {
+                    Some(r) if (r.1 - s).abs() < 0.05 => r.1 = s + 0.1,
+                    _ => runs.push((s, s + 0.1)),
+                }
+            }
+        }
+        let mut sign = !words.is_empty();
+        for (s0, s1) in runs {
+            let n = ((s1 - s0) / 1.75).ceil();
+            let w = (s1 - s0) / n;
+            for i in 0..n as i32 {
+                let p = a + d * (s0 + (i as f32 + 0.5) * w) + out * self.r.range(-0.12, 0.12);
+                let h = match style {
+                    Wall::Scrap | Wall::Toll => self.r.range(1.2, 2.3),
+                    Wall::High | Wall::Fort => self.r.range(2.4, 3.0),
+                };
+                let text = (sign && w > 1.4).then(|| *self.r.pick(words));
+                sign &= text.is_none();
+                self.scrap(p.x, p.y, w + 0.1, h, turn, text);
+                let at = |along: f32, y: f32, o: f32| { let q = p + d * along + out * o; [q.x, y, q.y] };
+                self.bar(Mat::Planks, at(0.0, 0.0, -1.1), at(0.0, h * 0.8, -0.05), 0.05, Vec3::splat(0.4));
+                match style {
+                    Wall::Toll => {
+                        for _ in 0..2 {
+                            let a = self.r.range(-0.6, 0.6) * w.min(1.0);
+                            self.bar(Mat::Rust, at(a, 0.3, 0.0), at(a * 1.4, 1.2, 1.2), 0.02, Vec3::splat(0.35));
+                        }
+                    }
+                    Wall::Fort => {
+                        for a in [-0.25, 0.25] {
+                            let (l, c, h) = (self.r.range(-0.12, 0.12), self.r.range(0.25, 0.42), h + self.r.range(-0.2, 0.3));
+                            self.bar(Mat::Planks, at(a * w, -0.4, 0.16), at(a * w + l, h, 0.16), 0.13, Vec3::splat(c));
+                            self.bar(Mat::Planks, at(a * w + l, h - 0.05, 0.16), at(a * w + l, h + 0.45, 0.16), 0.05, Vec3::splat(0.4));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
     pub fn sandbags(&mut self, x: f32, z: f32, n: i32, rows: i32, turn: f32) {
         let q = Quat::from_rotation_y(turn);
         for j in 0..rows {
@@ -372,34 +584,14 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
     match s.scene {
         Barricade => {
             // A wall of whatever was lying about, with one gap to be charged at.
-            let w = s.width / 2.0 + 2.2;
+            let w = s.width / 2.0;
             let gap = k.r.range(-w * 0.4, w * 0.4);
             let toll = s.who == Some(Tollmen);
-            let mut x = -w;
-            let mut signs = 0;
-            while x < w {
-                let pw = k.r.range(1.3, 2.2);
-                let m = x + pw / 2.0;
-                x += pw * 0.95;
-                if (m - gap).abs() < 1.5 || city.building_at(k.at.xz(m, 0.0)).is_some() {
-                    continue;
-                }
-                let words = (signs < 1 && pw > 1.6).then(|| if toll { *k.r.pick(&["TOLLUR FRAMUNDAN", "BORGIÐ EÐA BLÆÐIÐ", "3 DÓSIR Á MANN", "OKKAR GATA", "SNÚIÐ VIÐ", "HENDUR UPP"]) } else { *k.r.pick(&["LOKAÐ", "VEIKIR INNI", "FARIÐ HRINGINN", "EKKERT VATN", "BANNAÐ INN"]) });
-                signs += words.is_some() as i32;
-                let (z, h, t) = (k.r.range(-0.3, 0.3), k.r.range(1.2, 2.3), k.r.range(-0.2, 0.2));
-                k.scrap(m, z, pw, h, t, words);
-                // props and spikes
-                k.bar(Mat::Planks, [m, 0.0, z - 1.1], [m, h * 0.8, z - 0.05], 0.05, Vec3::splat(0.4));
-                if toll {
-                    for _ in 0..2 {
-                        let a = k.r.range(-0.6, 0.6);
-                        k.bar(Mat::Rust, [m + a, 0.3, z], [m + a * 1.4, 1.2, z + 1.2], 0.02, Vec3::splat(0.35));
-                    }
-                }
-            }
+            let words: &[&str] = if toll { &["TOLLUR FRAMUNDAN", "BORGIÐ EÐA BLÆÐIÐ", "3 DÓSIR Á MANN", "OKKAR GATA", "SNÚIÐ VIÐ", "HENDUR UPP"] } else { &["LOKAÐ", "VEIKIR INNI", "FARIÐ HRINGINN", "EKKERT VATN", "BANNAÐ INN"] };
+            k.wall(Vec2::new(-w - 0.4, 0.0), Vec2::new(w + 0.4, 0.0), Some(gap + w + 0.4), if toll { Wall::Toll } else { Wall::Scrap }, words);
             let (t, z) = (k.auto(), k.r.range(-3.6, -3.0));
             let side = if gap > 0.0 { -1.0 } else { 1.0 };
-            if s.width > 6.0 {
+            if s.width > 10.0 {
                 k.vehicle(side * w * 0.45, z, 1.4, t);
             }
             for i in 0..5 {
@@ -543,13 +735,10 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
         Hamlet => {
             // A few families got through the first winters here. Not the last one.
             let end = k.r.u() % 3;
-            let own = k.at.yaw;
-            let p = k.at.p;
-            let n = 4;
-            for i in 0..n {
-                let a = i as f32 * std::f32::consts::TAU / n as f32 + 0.5;
-                k.at.p = At { p, yaw: own, ..k.at }.xz(a.sin() * 7.2, a.cos() * 7.2);
-                k.at.yaw = own + a + std::f32::consts::PI + k.r.range(-0.3, 0.3);
+            let street = Street::new(city, blast, s.p, s.yaw, s.half);
+            street.enclose(k, Wall::High, &["LOKAÐ", "VEIKIR INNI", "BANKIÐ FYRST"]);
+            for (i, (x, z, side)) in street.berths(city, blast).into_iter().enumerate() {
+                k.at = At { p: street.at.xz(x, z), yaw: s.yaw - side * std::f32::consts::FRAC_PI_2, ..street.at };
                 let words = match (end, i) {
                     (0, 0) => "VEIK",
                     (0, 1) => "EKKI KOMA INN",
@@ -560,7 +749,7 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                 };
                 shack(k, words, false);
             }
-            (k.at.p, k.at.yaw) = (p, own);
+            k.at = street.at;
             k.fire(0.0, 0.0, false);
             for (x, z, t) in [(1.6, 0.3, -1.8), (-1.2, 1.2, 2.4), (0.1, -1.7, 0.0)] {
                 k.prop("plastic_chair", x, z, t, Scenery, NONE, 0.0);
@@ -601,66 +790,54 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                 }
             }
             k.note(0.9, 0.0, 0.9);
-            k.junk(6, 6.0);
+            k.junk(6, 3.8);
             k.prop("workbench", -3.4, 3.2, 2.3, PropKind::Bench, Vec2::new(0.66, 0.38), 0.96);
         }
         Stockade => {
-            // Raiders' fort: a ring of sharpened timber and car doors round a fire.
-            let n = 40;
-            for i in 0..n {
-                let a = i as f32 / n as f32 * std::f32::consts::TAU;
-                if a < 0.22 || a > std::f32::consts::TAU - 0.22 {
-                    continue;
-                }
-                let (x, z, h) = (a.sin() * 7.6, a.cos() * 7.6, k.r.range(2.2, 3.2));
-                if i % 5 == 2 {
-                    k.scrap(x, z, 1.5, h - 0.4, a, (i % 10 == 2).then_some("OKKAR"));
-                } else {
-                    let (l, c) = (k.r.range(-0.12, 0.12), k.r.range(0.25, 0.42));
-                    k.bar(Mat::Planks, [x, -0.4, z], [x + l, h, z + l], 0.13, Vec3::splat(c));
-                    k.bar(Mat::Planks, [x + l, h - 0.05, z + l], [x + l, h + 0.45, z + l], 0.05, Vec3::splat(0.4));
-                    // whatever closes the gap to the next one
-                    let (w, h) = (k.r.range(1.25, 1.45), k.r.range(1.7, 2.3));
-                    k.scrap(a.sin() * 7.7, a.cos() * 7.7, w, h, a, None);
-                }
-                if i % 3 == 0 {
-                    k.bar(Mat::Planks, [x, 0.2, z], [a.sin() * 9.0, 1.3, a.cos() * 9.0], 0.05, Vec3::splat(0.35));
-                }
-                let (p, y) = (k.at.xz(x, z), k.at.g(x, 0.0, z).y);
-                k.out.shapes.push(Shape::Box { at: p, half: Vec2::new(0.62, 0.15), rot: yaw_rot(k.at.yaw + a), y0: y - 1.0, y1: y + 2.6 });
-            }
-            for s in [-1.0, 1.0] {
+            // Raiders' fort: a street shut with sharpened timber and car doors, round a fire.
+            let street = Street::new(city, blast, s.p, s.yaw, s.half);
+            let gate = street.enclose(k, Wall::Fort, &["OKKAR"]);
+            let z = s.half as f32 + 0.8;
+            for side in [-1.0, 1.0] {
                 // what is left of people who did not pay
-                k.bar(Mat::Rust, [s * 2.0, 0.0, 8.4], [s * 2.0, 2.3, 8.4], 0.04, Vec3::splat(0.35));
-                let c = k.at.g(s * 2.0, 2.4, 8.4);
+                let x = gate + side * 2.0;
+                k.bar(Mat::Rust, [x, 0.0, z], [x, 2.3, z], 0.04, Vec3::splat(0.35));
+                let c = k.at.g(x, 2.4, z);
                 chunk(k.out.g(Mat::Paint), &mut k.r, c, Vec3::new(0.09, 0.12, 0.11), Vec3::new(0.5, 0.45, 0.34));
-                k.sheet([[s * 2.0, 1.2, 8.4], [s * 2.9, 1.1, 8.5], [s * 2.8, 2.0, 8.3], [s * 2.0, 2.1, 8.4]], Faction::paint(Some(Tollmen)));
+                k.sheet([[x, 1.2, z], [x + side * 0.9, 1.1, z + 0.1], [x + side * 0.8, 2.0, z - 0.1], [x, 2.1, z]], Faction::paint(Some(Tollmen)));
             }
             k.fire(0.0, 0.0, true);
-            for (a, t) in [(1.9f32, "a"), (3.14, "b"), (4.4, "c")] {
-                let (x, z) = (a.sin() * 4.9, a.cos() * 4.9);
+            for (i, (x, z, side)) in street.berths(city, blast).into_iter().enumerate() {
+                k.at = At { p: street.at.xz(x, z), yaw: s.yaw - side * std::f32::consts::FRAC_PI_2, ..street.at };
                 let c = cloth(&mut k.r);
-                // lean-to of canvas against the wall
-                k.sheet([[x - 1.2, 0.05, z - 0.9], [x + 1.2, 0.05, z - 0.9], [x + 1.2, 1.7, z + 0.6], [x - 1.2, 1.7, z + 0.6]], c);
-                k.bar(Mat::Planks, [x - 1.2, 0.0, z + 0.6], [x - 1.2, 1.75, z + 0.6], 0.04, Vec3::splat(0.4));
-                k.bar(Mat::Planks, [x + 1.2, 0.0, z + 0.6], [x + 1.2, 1.75, z + 0.6], 0.04, Vec3::splat(0.4));
-                if t == "b" {
-                    k.prop("military_crate", x, z - 0.1, 0.0, Container, Vec2::new(0.35, 0.25), 0.4);
+                // lean-to of canvas against the house
+                k.sheet([[-1.2, 0.05, -1.6], [1.2, 0.05, -1.6], [1.2, 1.7, -0.1], [-1.2, 1.7, -0.1]], c);
+                k.bar(Mat::Planks, [-1.2, 0.0, -0.1], [-1.2, 1.75, -0.1], 0.04, Vec3::splat(0.4));
+                k.bar(Mat::Planks, [1.2, 0.0, -0.1], [1.2, 1.75, -0.1], 0.04, Vec3::splat(0.4));
+                if i == 1 {
+                    k.prop("military_crate", 0.0, -0.8, 0.0, Container, Vec2::new(0.35, 0.25), 0.4);
                 }
             }
+            k.at = street.at;
             k.prop("ammo_box", 1.8, 1.4, 0.4, Container, NONE, 0.0);
-            k.prop("tool_chest", 5.6, 1.6, -1.5, Container, Vec2::new(0.4, 0.25), 0.9);
+            k.prop("tool_chest", 3.7, 2.6, -1.5, Container, Vec2::new(0.4, 0.25), 0.9);
             k.prop("sofa", -1.9, 0.6, 1.6, Scenery, Vec2::new(0.9, 0.4), 0.7);
             k.note(-1.2, 0.0, 1.6);
-            k.bones(-4.8, 3.0, 0.5, Pose::Sitting);
-            k.junk(7, 5.5);
-            k.prop("workbench", -5.9, -1.6, 1.3, PropKind::Bench, Vec2::new(0.66, 0.38), 0.96);
+            k.bones(-3.4, 3.0, 0.5, Pose::Sitting);
+            k.junk(7, 3.8);
+            k.prop("workbench", -3.5, -1.6, 1.3, PropKind::Bench, Vec2::new(0.66, 0.38), 0.96);
         }
         Checkpoint => {
             // The first week: someone in uniform tried to hold a line here.
-            for (x, z, t) in [(-4.0, 0.0, 0.1), (-1.8, 0.2, -0.05), (2.4, -0.1, 0.0), (4.6, 0.4, 0.3), (0.4, 3.0, 0.2)] {
-                k.barrier(x, z, t);
+            // Concrete from house to house, with one way through.
+            for side in [-1.0, 1.0] {
+                let n = ((s.width / 2.0 - 0.9) / 2.05) as i32;
+                for i in 0..n {
+                    let (z, t) = (k.r.range(-0.15, 0.15), k.r.range(-0.08, 0.08));
+                    k.barrier(side * (s.width / 2.0 - 1.0 - i as f32 * 2.05), z, t);
+                }
             }
+            k.barrier(0.4, 3.0, 0.2);
             k.sandbags(-3.0, -2.4, 5, 5, 0.0);
             k.sandbags(-4.5, -3.4, 4, 4, 1.57);
             k.vehicle(3.6, -3.8, 1.2, Auto::Truck);
@@ -1219,6 +1396,38 @@ mod tests {
         assert!(all.len() > 3000);
         assert_eq!(kinds.len(), 22, "every kind of scene is used");
         assert!(all.iter().all(|s| city.building_at(s.p).is_none()));
+    }
+    /// The only ways into a walled street are the gate and the houses.
+    #[test]
+    fn walled_streets_are_shut() {
+        let (city, blast, cover) = crate::world::make();
+        let all = plan(&city, &blast, &cover, &|_| false);
+        for s in all.iter().filter(|s| s.half > 0) {
+            let mut b = Built::default();
+            build(s, &city, &blast, &mut b);
+            let at = At { city: &city, p: s.p, yaw: s.yaw, level: None };
+            let gate = Street::new(&city, &blast, s.p, s.yaw, s.half).enclose(&mut Kit { at, r: Rng::new(1), out: &mut Built::default(), id: 0, who: None }, Wall::High, &[]);
+            let walk = |gate_shut: bool| {
+                const S: f32 = 0.2;
+                let free = |c: IVec2| {
+                    let l = c.as_vec2() * S;
+                    let p = at.xz(l.x, l.y);
+                    !(gate_shut && (l.y - s.half as f32).abs() < 0.3 && (l.x - gate).abs() < 1.5) && city.building_at(p).is_none()
+                        && !b.shapes.iter().any(|w| matches!(w, Shape::Box { at, half, rot, .. } if { let d = p - *at; d.dot(*rot).abs() < half.x + 0.1 && d.dot(rot.perp()).abs() < half.y + 0.1 }))
+                };
+                let start = IVec2::new(0, 10);
+                let (mut seen, mut todo) = (std::collections::HashSet::from([start]), vec![start]);
+                while let Some(c) = todo.pop() {
+                    if c.y.abs() as f32 * S > s.half as f32 + 2.0 || c.x.abs() as f32 * S > REACH + 3.0 {
+                        return Some(at.xz(c.x as f32 * S, c.y as f32 * S));
+                    }
+                    todo.extend([IVec2::X, IVec2::Y, -IVec2::X, -IVec2::Y].map(|d| c + d).into_iter().filter(|c| free(*c) && seen.insert(*c)));
+                }
+                None
+            };
+            assert_eq!(walk(true), None, "{:?} at {} leaks", s.scene, s.p);
+            assert!(walk(false).is_some(), "{:?} at {} has no way in", s.scene, s.p);
+        }
     }
     /// Whatever stops you must be there to see.
     #[test]

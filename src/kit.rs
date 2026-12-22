@@ -18,6 +18,11 @@ impl At<'_> {
         let (s, c) = self.yaw.sin_cos();
         self.p + Vec2::new(x * c + z * s, z * c - x * s)
     }
+    /// The other way: a place in the world as (x, z) here.
+    pub fn local(&self, p: Vec2) -> Vec2 {
+        let ((s, c), d) = (self.yaw.sin_cos(), p - self.p);
+        Vec2::new(d.x * c - d.y * s, d.x * s + d.y * c)
+    }
     /// Local point, `h` above the ground there.
     pub fn g(&self, x: f32, h: f32, z: f32) -> Vec3 {
         let p = self.xz(x, z);

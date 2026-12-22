@@ -166,10 +166,25 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
             chunks.map.entry(IVec2::new(x, y)).or_default(); // clutter goes everywhere
         }
     }
+    // Cars and trees from the walled streets went into the walls and the fires.
+    for s in scenes.iter().filter(|s| s.half > 0) {
+        let at = At { city, p: s.p, yaw: s.yaw, level: None };
+        for c in chunks.map.values_mut() {
+            c.outdoor.retain(|o| {
+                let (Outdoor::Car { p, .. } | Outdoor::Tree { p, .. }) = o else { return !matches!(o, Outdoor::Prop(q, _) if inside_street(&at, s, q.pos.xz())) };
+                !inside_street(&at, s, *p)
+            });
+        }
+    }
     for s in &scenes {
         chunks.map.entry(chunk_of(s.p)).or_default().scenes.push(s.clone());
     }
     (chunks, scenes)
+}
+
+fn inside_street(at: &At, s: &Placed, p: Vec2) -> bool {
+    let q = at.local(p);
+    q.x.abs() < s.width / 2.0 && q.y.abs() < s.half as f32 + 3.0
 }
 
 /// Hand the permanent parts of the world to the renderer: terrain, water, landmarks and the distant city.

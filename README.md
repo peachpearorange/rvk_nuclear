@@ -56,8 +56,9 @@ Also draugar, foxes and sentry robots. Cairns with orange rags mark safe paths.
    Some 290 of them have colours, windows, dormers and shop fronts noted by eye from Street View (`tools/looks.txt`, put into
    the city by `tools/looks.py`); the rest get likely ones.
 
-4. `src/details.rs` decides who has lived where since, and leaves about 8,900 small scenes behind: camps, toll barricades,
-   gardens, graves, shrines, wrecks, dead settlements, raider forts. `src/town.rs` builds Skrot, `src/timemachine.rs` the time machine, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read.
+4. `src/details.rs` decides who has lived where since, and leaves about 9,000 small scenes behind: camps, toll barricades,
+   gardens, graves, shrines, wrecks, dead settlements, raider forts. Settlements and forts are streets
+   shut at both ends with trash walls between houses that still stand, and barricades reach from house to house. `src/town.rs` builds Skrot, `src/timemachine.rs` the time machine, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read.
 
 ## How it is drawn
 

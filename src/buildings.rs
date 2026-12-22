@@ -376,15 +376,14 @@ impl<'a> Plan<'a> {
         lost * (0.55 * self.b.levels as f32 + 0.4).min(3.2) * (0.35 + 1.1 * noise(p / 2.6, self.seed + 1)) * (edge(&self.b.poly, p) / 2.4).clamp(0.06, 1.0)
     }
 
-    pub fn near(&self, city: &City, blast: &Blast, cover: &Cover, out: &mut Built) {
-        let who = details::faction(city, blast, self.o);
+    /// Middle of each door and the way it faces.
+    pub fn fronts(&self, city: &City) -> Vec<(Vec2, Vec2)> {
         let mut r = Rng::new(self.seed + 1000);
-        let y0 = self.y0;
-        let soot = if self.d.burned { 0.35 } else { 0.8 };
-        let inner = Vec3::new(0.62, 0.6, 0.52) * soot * r.range(0.8, 1.0);
-        let grey = Vec3::splat(0.5) * soot;
-        let levels = self.b.levels as i32;
-
+        r.f(); // where `near` has got to when it picks the doors
+        self.doors(city, &mut r).into_iter().map(|(e, i)| (self.edges[e].at(i).lerp(self.edges[e].at(i + 1), 0.5), self.edges[e].out)).collect()
+    }
+    /// Edge and panel of each door.
+    fn doors(&self, city: &City, r: &mut Rng) -> Vec<(usize, usize)> {
         // ---- doors: where the ground outside is nearest floor level and no neighbour is in the way
         let mut doors: Vec<(f32, usize, usize)> = vec![];
         for (ei, e) in self.edges.iter().enumerate() {
@@ -395,7 +394,7 @@ impl<'a> Plan<'a> {
                 let m = e.at(i).lerp(e.at(i + 1), 0.5);
                 let p = m + e.out * 1.3;
                 if city.building_at(p).is_none() && city.building_at(m + e.out * 3.0).is_none() && city.water(p).is_none() {
-                    doors.push(((y0 - city.ground(p)).abs() + if i > 0 && i + 1 < e.n { 0.0 } else { 0.4 } + r.f() * 0.3, ei, i));
+                    doors.push(((self.y0 - city.ground(p)).abs() + if i > 0 && i + 1 < e.n { 0.0 } else { 0.4 } + r.f() * 0.3, ei, i));
                 }
             }
         }
@@ -404,6 +403,19 @@ impl<'a> Plan<'a> {
         if self.b.area > 120.0 {
             open.extend(doors.iter().find(|d| d.1 != open[0].0).map(|d| (d.1, d.2)));
         }
+        open
+    }
+
+    pub fn near(&self, city: &City, blast: &Blast, cover: &Cover, out: &mut Built) {
+        let who = details::faction(city, blast, self.o);
+        let mut r = Rng::new(self.seed + 1000);
+        let y0 = self.y0;
+        let soot = if self.d.burned { 0.35 } else { 0.8 };
+        let inner = Vec3::new(0.62, 0.6, 0.52) * soot * r.range(0.8, 1.0);
+        let grey = Vec3::splat(0.5) * soot;
+        let levels = self.b.levels as i32;
+
+        let open = self.doors(city, &mut r);
 
         // ---- stairs: four full cells in a row (landing, two of stairs, landing) with room to walk round
         let (i0, i1, j0, j1) = self.range(CELL);

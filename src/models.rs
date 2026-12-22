@@ -25,7 +25,13 @@ impl Models {
     }
     /// `far` gives a coarser version for things at a distance.
     pub fn get(&mut self, gfx: &mut Gfx, name: &'static str, far: bool) -> usize {
-        *self.0.entry((name, far)).or_insert_with(|| gfx.add_model(&build(name, if far { 2.2 } else { 1.0 })))
+        if let Some(m) = self.0.get(&(name, far)) {
+            return *m;
+        }
+        let coarse = (!far).then(|| self.get(gfx, name, true));
+        let m = gfx.add_model(&build(name, if far { 2.2 } else { 1.0 }), coarse);
+        self.0.insert((name, far), m);
+        m
     }
 }
 pub fn build(name: &str, detail: f32) -> [Rigged; 2] {

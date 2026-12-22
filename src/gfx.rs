@@ -13,6 +13,12 @@ pub const MAX_LIGHTS: usize = 16;
 const ROOF: f32 = 64.0;
 /// Raindrops and snowflakes around the camera, at the most.
 const FALL: f32 = 7000.0;
+/// World geometry is drawn or skipped in squares this wide, metres.
+const CELL: f32 = 20.0;
+/// Beyond this the ground is drawn coarsely.
+const FINE: f32 = 150.0;
+/// The nearest shadows are drawn anew every frame, the others at least once in so many.
+const KEEP: [u32; 3] = [1, 3, 8];
 const DEPTH: TextureFormat = TextureFormat::Depth32Float;
 
 /// Index ranges end at: closed, two-sided, then the same again for things too small to cast shadows.
@@ -23,8 +29,17 @@ struct Buffers {
     centre: Vec3,
     radius: f32,
 }
+/// Triangles of one square: which indices, and the box around them.
+struct Cell {
+    part: usize,
+    from: u32,
+    to: u32,
+    lo: Vec3,
+    hi: Vec3,
+}
 struct Static {
     b: Buffers,
+    cells: Vec<Cell>,
     ground: bool,
     shown: bool,
     shadow: bool,
@@ -32,6 +47,8 @@ struct Static {
 struct Model {
     b: Buffers,
     bones: Buffer,
+    /// Another model that is good enough for its shadow.
+    coarse: Option<usize>,
 }
 /// A mesh whose vertices follow bones; `bone` is (first, second, share of the second).
 #[derive(Default, Clone)]
@@ -159,6 +176,8 @@ pub struct Gfx {
     font: Texture,
     ui_verts: Buffer,
     sprites: Buffer,
+    /// The sun shadows as last drawn: middle, matrix and age in frames; None when something was built since.
+    sun_at: [Option<(Vec3, Mat4, u32)>; 3],
     /// Where the map of roofs was last drawn; None when something was built since.
     roof_at: Option<Vec3>,
     statics: Vec<Option<Static>>,
@@ -319,7 +338,7 @@ impl Gfx {
         let ui_verts = buf(4096 * size_of::<UiVert>() as u64, BufferUsages::VERTEX);
         let sprites = buf(512 * size_of::<Sprite>() as u64, BufferUsages::VERTEX);
         let (colour, depth) = targets(&device, &config, samples);
-        let mut g = Gfx { device, queue, surface, config, samples, colour, depth, offscreen: None, pipes, frame, frame_bind, insts, insts_bind, insts_layout, shadow_layers, cascades, cascade_bind, empty_bind, ui_bind, ui_size, font, ui_verts, sprites, roof_at: None, statics: vec![], models: vec![] };
+        let mut g = Gfx { device, queue, surface, config, samples, colour, depth, offscreen: None, pipes, frame, frame_bind, insts, insts_bind, insts_layout, shadow_layers, cascades, cascade_bind, empty_bind, ui_bind, ui_size, font, ui_verts, sprites, sun_at: [None; 3], roof_at: None, statics: vec![], models: vec![] };
         g.resize(w, h);
         g
     }
@@ -350,9 +369,29 @@ impl Gfx {
         Buffers { v: make(bytemuck::cast_slice(&v), BufferUsages::VERTEX), i: make(bytemuck::cast_slice(&idx), BufferUsages::INDEX), ends, centre: (lo + hi) / 2.0, radius }
     }
     /// Upload world geometry: closed and two-sided surfaces, then those that cast no shadow. Returns a handle.
+    /// For ground: the fine one, then the coarse one.
     pub fn add_static(&mut self, parts: [&Geo; 4], ground: bool, shadow: bool) -> usize {
-        let s = Some(Static { b: self.buffers(parts), ground, shown: true, shadow });
-        self.roof_at = None;
+        let mut cells: Vec<Cell> = vec![];
+        let mut start = 0;
+        // Ground and the shells of distant streets are small enough as they come.
+        let size = if ground || parts[0].is_empty() { 1e6 } else { CELL };
+        let sorted: Vec<Geo> = parts
+            .iter()
+            .enumerate()
+            .map(|(part, g)| {
+                let mut tri: Vec<(IVec2, [u32; 3])> = g.idx.chunks_exact(3).map(|t| (((Vec3::from(g.v[t[0] as usize].pos) + Vec3::from(g.v[t[1] as usize].pos) + Vec3::from(g.v[t[2] as usize].pos)).xz() / 3.0 / size + if size > CELL { 0.5 } else { 0.0 }).floor().as_ivec2(), [t[0], t[1], t[2]])).collect();
+                tri.sort_by_key(|t| (t.0.x, t.0.y));
+                for same in tri.chunk_by(|a, b| a.0 == b.0) {
+                    let (lo, hi) = same.iter().flat_map(|t| t.1).fold((Vec3::MAX, Vec3::MIN), |(l, h), i| (l.min(g.v[i as usize].pos.into()), h.max(g.v[i as usize].pos.into())));
+                    let to = start + same.len() as u32 * 3;
+                    cells.push(Cell { part, from: start, to, lo, hi });
+                    start = to;
+                }
+                Geo { v: g.v.clone(), idx: tri.iter().flat_map(|t| t.1).collect(), ..default() }
+            })
+            .collect();
+        let s = Some(Static { b: self.buffers([&sorted[0], &sorted[1], &sorted[2], &sorted[3]]), cells, ground, shown: true, shadow });
+        (self.roof_at, self.sun_at) = (None, [None; 3]);
         match self.statics.iter().position(|s| s.is_none()) {
             Some(i) => {
                 self.statics[i] = s;
@@ -366,18 +405,19 @@ impl Gfx {
     }
     pub fn remove_static(&mut self, i: usize) {
         self.statics[i] = None;
+        self.sun_at = [None; 3];
     }
     pub fn show_static(&mut self, i: usize, shown: bool) {
         self.statics[i].as_mut().unwrap().shown = shown;
-        self.roof_at = None;
+        (self.roof_at, self.sun_at) = (None, [None; 3]);
     }
     /// Closed parts and two-sided parts of one model.
-    pub fn add_model(&mut self, parts: &[Rigged; 2]) -> usize {
+    pub fn add_model(&mut self, parts: &[Rigged; 2], coarse: Option<usize>) -> usize {
         let none = Geo::default();
         let b = self.buffers([&parts[0].geo, &parts[1].geo, &none, &none]);
         let bones: Vec<[u8; 4]> = parts.iter().flat_map(|p| p.bone.iter().copied().chain(std::iter::repeat([0; 4])).take(p.geo.v.len())).collect();
         let bones = self.device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&bones), usage: BufferUsages::VERTEX });
-        self.models.push(Model { b, bones });
+        self.models.push(Model { b, bones, coarse });
         self.models.len() - 1
     }
     pub fn render(&mut self, s: &mut Scene, ui: &[UiVert], atlas: &mut Atlas) {
@@ -394,16 +434,27 @@ impl Gfx {
         let sun = Vec3::new(-0.6408, 0.5684, 0.5167);
         let turn = Mat4::look_to_rh(Vec3::ZERO, -sun, Vec3::Y);
         let mut near = 0.0;
-        let shadow = SPLITS.map(|far| {
+        let mut sun_old = [false; 3];
+        let shadow = [0, 1, 2].map(|i| {
+            let far = SPLITS[i];
             // Ball around this slice of the view, so its size never changes as you turn.
             let k = ((s.fov / 2.0).tan() * Vec2::new(aspect, 1.0).length()).powi(2);
             let mid = ((near + far) * (1.0 + k) / 2.0f32).min(far);
-            let r = ((far - mid).powi(2) + far * far * k).sqrt();
+            // With a little room, so that the same shadows serve while you move.
+            let (tight, room) = (((far - mid).powi(2) + far * far * k).sqrt(), if i == 0 { 1.0 } else { 1.05 });
+            let r = tight * room;
             let c = turn.transform_point3(s.eye + s.turn * Vec3::NEG_Z * mid);
+            near = far;
+            if let Some((at, m, age)) = &mut self.sun_at[i] && *age + 1 < KEEP[i] && at.distance(c) < r - tight {
+                *age += 1;
+                sun_old[i] = true;
+                return *m;
+            }
             let texel = 2.0 * r / SHADOW as f32;
             let (x, y) = ((c.x / texel).round() * texel, (c.y / texel).round() * texel);
-            near = far;
-            Mat4::orthographic_rh(x - r, x + r, y - r, y + r, -c.z - r - 120.0, -c.z + r) * turn
+            let m = Mat4::orthographic_rh(x - r, x + r, y - r, y + r, -c.z - r - 120.0, -c.z + r) * turn;
+            self.sun_at[i] = Some((c, m, 0));
+            m
         });
         let mut lights = [[Vec4::ZERO; 2]; MAX_LIGHTS];
         for (o, l) in lights.iter_mut().zip(&s.lights) {
@@ -426,18 +477,19 @@ impl Gfx {
         let mut mats = s.mats.clone();
         let mut order: Vec<&Item> = s.items.iter().collect();
         order.sort_by_key(|i| i.model);
-        let mut plan = |planes: &[Vec4], tiny: f32, ghosts: bool| -> Vec<(usize, u32, u32)> {
+        let mut plan = |planes: &[Vec4], tiny: f32, shade: bool| -> Vec<(usize, u32, u32)> {
             let mut runs: Vec<(usize, u32, u32)> = vec![];
-            for i in order.iter().filter(|i| i.radius > tiny && (ghosts || !i.ghost) && seen(planes, i.centre, i.radius)) {
+            for i in order.iter().filter(|i| i.radius > tiny && (shade || !i.ghost) && seen(planes, i.centre, i.radius)) {
+                let model = self.models[i.model].coarse.filter(|_| shade).unwrap_or(i.model);
                 if i.bones > 1 {
-                    runs.push((i.model, i.first, 1));
+                    runs.push((model, i.first, 1));
                     continue;
                 }
                 let k = mats.len() as u32;
                 mats.push(s.mats[i.first as usize]);
                 match runs.last_mut() {
-                    Some(r) if r.0 == i.model && r.1 + r.2 == k => r.2 += 1,
-                    _ => runs.push((i.model, k, 1)),
+                    Some(r) if r.0 == model && r.1 + r.2 == k => r.2 += 1,
+                    _ => runs.push((model, k, 1)),
                 }
             }
             runs
@@ -445,7 +497,7 @@ impl Gfx {
         let view_planes = planes(&clip, true);
         let main_runs = plan(&view_planes, 0.0, false);
         let shadow_planes = [shadow[0], shadow[1], shadow[2], roof].map(|m| planes(&m, false));
-        let shadow_runs = [plan(&shadow_planes[0], 0.0, true), plan(&shadow_planes[1], 0.25, true), plan(&shadow_planes[2], 0.7, true)];
+        let shadow_runs = [(0, 0.0), (1, 0.25), (2, 0.7)].map(|(k, tiny)| if sun_old[k] { vec![] } else { plan(&shadow_planes[k], tiny, true) });
         let bytes: &[u8] = bytemuck::cast_slice(&mats);
         if bytes.len() as u64 > self.insts.size() {
             self.insts = self.device.create_buffer(&BufferDescriptor { label: None, size: bytes.len() as u64 * 3 / 2 / 64 * 64, usage: BufferUsages::STORAGE | BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -471,11 +523,16 @@ impl Gfx {
         self.queue.write_buffer(&self.ui_size, 0, bytemuck::cast_slice(&[w as f32, h as f32, 0.0, 0.0]));
 
         // ---- draw
+        let far = |c: &Cell| s.eye.distance(s.eye.clamp(c.lo, c.hi));
+        // Of the ground, one of the two versions.
+        let right = |s: &Static, c: &Cell| !s.ground || (far(c) > FINE) == (c.part == 1);
         let shown = match &self.surface {
             Some(s) => match s.get_current_texture() {
                 Ok(t) => Some(t),
                 Err(_) => {
                     s.configure(&self.device, &self.config);
+                    // The shadows planned above were never drawn.
+                    (self.roof_at, self.sun_at) = (None, [None; 3]);
                     return;
                 }
             },
@@ -484,7 +541,7 @@ impl Gfx {
         let target = shown.as_ref().map_or_else(|| self.offscreen.as_ref().unwrap(), |t| &t.texture).create_view(&Default::default());
         let mut enc = self.device.create_command_encoder(&Default::default());
         for (k, layer) in self.shadow_layers.iter().enumerate() {
-            if k == 3 && roof_old {
+            if if k == 3 { roof_old } else { sun_old[k] } {
                 continue;
             }
             let mut p = enc.begin_render_pass(&RenderPassDescriptor { depth_stencil_attachment: Some(RenderPassDepthStencilAttachment { view: layer, depth_ops: Some(Operations { load: LoadOp::Clear(1.0), store: StoreOp::Store }), stencil_ops: None }), ..Default::default() });
@@ -494,7 +551,16 @@ impl Gfx {
             p.set_pipeline(&self.pipes.shadow_world);
             for s in self.statics.iter().flatten().filter(|s| s.shown && s.shadow && seen(&shadow_planes[k], s.b.centre, s.b.radius)) {
                 s.b.set(&mut p);
-                p.draw_indexed(0..s.b.ends[1], 0, 0..1);
+                // Neighbours in the buffer go together.
+                let mut run = 0..0;
+                for c in s.cells.iter().filter(|c| c.part < 2 && right(s, c) && boxed(&shadow_planes[k], c)) {
+                    if c.from != run.end {
+                        p.draw_indexed(run, 0, 0..1);
+                        run = c.from..c.from;
+                    }
+                    run.end = c.to;
+                }
+                p.draw_indexed(run, 0, 0..1);
             }
             p.set_pipeline(&self.pipes.shadow_model);
             for &(m, first, n) in shadow_runs.get(k).into_iter().flatten() {
@@ -526,16 +592,21 @@ impl Gfx {
             }
             // Nearest first, so hidden walls are skipped early.
             let mut near: Vec<&Static> = self.statics.iter().flatten().filter(|s| s.shown && seen(&view_planes, s.b.centre, s.b.radius)).collect();
-            near.sort_by(|a, b| a.b.centre.distance_squared(data.eye.truncate()).total_cmp(&b.b.centre.distance_squared(data.eye.truncate())));
+            near.sort_by(|a, b| a.b.centre.distance_squared(s.eye).total_cmp(&b.b.centre.distance_squared(s.eye)));
+            let cells: Vec<Vec<&Cell>> = near
+                .iter()
+                .map(|s| {
+                    let mut c: Vec<&Cell> = s.cells.iter().filter(|c| right(s, c) && boxed(&view_planes, c)).collect();
+                    c.sort_by(|a, b| far(a).total_cmp(&far(b)));
+                    c
+                })
+                .collect();
             for (pipe, ground, part) in [(&self.pipes.world, false, 0), (&self.pipes.world_open, false, 1), (&self.pipes.ground, true, 0)] {
                 p.set_pipeline(pipe);
-                for s in near.iter().filter(|s| s.ground == ground) {
+                for (s, cells) in near.iter().zip(&cells).filter(|(s, _)| s.ground == ground) {
                     s.b.set(&mut p);
-                    let e = s.b.ends;
-                    for r in [if part == 0 { 0..e[0] } else { e[0]..e[1] }, if part == 0 { e[1]..e[2] } else { e[2]..e[3] }] {
-                        if !r.is_empty() {
-                            p.draw_indexed(r, 0, 0..1);
-                        }
+                    for c in cells.iter().filter(|c| s.ground || c.part % 2 == part) {
+                        p.draw_indexed(c.from..c.to, 0, 0..1);
                     }
                 }
             }
@@ -593,6 +664,10 @@ fn planes(m: &Mat4, camera: bool) -> Vec<Vec4> {
 }
 fn seen(planes: &[Vec4], c: Vec3, r: f32) -> bool {
     planes.iter().all(|p| p.dot(c.extend(1.0)) > -r)
+}
+fn boxed(planes: &[Vec4], c: &Cell) -> bool {
+    let (mid, half) = ((c.lo + c.hi) / 2.0, (c.hi - c.lo) / 2.0);
+    planes.iter().all(|p| p.dot(mid.extend(1.0)) > -p.truncate().abs().dot(half))
 }
 
 fn targets(device: &Device, c: &SurfaceConfiguration, samples: u32) -> (TextureView, TextureView) {

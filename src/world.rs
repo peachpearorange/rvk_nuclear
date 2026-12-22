@@ -159,7 +159,7 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     let none = Geo::default();
     let (nx, nz, st) = (city.nx, city.nz, city.step);
     let h = |i: i32, j: i32| city.height[j.clamp(0, nz as i32 - 1) as usize * nx + i.clamp(0, nx as i32 - 1) as usize];
-    const T: usize = 80;
+    const T: usize = 64;
     for cz in 0..nz.div_ceil(T) {
         for cx in 0..nx.div_ceil(T) {
             let (x0, z0) = (cx * T, cz * T);
@@ -186,7 +186,38 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
                     g.idx.extend([k, k + w, k + 1, k + 1, k + w, k + w + 1]);
                 }
             }
-            gfx.add_static([&g, &none, &none, &none], true, true);
+            // For the distance: every fourth point, with a skirt that hides the gaps along the edge.
+            const S: usize = 4;
+            let mut low = Geo::default();
+            let xs: Vec<usize> = (x0..x1).step_by(S).chain([x1]).collect();
+            let zs: Vec<usize> = (z0..z1).step_by(S).chain([z1]).collect();
+            let at = |i: usize, j: usize| g.v[(zs[j] - z0) * w as usize + xs[i] - x0];
+            let quad = |low: &mut Geo, v: [Vertex; 4]| {
+                let k = low.v.len() as u32;
+                low.v.extend(v);
+                low.idx.extend([k, k + 1, k + 2, k + 2, k + 1, k + 3]);
+            };
+            let down = |mut v: Vertex| {
+                v.pos[1] -= 4.0;
+                v
+            };
+            let (n, m) = (xs.len() - 1, zs.len() - 1);
+            for j in 0..m {
+                for i in 0..n {
+                    quad(&mut low, [at(i, j), at(i, j + 1), at(i + 1, j), at(i + 1, j + 1)]);
+                }
+            }
+            for i in 0..n {
+                for (a, b) in [(at(i, m), at(i + 1, m)), (at(i + 1, 0), at(i, 0))] {
+                    quad(&mut low, [a, down(a), b, down(b)]);
+                }
+            }
+            for j in 0..m {
+                for (a, b) in [(at(0, j), at(0, j + 1)), (at(n, j + 1), at(n, j))] {
+                    quad(&mut low, [a, down(a), b, down(b)]);
+                }
+            }
+            gfx.add_static([&g, &low, &none, &none], true, true);
         }
     }
 

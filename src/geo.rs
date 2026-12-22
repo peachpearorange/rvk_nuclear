@@ -308,7 +308,8 @@ impl Solids {
                 let u = (*a - o2).perp_dot(d2) / den;
                 let y = o.y + d.y * t;
                 if t > 0.0 && t < *best && (0.0..=1.0).contains(&u) && y > *y0 && y < *y1 {
-                    *best = t;
+                    // The shape is the middle of the wall; stop at its face.
+                    *best = (t - WALL_R * ab.length() / den.abs()).max(t * 0.5);
                 }
             }
             Shape::Tile { p, c, g } => {
@@ -354,16 +355,29 @@ impl Solids {
                 t.y += dt.y;
             }
         }
+        let under = |t: f32| (o + d * t).y < city.ground((o + d * t).xz());
         let mut t = 0.0;
         while t < best {
-            let p = o + d * t;
-            if p.y < city.ground(p.xz()) {
-                best = t;
+            let (mut a, mut b) = (t, (t + 0.75).min(best));
+            t += 0.75;
+            if under(b) {
+                for _ in 0..7 {
+                    let m = (a + b) / 2.0;
+                    if under(m) { b = m } else { a = m }
+                }
+                best = a;
                 break;
             }
-            t += 0.75;
         }
         (best < max).then_some(best)
+    }
+    /// Which way the surface faces that a ray hits at distance t. None at an edge.
+    pub fn normal(&self, city: &City, o: Vec3, d: Vec3, t: f32) -> Option<Vec3> {
+        let (u, v) = d.any_orthonormal_pair();
+        let hit = |e: Vec3| self.ray(city, o + e * 0.03, d, t + 0.4).filter(|s| (s - t).abs() < 0.3).map(|s| o + e * 0.03 + d * s);
+        let (a, b, c) = (o + d * t, hit(u)?, hit(v)?);
+        let n = (b - a).cross(c - a).normalize_or_zero();
+        (n != Vec3::ZERO).then_some(if n.dot(d) > 0.0 { -n } else { n })
     }
     /// Is there a clear line between two points?
     pub fn sees(&self, city: &City, a: Vec3, b: Vec3) -> bool {

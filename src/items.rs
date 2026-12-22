@@ -12,7 +12,7 @@ pub enum Item {
     // aid
     Rations, CannedFish, MedKit, RadFlush,
     // gear
-    PistolAmmo, RifleAmmo, Crowbar, Pistol, Rifle, ArmourPlate, PumpController,
+    PistolAmmo, RifleAmmo, Crowbar, Pistol, Rifle, Grenade, ArmourPlate, PumpController,
 }
 use Item::*;
 
@@ -24,6 +24,8 @@ pub enum Use {
     Aid(f32, f32),
     Ammo,
     Weapon(Weapon),
+    /// Damage at the centre.
+    Thrown(f32),
     Quest,
 }
 #[derive(Clone, Copy)]
@@ -92,6 +94,7 @@ impl Item {
             Crowbar => d("Crowbar", 3.0, "crowbar", 1.0, 0.02, Weapon(self::Weapon { damage: 22.0, range: 2.4, delay: 0.55, ammo: None, clip: 0, spread: 0.0 })),
             Pistol => d("9mm Service Pistol", 2.0, "pistol", 1.0, 0.017, Weapon(self::Weapon { damage: 24.0, range: 90.0, delay: 0.24, ammo: Some(PistolAmmo), clip: 12, spread: 0.014 })),
             Rifle => d("Hunting Rifle", 6.0, "rifle", 1.0, 0.024, Weapon(self::Weapon { damage: 75.0, range: 300.0, delay: 1.3, ammo: Some(RifleAmmo), clip: 5, spread: 0.002 })),
+            Grenade => d("Frag Grenade", 0.5, "grenade", 1.0, 0.03, Thrown(crate::effects::BLAST_DAMAGE)),
             ArmourPlate => d("Scrap Armour Plate", 4.0, C, 1.0, 0.0, Component),
             PumpController => d("Geothermal Pump Controller", 2.0, "pump_controller", 1.0, 0.0, Quest),
         }
@@ -145,6 +148,7 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { makes: (RadFlush, 1), needs: &[(Plastic, 2), (Glass, 2), (Oil, 1)] },
     Recipe { makes: (PistolAmmo, 12), needs: &[(Copper, 2), (Steel, 2)] },
     Recipe { makes: (RifleAmmo, 5), needs: &[(Copper, 2), (Steel, 3)] },
+    Recipe { makes: (Grenade, 1), needs: &[(Steel, 3), (Oil, 2), (Circuitry, 1), (Screws, 1)] },
     Recipe { makes: (ArmourPlate, 1), needs: &[(Steel, 8), (Cloth, 2), (Screws, 3), (Adhesive, 1)] },
     Recipe { makes: (Pistol, 1), needs: &[(Steel, 10), (Screws, 6), (Oil, 2)] },
     Recipe { makes: (Rifle, 1), needs: &[(Steel, 16), (Wood, 4), (Screws, 8), (Glass, 2), (Oil, 3)] },
@@ -156,7 +160,7 @@ fn table(usage: &str) -> &'static [Item] {
         "food" => &[CannedFish, Rations, TinCan, BrassPot, Microwave, PlasticJug, Thermos],
         "bar" => &[CannedFish, TinCan, Boombox, BrassPot, LightBulb, PistolAmmo],
         "workshop" => &[Wrench, Drill, Jerrycan, Lubricant, PropaneTank, CircuitBoard, TinCan, Tape],
-        "police" => &[PistolAmmo, PistolAmmo, RifleAmmo, MedKit, CircuitBoard, Laptop],
+        "police" => &[PistolAmmo, PistolAmmo, RifleAmmo, Grenade, MedKit, CircuitBoard, Laptop],
         "office" => &[Laptop, LightBulb, CircuitBoard, Thermos, Tape, Camera, PistolAmmo],
         "school" => &[Laptop, LightBulb, Tape, Gamepad, Thermos, RubberDuck],
         "hotel" => &[AlarmClock, AlarmClock, LightBulb, Camera, Rations, RubberDuck, Boombox],

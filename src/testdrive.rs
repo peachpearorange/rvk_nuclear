@@ -85,6 +85,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             info!("TEST scene {} at {p:.0}", a[1]);
             s.wait = 3;
         }
+        "weather" => g.sky.force(crate::weather::ALL.into_iter().find(|s| format!("{s:?}") == a[1]).expect("weather")),
         "fly" => {
             s.fly = Some(f(1));
             s.wait = 2;
@@ -97,6 +98,11 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
         }
         "hold" => keys.set(key(a[1]), true),
         "release" => keys.set(key(a[1]), false),
+        "drag" => {
+            keys.button[0] = true;
+            keys.mouse = Vec2::new(f(1), f(2));
+        }
+        "wheel" => keys.wheel = f(1),
         "click" => (keys.button[0], keys.click) = (true, true),
         "face" => {
             let n = npcs.iter().filter(|n| format!("{:?}", n.kind).starts_with(a[1])).min_by(|x, y| x.pos.distance(pl.pos).total_cmp(&y.pos.distance(pl.pos)));
@@ -165,14 +171,14 @@ fn up2(p: Vec2, y: f32) -> Vec3 {
 
 #[derive(serde::Deserialize)]
 enum KeyName {
-    KeyW, KeyA, KeyS, KeyD, KeyE, KeyR, KeyX, KeyM, KeyF, Tab, Space, ShiftLeft, Digit1, Digit2, Digit3, Escape,
+    KeyW, KeyA, KeyS, KeyD, KeyE, KeyR, KeyX, KeyM, KeyF, KeyG, KeyQ, Tab, Space, ShiftLeft, Digit1, Digit2, Digit3, Escape,
 }
 impl KeyName {
     fn code(&self) -> Key {
         use KeyName::*;
         match self {
             KeyW => Key::KeyW, KeyA => Key::KeyA, KeyS => Key::KeyS, KeyD => Key::KeyD, KeyE => Key::KeyE,
-            KeyR => Key::KeyR, KeyX => Key::KeyX, KeyM => Key::KeyM, KeyF => Key::KeyF, Tab => Key::Tab, Space => Key::Space,
+            KeyR => Key::KeyR, KeyX => Key::KeyX, KeyM => Key::KeyM, KeyF => Key::KeyF, KeyG => Key::KeyG, KeyQ => Key::KeyQ, Tab => Key::Tab, Space => Key::Space,
             ShiftLeft => Key::ShiftLeft, Digit1 => Key::Digit1, Digit2 => Key::Digit2, Digit3 => Key::Digit3, Escape => Key::Escape,
         }
     }

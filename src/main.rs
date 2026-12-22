@@ -5,6 +5,7 @@ mod buildings;
 mod city;
 mod creatures;
 mod details;
+mod effects;
 mod geo;
 mod gfx;
 mod input;
@@ -12,6 +13,7 @@ mod items;
 mod kit;
 mod landmarks;
 mod models;
+mod music;
 mod notes;
 mod npc;
 mod player;
@@ -21,6 +23,7 @@ mod sound;
 #[cfg(not(target_arch = "wasm32"))]
 mod testdrive;
 mod ui;
+mod weather;
 mod world;
 
 use crate::gfx::{Gfx, MAX_LIGHTS, Scene};
@@ -62,8 +65,10 @@ pub struct Game {
     /// Highlighted row in whichever list is open.
     pub cur: usize,
     pub target: player::Target,
+    pub map: ui::MapView,
     pub log: player::Log,
-    pub beams: Vec<player::Beam>,
+    pub fx: effects::Effects,
+    pub sky: weather::Weather,
     pub snd: sound::Sounds,
     /// Health last frame, and how red the screen is.
     pub hurt: (f32, f32),
@@ -92,7 +97,7 @@ impl Game {
         log.say("Someone lights a fire in Hallgrímskirkja every night. Follow the tower.");
         Game {
             input: default(), city, blast, cover, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), boxes: default(), found: default(),
-            mode: default(), last_mode: default(), cur: 0, target: default(), log, beams: vec![], snd: sound::Sounds::new(), hurt: (0.0, 0.0),
+            mode: default(), last_mode: default(), cur: 0, target: default(), map: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
             lamp_on: false, placed: false, ready: false, busy: false, tick: 0.0, t: 0.0, dt: 0.0,
         }
     }
@@ -110,13 +115,16 @@ impl Game {
         ui::discover(self);
         npc::spawn(self);
         npc::think(self);
+        effects::step(self); // before new ones, so a flash is seen at its brightest
         player::fight(self);
+        weather::change(self);
     }
-    fn draw(&mut self, gfx: &mut Gfx, models: &mut models::Models, atlas: &mut Atlas, scale: f32, bare: bool) {
-        let mut s = Scene { half: Vec2::from(self.city.half), ..default() };
+    fn draw(&mut self, gfx: &mut Gfx, models: &mut models::Models, atlas: &mut Atlas, bare: bool) {
+        let mut s = Scene { half: Vec2::from(self.city.half), air: self.sky.air, ..default() };
         let mut model = |n: &'static str, far: bool| models.get(gfx, n, far);
         player::camera(self, &mut s, &mut model, bare);
         npc::show(self, &mut s, &mut model);
+        effects::show(self, &mut s, model("grenade", false));
         for p in &self.chunks.props {
             let m = model(p.model, p.pos.distance(s.eye) > 12.0);
             let lie = if models::LYING.contains(&p.model) { Quat::from_rotation_x(std::f32::consts::FRAC_PI_2) } else { Quat::IDENTITY };
@@ -126,7 +134,7 @@ impl Game {
         near.sort_by(|a, b| a.at.distance_squared(s.eye).total_cmp(&b.at.distance_squared(s.eye)));
         s.lights.extend(near.into_iter().take(MAX_LIGHTS - s.lights.len()));
         let (w, h) = gfx.size();
-        let ui = if bare { vec![] } else { ui::draw(self, atlas, w, h, scale) };
+        let ui = if bare { vec![] } else { ui::draw(self, atlas, w, h) };
         gfx.render(&mut s, &ui, atlas);
     }
 }
@@ -170,7 +178,7 @@ impl App {
         let dt = self.last.elapsed().as_secs_f32();
         self.last = Instant::now();
         g.step(gfx, dt);
-        g.draw(gfx, &mut self.models, &mut self.atlas, window.scale_factor() as f32, false);
+        g.draw(gfx, &mut self.models, &mut self.atlas, false);
         g.input.end();
     }
 }
@@ -196,7 +204,7 @@ impl ApplicationHandler for App {
         let map = ui::map_image(&g.city, &g.blast, &g.cover);
         let mask = gfx::Pixels { w: g.cover.img.w, h: g.cover.img.h, rgba: g.cover.img.rgba.clone() };
         let start = async move {
-            let g = Gfx::new(Some(w.into()), size.width, size.height, &mask, &world::sky_image(), &map).await;
+            let g = Gfx::new(Some(w.into()), size.width, size.height, &mask, &map).await;
             *slot.borrow_mut() = Some(g);
         };
         #[cfg(target_arch = "wasm32")]
@@ -250,7 +258,7 @@ impl ApplicationHandler for App {
 #[cfg(not(target_arch = "wasm32"))]
 fn scripted(mut g: Game, script: &str) {
     let map = ui::map_image(&g.city, &g.blast, &g.cover);
-    let mut gfx = pollster::block_on(Gfx::new(None, 1280, 720, &g.cover.img, &world::sky_image(), &map));
+    let mut gfx = pollster::block_on(Gfx::new(None, 1280, 720, &g.cover.img, &map));
     let (mut models, mut atlas, mut script) = (models::Models::default(), Atlas::new(), testdrive::Script::new(script));
     world::setup(&mut g, &mut gfx);
     let (mut worst, mut frames, start) = (0.0f32, 0, Instant::now());
@@ -265,7 +273,7 @@ fn scripted(mut g: Game, script: &str) {
         match todo {
             testdrive::Do::Exit => break,
             testdrive::Do::Shot(path) => {
-                g.draw(&mut gfx, &mut models, &mut atlas, 1.0, script.bare);
+                g.draw(&mut gfx, &mut models, &mut atlas, script.bare);
                 let p = gfx.read();
                 let mut e = png::Encoder::new(std::fs::File::create(&path).expect("screenshot"), p.w, p.h);
                 e.set_color(png::ColorType::Rgba);

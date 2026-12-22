@@ -4,12 +4,37 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Sound {
-    Click, Shot, Rifle, Laser, Reload, Swing, Hit, Pick, Growl, Beep, Wind,
+    Click, Shot, Rifle, Laser, Reload, Swing, Hit, Clang, Boom, Thunder, Pick, Growl, Beep,
+    // these play over and over
+    Wind, Rain, Music,
 }
 
 const RATE: f32 = 22050.0;
+/// Always playing, and how loud at first.
+const LOOPS: [(Sound, f32); 3] = [(Sound::Wind, 0.2), (Sound::Rain, 0.0), (Sound::Music, 0.22)];
 fn wav(len: f32, mut f: impl FnMut(f32) -> f32) -> Vec<f32> {
     (0..(len * RATE) as u32).map(|i| f(i as f32 / RATE).clamp(-1.0, 1.0)).collect()
+}
+/// Noise that repeats without a click: the end melts into the start.
+fn seamless(len: f32, f: impl FnMut(f32) -> f32) -> Vec<f32> {
+    let mut v = wav(len + 1.0, f);
+    let (n, k) = ((len * RATE) as usize, RATE as usize);
+    for i in 0..k {
+        let t = i as f32 / k as f32;
+        v[i] = v[i] * t.sqrt() + v[n + i] * (1.0 - t).sqrt();
+    }
+    v.truncate(n);
+    v
+}
+/// Lets only pitches around `hz` through; the second argument bends it.
+fn band(hz: f32, narrow: f32) -> impl FnMut(f32, f32) -> f32 {
+    let (mut a, mut b) = (0.0f32, 0.0f32);
+    move |x, bend| {
+        let f = 2.0 * (std::f32::consts::PI * hz * bend / RATE).sin();
+        a += f * b;
+        b += f * (x - a - b / narrow);
+        b
+    }
 }
 fn synth() -> HashMap<Sound, Vec<f32>> {
     let mut r = Rng::new(3);
@@ -31,8 +56,21 @@ fn synth() -> HashMap<Sound, Vec<f32>> {
     m.insert(Sound::Pick, wav(0.09, |t| sin(t, if t < 0.04 { 660.0 } else { 990.0 }) * 0.4));
     m.insert(Sound::Growl, wav(0.9, |t| (sin(t, 62.0 + 9.0 * sin(t, 5.0)).signum() * 0.35 + lp(n(), 0.2) * 0.5) * (t * 3.4).sin().max(0.0)));
     m.insert(Sound::Beep, wav(0.3, |t| if (t * 10.0) as i32 % 2 == 0 { sin(t, 880.0) * 0.4 } else { 0.0 }));
-    // Loops seamlessly: every modulation has a whole number of cycles in 8 s.
-    m.insert(Sound::Wind, wav(8.0, |t| lp(n(), 0.035 + 0.02 * sin(t, 0.25)) * (0.9 + 0.5 * sin(t, 0.125) + 0.3 * sin(t, 0.375))));
+    // An iron bar on something hard: a knock, then the bar rings at pitches that don't agree.
+    m.insert(Sound::Clang, wav(0.5, |t| n() * (-t * 140.0).exp() * 0.8 + [(523.0, 15.0), (1370.0, 11.0), (2210.0, 17.0), (3480.0, 24.0)].iter().map(|(f, d)| sin(t, *f) * (-t * d).exp() * 0.24).sum::<f32>()));
+    m.insert(Sound::Boom, wav(1.8, |t| (lp(n(), 0.06 + 0.5 * (-t * 14.0).exp()) * 3.2 + sin(t, 52.0 - t * 12.0)) * (-t * 3.2).exp()));
+    m.insert(Sound::Thunder, wav(4.0, |t| lp(n(), 0.025) * 6.0 * (t * 9.0).min(1.0) * (-t * 0.9).exp() * (0.6 + 0.4 * sin(t, 1.7) * sin(t, 0.6))));
+    // Steady air with a thin whistle in it. Slow swells would sound like surf.
+    let mut air = band(700.0, 3.0);
+    m.insert(Sound::Wind, seamless(9.0, |t| lp(n(), 0.05) * 1.1 + air(n(), 1.0 + 0.25 * sin(t, 0.31) + 0.12 * sin(t, 0.83)) * 0.12));
+    let mut hiss = 0.0;
+    m.insert(Sound::Rain, seamless(5.0, |_| {
+        let x = n();
+        let y = x - hiss;
+        hiss += y * 0.25;
+        y * 0.16 + if n() > 0.996 { n() * 0.5 } else { 0.0 }
+    }));
+    m.insert(Sound::Music, crate::music::compose(RATE));
     m
 }
 
@@ -48,7 +86,8 @@ mod out {
         data: Arc<Vec<f32>>,
         at: f32,
         vol: f32,
-        repeat: bool,
+        /// Which one, if it plays over and over.
+        repeat: Option<Sound>,
     }
     pub struct Sounds {
         all: HashMap<Sound, Arc<Vec<f32>>>,
@@ -60,12 +99,16 @@ mod out {
         pub fn new() -> Sounds {
             let voices: Arc<Mutex<Vec<Voice>>> = Default::default();
             let mut s = Sounds { all: synth().into_iter().map(|(k, v)| (k, Arc::new(v))).collect(), _stream: open(voices.clone()), voices };
-            s.start(Sound::Wind, 0.5, true);
+            LOOPS.iter().for_each(|(l, vol)| s.start(*l, *vol, true));
             s
+        }
+        /// Loudness of something that plays over and over.
+        pub fn set(&mut self, s: Sound, vol: f32) {
+            self.voices.lock().unwrap().iter_mut().filter(|v| v.repeat == Some(s)).for_each(|v| v.vol = vol);
         }
         fn start(&mut self, s: Sound, vol: f32, repeat: bool) {
             if self._stream.is_some() {
-                self.voices.lock().unwrap().push(Voice { data: self.all[&s].clone(), at: 0.0, vol, repeat });
+                self.voices.lock().unwrap().push(Voice { data: self.all[&s].clone(), at: 0.0, vol, repeat: repeat.then_some(s) });
             }
         }
         pub fn play(&mut self, s: Sound, vol: f32) {
@@ -89,7 +132,7 @@ mod out {
                     let i = v.at as usize;
                     let Some(&a) = v.data.get(i) else {
                         v.at = 0.0;
-                        return v.repeat;
+                        return v.repeat.is_some();
                     };
                     let b = v.data.get(i + 1).copied().unwrap_or(a);
                     sum += (a + (b - a) * v.at.fract()) * v.vol;
@@ -112,10 +155,10 @@ mod out {
     use super::*;
     use web_sys::*;
 
-    pub struct Sounds(Option<(AudioContext, HashMap<Sound, AudioBuffer>)>);
+    pub struct Sounds(Option<(AudioContext, HashMap<Sound, AudioBuffer>)>, HashMap<Sound, GainNode>);
     impl Sounds {
         pub fn new() -> Sounds {
-            let s = Sounds(AudioContext::new().ok().map(|c| {
+            let mut s = Sounds(AudioContext::new().ok().map(|c| {
                 let all = synth()
                     .into_iter()
                     .filter_map(|(k, v)| {
@@ -125,11 +168,21 @@ mod out {
                     })
                     .collect();
                 (c, all)
-            }));
-            s.start(Sound::Wind, 0.5, true);
+            }), HashMap::new());
+            for (l, vol) in LOOPS {
+                if let Some(g) = s.start(l, vol, true) {
+                    s.1.insert(l, g);
+                }
+            }
             s
         }
-        fn start(&self, s: Sound, vol: f32, repeat: bool) -> Option<()> {
+        /// Loudness of something that plays over and over.
+        pub fn set(&mut self, s: Sound, vol: f32) {
+            if let Some(g) = self.1.get(&s) {
+                g.gain().set_value(vol);
+            }
+        }
+        fn start(&self, s: Sound, vol: f32, repeat: bool) -> Option<GainNode> {
             let (c, all) = self.0.as_ref()?;
             let (src, gain) = (c.create_buffer_source().ok()?, c.create_gain().ok()?);
             src.set_buffer(all.get(&s));
@@ -137,7 +190,8 @@ mod out {
             gain.gain().set_value(vol);
             src.connect_with_audio_node(&gain).ok()?;
             gain.connect_with_audio_node(&c.destination()).ok()?;
-            src.start().ok()
+            src.start().ok()?;
+            Some(gain)
         }
         pub fn play(&mut self, s: Sound, vol: f32) {
             self.start(s, vol, false);

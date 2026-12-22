@@ -103,6 +103,10 @@ impl Rigged {
 fn arc(c: Vec3, u: Vec3, v: Vec3, r: f32, from: f32, to: f32, n: usize) -> Vec<Vec3> {
     (0..=n).map(|i| from + (to - from) * i as f32 / n as f32).map(|a| c + (u * a.cos() + v * a.sin()) * r).collect()
 }
+/// Closed hoop facing +z.
+fn hoop(c: Vec3, r: f32) -> Vec<Vec3> {
+    arc(c, X, Y, r, 0.0, TAU, 14)
+}
 fn plain(_: Vec3, c: Vec3) -> Vec3 {
     c
 }
@@ -111,8 +115,6 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
     use Mat::*;
     let r = &mut Rng::new(name.len() as u64 * 31 + name.as_bytes()[0] as u64);
     match name {
-        "beam" => m.b(Glow, [0.0; 3], [0.5; 3], 0.0001, Vec3::ONE),
-
         // ------------------------------------------------------------------ weapons
         "pistol" => {
             let (slide, frame) = (v3(0.07, 0.07, 0.075), v3(0.035, 0.036, 0.04));
@@ -184,6 +186,21 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
             for i in 0..3 {
                 m.slab(Cloth, v3(-0.225 - i as f32 * 0.014, -0.043 - i as f32 * 0.004, 0.0), v3(0.0065, 0.0235, 0.0215), 0.009, rz(0.38 + 0.1 * i as f32), v3(0.3, 0.27, 0.2));
             }
+        }
+        "grenade" => {
+            // Cast iron pineapple, centred on its middle.
+            let c = v3(0.05, 0.065, 0.032);
+            m.lathe(Metal, v3(0.0, -0.032, 0.0), Y, &[[0.0, 0.0], [0.016, 0.001], [0.025, 0.012], [0.029, 0.03], [0.026, 0.048], [0.016, 0.061], [0.01, 0.063]], 16, c);
+            for i in 0..8 {
+                let d = ry(i as f32 * TAU / 8.0) * Z;
+                for (y, r) in [(-0.016, 0.0255), (-0.001, 0.0285), (0.014, 0.0255)] {
+                    m.slab(Metal, d * r + Y * y, v3(0.0085, 0.006, 0.003), 0.002, ry(i as f32 * TAU / 8.0), c * 1.1);
+                }
+            }
+            m.cyl(Steel, [0.0, 0.03, 0.0], Y, 0.0085, 0.02, STEEL);
+            m.b(Steel, [0.017, 0.049, 0.0], [0.016, 0.0012, 0.006], 0.0004, STEEL);
+            m.b(Steel, [0.033, 0.022, 0.0], [0.0012, 0.028, 0.006], 0.0004, STEEL);
+            m.pipe(Steel, &hoop(v3(0.0, 0.042, 0.024), 0.012), 0.0012, 6, STEEL);
         }
         "crowbar" => {
             let red = v3(0.3, 0.035, 0.02);
@@ -1277,7 +1294,7 @@ mod tests {
     fn creatures_face_outwards() {
         creatures::ALL.into_iter().for_each(check);
     }
-    const OBJECTS: [&str; 75] = ["beam", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
+    const OBJECTS: [&str; 75] = ["grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
     #[test]
     fn objects_face_outwards() {
         OBJECTS.into_iter().for_each(check);

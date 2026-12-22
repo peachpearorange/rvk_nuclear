@@ -1,5 +1,16 @@
 // Everything in the 3D world: static geometry, models, terrain, sky and shadows.
-struct Light { pos: vec4<f32>, color: vec4<f32> } // pos.w = range
+struct Light { pos: vec4<f32>, color: vec4<f32> } // pos.w = range, color.w = 1 for the torch
+// The weather, as in weather.rs.
+struct Air {
+    sun: vec3<f32>, light: f32,
+    fog: vec3<f32>, thick: f32,
+    dark: vec3<f32>, cover: f32,
+    pale: vec3<f32>, time: f32,
+    wind: vec3<f32>, wet: f32,
+    rainfall: vec3<f32>, rain: f32,
+    snowfall: vec3<f32>, snow: f32,
+    white: f32, flash: f32, pad: vec2<f32>,
+}
 struct Frame {
     clip: mat4x4<f32>,
     unclip: mat4x4<f32>,          // clip space to directions, for the sky
@@ -9,6 +20,8 @@ struct Frame {
     ahead: vec4<f32>,
     half: vec4<f32>,              // map half size, crater x and z
     lights: array<Light, 16>,
+    roof: mat4x4<f32>,            // straight down, onto layer 3 of the shadow map
+    air: Air,
 }
 struct Inst { m: mat4x4<f32> }    // rows 0-2 of a transform, then a tint
 
@@ -20,13 +33,10 @@ struct Inst { m: mat4x4<f32> }    // rows 0-2 of a transform, then a tint
 @group(0) @binding(5) var cols: texture_2d_array<f32>;
 @group(0) @binding(6) var nors: texture_2d_array<f32>;
 @group(0) @binding(7) var mask: texture_2d<f32>;
-@group(0) @binding(8) var sky: texture_2d<f32>;
 @group(1) @binding(0) var<storage, read> insts: array<Inst>;
 @group(2) @binding(0) var<uniform> cascade: mat4x4<f32>;
 
 const SUN = vec3(-0.6408, 0.5684, 0.5167);
-const SUN_COL = vec3(6.5, 5.15, 3.05);
-const FOG = vec3(0.243, 0.243, 0.162);
 
 struct V {
     @location(0) pos: vec3<f32>,
@@ -123,6 +133,20 @@ fn cracks(p: vec2<f32>) -> f32 {
 }
 
 // --------------------------------------------------------------- lighting
+/// How much of the sky is seen from here, 0 to 1: dark rooms, and dry ones when it rains.
+fn open_sky(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    let q = (F.roof * vec4(world + n * 0.6 + vec3(0.0, 0.25, 0.0), 1.0)).xyz;
+    let edge = max(abs(q.x), abs(q.y));
+    if edge > 1.0 { return 1.0; }
+    let uv = q.xy * vec2(0.5, -0.5) + 0.5;
+    var s = 0.0;
+    for (var i = 0; i < 12; i++) {
+        let r = sqrt((f32(i) + 0.5) / 12.0) * 0.027; // 3.5 m
+        let a = f32(i) * 2.4;
+        s += textureSampleCompareLevel(shadow_map, shadow_s, uv + vec2(cos(a), sin(a)) * r, 3, q.z);
+    }
+    return mix(s / 12.0, 1.0, smoothstep(0.85, 1.0, edge));
+}
 fn shade(world: vec3<f32>, n: vec3<f32>) -> f32 {
     let depth = dot(world - F.eye.xyz, F.ahead.xyz);
     if depth > F.splits.z { return 1.0; }
@@ -149,21 +173,21 @@ fn ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, f0: vec3<f32>) -> v
     let d = nh * nh * (a * a - 1.0) + 1.0;
     let k = a * 0.5;
     let vis = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
-    let fr = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+    let fr = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(v, h), 0.0, 1.0), 5.0);
     return fr * (a * a / (3.14159 * d * d) * vis);
 }
-fn light(world: vec3<f32>, flat_n: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, rough: f32, metal: f32) -> vec3<f32> {
+fn light(world: vec3<f32>, flat_n: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, rough: f32, metal: f32, open: f32) -> vec3<f32> {
     let v = normalize(F.eye.xyz - world);
     let f0 = mix(vec3(0.03), albedo, metal);
     let base = albedo * (1.0 - metal) / 3.14159;
     // Overcast sky above, brown bounce below.
-    let amb = mix(vec3(0.30, 0.29, 0.25), vec3(0.42, 0.50, 0.53), n.y * 0.5 + 0.5);
+    let amb = mix(vec3(0.30, 0.29, 0.25), vec3(0.42, 0.50, 0.53), n.y * 0.5 + 0.5) * F.air.light * mix(0.2, 1.0, smoothstep(0.0, 0.6, open));
     let nv = max(dot(n, v), 0.0);
     let rim = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
     var c = amb * (albedo * (1.0 - metal) + rim * mix(1.0, 0.35, rough));
     let nl = dot(n, SUN);
     if nl > 0.0 && dot(flat_n, SUN) > 0.0 {
-        c += SUN_COL * nl * shade(world, flat_n) * (base + ggx(n, v, SUN, max(rough, 0.12), f0));
+        c += F.air.sun * nl * shade(world, flat_n) * (base + ggx(n, v, SUN, max(rough, 0.12), f0));
     }
     for (var i = 0; i < i32(F.splits.w); i++) {
         let l = F.lights[i];
@@ -172,7 +196,8 @@ fn light(world: vec3<f32>, flat_n: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, r
         let q = r2 / (l.pos.w * l.pos.w);
         if q < 1.0 {
             let dir = d / sqrt(r2);
-            let w = (1.0 - q * q) * (1.0 - q * q) / max(r2, 0.04);
+            var w = (1.0 - q * q) * (1.0 - q * q) / max(r2, 0.04);
+            if l.color.w > 0.0 { w *= smoothstep(0.45, 0.92, dot(F.ahead.xyz, -dir)); }
             c += l.color.rgb * max(dot(n, dir), 0.0) * w * (base + ggx(n, v, dir, max(rough, 0.2), f0));
         }
     }
@@ -180,8 +205,8 @@ fn light(world: vec3<f32>, flat_n: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, r
 }
 // Fog, the washed-out green-brown grade, and a soft shoulder.
 fn finish(c0: vec3<f32>, world: vec3<f32>) -> vec4<f32> {
-    let d = distance(world, F.eye.xyz) * 0.0011;
-    return grade(mix(FOG, c0, exp(-d * d)));
+    let d = distance(world, F.eye.xyz) * F.air.thick;
+    return grade(mix(F.air.fog, c0, exp(-d * d)));
 }
 fn grade(c0: vec3<f32>) -> vec4<f32> {
     var c = c0 * vec3(1.02, 1.0, 0.96);
@@ -252,7 +277,17 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
         rough = 0.65;
         n = dent(n, p, next);
     }
-    return finish(light(i.world, flat_n, n, col, rough, metal), i.world);
+    let open = open_sky(i.world, flat_n);
+    if i.mat < 7u {
+        // Rain darkens what it reaches; snow settles on what faces up.
+        let out_of_doors = smoothstep(0.3, 0.6, open);
+        col *= 1.0 - 0.35 * F.air.wet * out_of_doors;
+        rough = mix(rough, 0.5, F.air.wet * out_of_doors * 0.7);
+        let s = F.air.white * out_of_doors * smoothstep(0.35, 0.7, n.y + 0.25 * blobs(i.world.xz * 1.7));
+        col = mix(col, vec3(0.62, 0.65, 0.68), s);
+        metal *= 1.0 - s;
+    }
+    return finish(light(i.world, flat_n, n, col, rough, metal, open), i.world);
 }
 
 /// Steps to the next pixel, in the world and on the model.
@@ -307,9 +342,13 @@ fn crease(p: vec3<f32>) -> f32 {
         lift -= c1 * 0.035;
     }
     let N = normalize(i.nor);
+    let open = open_sky(i.world, N);
     // Standing water in the hollows.
-    let wet = smoothstep(0.69, 0.73, blobs(p / 6.5) * 0.72 + blobs(p / 1.9) * 0.28 + (fine - 0.35) * 0.1) * (1.0 - scorch) * (0.35 + 0.65 * hard) * smoothstep(0.985, 0.998, N.y);
-    col *= 1.0 - 0.55 * wet;
+    let wet = smoothstep(0.69 - 0.2 * F.air.wet, 0.73 - 0.14 * F.air.wet, blobs(p / 6.5) * 0.72 + blobs(p / 1.9) * 0.28 + (fine - 0.35) * 0.1) * (1.0 - scorch) * (0.35 + 0.65 * hard) * smoothstep(0.985, 0.998, N.y);
+    col *= (1.0 - 0.55 * wet) * (1.0 - 0.3 * F.air.wet * open);
+    let snow = F.air.white * open * smoothstep(0.1, 0.45, F.air.white * 0.75 + (large - 0.35) * 0.9 - wet * 0.5 - hard * 0.12);
+    col = mix(col, vec3(0.62, 0.65, 0.68), snow);
+    lift *= 1.0 - 0.6 * snow;
     // Relief from the textures themselves, so light catches every stone.
     let dpx = dpdx(i.world);
     let dpy = dpdy(i.world);
@@ -318,9 +357,9 @@ fn crease(p: vec3<f32>) -> f32 {
     let det = dot(dpx, r1);
     let slope = sign(det) * (dpdx(lift) * r1 + dpdy(lift) * r2) * (1.0 - wet) * (1.0 - smoothstep(30.0, 80.0, away));
     let n = normalize(abs(det) * N - slope);
-    var o = light(i.world, N, n, col * 1.15, mix(0.95, 0.15, wet), 0.0);
+    var o = light(i.world, N, n, col * 1.15, mix(0.95, 0.15, wet * (1.0 - snow)), 0.0, open);
     let glance = pow(1.0 - clamp(dot(N, normalize(F.eye.xyz - i.world)), 0.0, 1.0), 3.0);
-    o = mix(o, vec3(0.23, 0.23, 0.19), wet * (0.1 + 0.75 * glance));
+    o = mix(o, F.air.fog * open, wet * (1.0 - snow) * (0.1 + 0.75 * glance));
     return finish(o, i.world);
 }
 
@@ -335,6 +374,104 @@ struct SkyOut { @builtin(position) clip: vec4<f32>, @location(0) far: vec4<f32> 
 }
 @fragment fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
     let d = normalize(i.far.xyz);
-    let uv = vec2(atan2(d.z, d.x) / 6.28319 + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / 3.14159);
-    return grade(textureSampleLevel(sky, smooth_s, uv, 0.0).rgb);
+    var p = d.xz / (max(d.y, 0.0) + 0.12) * 0.9 - F.air.wind.xz * F.air.time * 0.0025;
+    var n = 0.0;
+    for (var o = 1.0; o < 32.0; o *= 2.0) {
+        n += blobs(p * o + o * 17.0) * 0.5 / o;
+    }
+    let sun = max(dot(d, SUN), 0.0);
+    let blue = mix(vec3(0.30, 0.36, 0.38), vec3(0.07, 0.14, 0.24), sqrt(max(d.y, 0.0))) + F.air.sun * (pow(sun, 900.0) * 3.0 + pow(sun, 12.0) * 0.04);
+    let cloud = mix(F.air.dark, F.air.pale, clamp((n - 0.32) * 2.6, 0.0, 1.0));
+    let c = mix(blue, cloud, smoothstep(0.62, 0.9, n + F.air.cover * 0.9));
+    return grade(mix(F.air.fog, c, clamp(d.y * 4.5 - 0.1, 0.0, 1.0)) + F.air.flash * F.air.pale);
+}
+
+// ------------------------------------------------- smoke, flashes, drops, holes, rain and snow
+struct Puff {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) col: vec4<f32>,
+    @location(2) @interpolate(flat) kind: u32,
+    @location(3) world: vec3<f32>,
+    @location(4) @interpolate(flat) seed: vec2<f32>,
+}
+fn corner(i: u32) -> vec2<f32> {
+    return array(vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(1.0, 1.0))[i];
+}
+/// Quad along `axis`, turned to the eye.
+fn streak(at: vec3<f32>, axis: vec3<f32>, size: f32, uv: vec2<f32>) -> vec3<f32> {
+    return at + axis * uv.x + normalize(cross(axis, at - F.eye.xyz)) * size * uv.y;
+}
+/// Quad facing `n`.
+fn facing(at: vec3<f32>, n: vec3<f32>, size: f32, uv: vec2<f32>) -> vec3<f32> {
+    let u = normalize(cross(select(vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), abs(n.y) > 0.9), n));
+    return at + (u * uv.x + cross(n, u) * uv.y) * size;
+}
+@vertex fn vs_sprite(@builtin(vertex_index) i: u32, @location(0) pos: vec3<f32>, @location(1) size: f32, @location(2) axis: vec3<f32>, @location(3) kind: f32, @location(4) col: vec4<f32>) -> Puff {
+    var o: Puff;
+    o.uv = corner(i);
+    o.kind = u32(kind);
+    if o.kind == 1u { o.world = streak(pos, axis, size, o.uv); } else if o.kind == 3u { o.world = facing(pos, axis, size, o.uv); } else { o.world = facing(pos, normalize(F.eye.xyz - pos), size, o.uv); }
+    o.clip = F.clip * vec4(o.world, 1.0);
+    // Holes lie on a surface; keep them clear of it at any distance.
+    if o.kind == 3u { o.clip.z *= 1.004; }
+    o.col = col;
+    // Lit ones take the light of the place.
+    if o.kind == 0u || o.kind == 4u { o.col = vec4(grade(col.rgb * F.air.light * (0.12 + 1.1 * open_sky(pos, vec3(0.0)))).rgb, col.a); }
+    o.seed = axis.xy * 9.0 + pos.xz * f32(o.kind == 3u);
+    return o;
+}
+/// Drops and flakes fill a box around the eye that wraps round as you move.
+@vertex fn vs_fall(@builtin(vertex_index) i: u32, @builtin(instance_index) k: u32) -> Puff {
+    let box = vec3(26.0, 18.0, 26.0);
+    let h = vec3(hash2(vec2(f32(k), 3.0)), hash2(vec2(f32(k), 8.0)).x);
+    let wet = hash2(vec2(f32(k), 5.0)).x * (F.air.rain + F.air.snow) < F.air.rain;
+    let fallen = select(F.air.snowfall, F.air.rainfall, wet);
+    var at = F.eye.xyz + (fract(h + fallen - F.eye.xyz / box) - 0.5) * box;
+    var o: Puff;
+    o.uv = corner(i);
+    if wet {
+        o.kind = 5u;
+        o.world = streak(at, (F.air.wind + vec3(0.0, -13.0, 0.0)) * 0.022, 0.006, o.uv);
+        o.col = vec4(F.air.fog * 0.75 + 0.18, 0.34);
+    } else {
+        o.kind = 4u;
+        at += 0.25 * sin(F.air.time * 1.3 + h * 40.0);
+        o.world = facing(at, normalize(F.eye.xyz - at), 0.009 + 0.012 * h.x, o.uv);
+        o.col = vec4(0.8, 0.82, 0.84, 0.9);
+    }
+    let q = (F.roof * vec4(at, 1.0)).xyz;
+    let sky = textureSampleCompareLevel(shadow_map, shadow_s, q.xy * vec2(0.5, -0.5) + 0.5, 3, q.z);
+    o.clip = select(vec4(0.0), F.clip * vec4(o.world, 1.0), sky > 0.5 && distance(at, F.eye.xyz) > 0.7);
+    return o;
+}
+@fragment fn fs_sprite(i: Puff) -> @location(0) vec4<f32> {
+    let r = length(i.uv);
+    let c = i.col;
+    if i.kind == 1u { // streak of light
+        return vec4(c.rgb * c.a * (1.0 - i.uv.y * i.uv.y) * (1.0 - i.uv.x * i.uv.x), 0.0);
+    }
+    if i.kind == 2u { // burning gas: a hot middle and ragged tongues
+        let a = atan2(i.uv.y, i.uv.x);
+        let tongue = 0.35 + 0.65 * pow(blobs(vec2(cos(a), sin(a)) * 2.3 + i.seed), 2.0);
+        let f = clamp(1.0 - r / tongue, 0.0, 1.0);
+        return vec4((c.rgb * f + vec3(1.0, 0.9, 0.7) * f * f * f) * c.a, 0.0);
+    }
+    if i.kind == 3u { // bullet hole: a dark pit in a chipped, cracked rim
+        let a = atan2(i.uv.y, i.uv.x);
+        let rag = blobs(vec2(cos(a), sin(a)) * 3.0 + i.seed);
+        let pit = 1.0 - smoothstep(0.2, 0.32, r + rag * 0.12);
+        let rim = (1.0 - smoothstep(0.3, 0.75, r + rag * 0.5)) * 0.45;
+        return vec4(0.0, 0.0, 0.0, max(pit * 0.92, rim) * c.a);
+    }
+    if i.kind == 4u { // drop
+        let a = c.a * (1.0 - smoothstep(0.75, 1.0, r));
+        return vec4(c.rgb * a, a);
+    }
+    if i.kind == 5u { // rain
+        let a = c.a * (1.0 - abs(i.uv.y)) * (1.0 - i.uv.x * i.uv.x);
+        return vec4(c.rgb * a, a);
+    }
+    let a = c.a * clamp((1.0 - r) * 1.6, 0.0, 1.0) * smoothstep(0.15, 0.65, blobs(i.uv * 2.2 + i.seed) + 0.35 * (1.0 - r));
+    return vec4(c.rgb * a, a);
 }

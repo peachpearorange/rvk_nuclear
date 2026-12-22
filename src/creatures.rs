@@ -198,7 +198,7 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
         chest: rx(hunch * 0.7 + breath * 0.015),
         head: rx(-hunch * 0.8) * ry((t * 0.43).sin() * 0.22),
         hand: [0, 1].map(|i| side(v3(f.shoulder.x + arm * 0.12, f.shoulder.y - arm * 0.965 - sink, f.shoulder.z + arm * (0.08 + hunch * 0.9)), i)),
-        elbow: [v3(0.5, 0.0, -1.0), v3(-0.5, 0.0, -1.0)],
+        elbow: [v3(0.25, 0.0, -1.0), v3(-0.25, 0.0, -1.0)],
         palm: [Quat::IDENTITY; 2],
         foot: [0, 1].map(|i| side(f.ankle + v3(leg * 0.03, 0.0, if i == 0 { leg * 0.05 } else { -leg * 0.05 }), i)),
         toe: [0.0; 2],
@@ -223,7 +223,8 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
                 if run && !beast {
                     p.hand[i] = side(v3(f.shoulder.x + 0.04, f.shoulder.y - arm * 0.6 + swing.max(0.0) * 0.12, f.shoulder.z + arm * (0.15 + swing * 0.42)), i);
                 } else if run {
-                    // Reaching for you.
+                    // Reaching for you, elbows hanging.
+                    p.elbow[i] = side(v3(0.3, -1.0, -0.1), i);
                     p.hand[i] = side(v3(f.shoulder.x * 0.85, f.shoulder.y - arm * (0.32 - swing * 0.08), f.shoulder.z + arm * (0.78 + swing * 0.12)), i);
                 } else {
                     p.hand[i] += v3(0.0, swing.abs() * 0.02, swing * arm * 0.26);
@@ -231,9 +232,11 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
             }
             let lean = if run { 0.22 } else { 0.05 };
             p.hips += v3((ph[0]).cos() * -0.018, (ph[0] * 2.0).cos() * leg * 0.02 - leg * if run { 0.07 } else { 0.03 }, 0.0);
-            p.turn = rx(lean + hunch * 0.3) * ry(ph[0].sin() * -0.13);
-            p.chest = ry(ph[0].sin() * 0.26) * rx(hunch * 0.6 + lean * 0.4);
-            p.head = ry(ph[0].sin() * -0.13) * rx(-hunch * 0.8 - lean);
+            // Hands that hold something keep the chest still.
+            let twist = ph[0].sin() * if matches!(kind, Raider | Robot) { 0.03 } else if run && beast { 0.07 } else { 0.13 };
+            p.turn = rx(lean + hunch * 0.3) * ry(-twist);
+            p.chest = ry(twist * 2.0) * rx(hunch * 0.6 + lean * 0.4);
+            p.head = ry(-twist) * rx(-hunch * 0.8 - lean);
         }
         Act::Die => {
             // Knees give, then onto the back.
@@ -278,7 +281,7 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
             p.held = a.lerp(b, k) + v3(0.0, p.hips.y, 0.0);
             p.aim = (ry(0.75) * rx(0.42)).slerp(Quat::IDENTITY, k);
             p.hand = [p.held + p.aim * v3(0.0, -0.05, 0.24), p.held + p.aim * v3(0.0, -0.09, -0.06)];
-            p.elbow = [v3(0.6, -1.0, 0.0), v3(-1.0, -0.6, -0.2)];
+            p.elbow = [v3(0.35, -1.0, 0.0), v3(-0.5, -1.0, -0.4)];
             if k > 0.0 {
                 p.chest = ry(0.35 * k) * p.chest;
                 p.head = p.head * ry(-0.35 * k) * rz(-0.12 * k);
@@ -305,7 +308,7 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
             p.chest = Quat::IDENTITY;
             p.head = ry((t * 0.8).sin() * 0.5 * (1.0 - k));
         }
-        Survivor(_) => {
+        Survivor(_) if act == Act::Idle => {
             // Everyone stands their own way.
             match kind {
                 Survivor(Who::Sigrun) => p.hand = [v3(0.09, 1.02, 0.17), v3(-0.02, 1.06, 0.19)],
@@ -338,37 +341,37 @@ fn face(f: Face) -> Clay {
     let h = f.heavy;
     c.k = 0.03;
     c.ball([0.0, 0.045, -0.012], [0.074, 0.08, 0.094]);
-    c.ball([0.0, 0.04, 0.03], [0.058, 0.05, 0.053]);
-    c.ball([0.0, -0.032, 0.028], [0.054 + h * 0.004, 0.068, 0.054]);
+    c.ball([0.0, 0.04, 0.03], [0.06, 0.05, 0.053]);
+    c.ball([0.0, -0.032, 0.028], [0.054 + h * 0.005, 0.068, 0.054]);
     c.cap([0.0, -0.06, -0.012], [0.0, -0.2, -0.03], 0.05 + h * 0.005, 0.06 + h * 0.006).k(0.03);
     for s in [-1.0, 1.0] {
-        c.cap([s * (0.05 + h * 0.006), -0.045, 0.002], [s * 0.02, -0.09, 0.062], 0.017, 0.015).k(0.025);
-        c.ball([s * 0.043, -0.024, 0.054], [0.022, 0.015, 0.02]).k(0.02);
+        // Jaw, then cheekbone, then the flesh between them.
+        c.cap([s * (0.05 + h * 0.007), -0.045, 0.002], [s * (0.016 + h * 0.004), -0.092, 0.06], 0.018, 0.0145).k(0.03);
+        c.ball([s * 0.043, -0.021, 0.05], [0.022, 0.016, 0.022]).k(0.03);
+        c.ball([s * 0.029, -0.046, 0.05], [0.024, 0.032, 0.028]).k(0.03);
         if f.old > 0.5 {
-            c.ball([s * 0.047, -0.052, 0.052], [0.009, 0.016, 0.012]).cut().k(0.03);
+            // Folds from the nose to the corners of the mouth.
+            c.cap([s * 0.021, -0.033, 0.094], [s * 0.032, -0.062, 0.087], 0.0022, 0.0028).cut().k(0.008);
         }
-        c.cap([s * 0.046, 0.017, 0.066], [s * 0.012, 0.0155, 0.082], 0.0085 + h * 0.002, 0.009 + h * 0.002).k(0.014);
-        c.ball([s * 0.031, -0.001, 0.094], [0.019, 0.0125, 0.018]).cut().k(0.012);
+        c.cap([s * 0.047, 0.018, 0.066], [s * 0.014, 0.0185, 0.081], 0.0075 + h * 0.0025, 0.008 + h * 0.002).k(0.018);
+        c.ball([s * 0.031, -0.001, 0.0955], [0.0185, 0.0125, 0.019]).cut().k(0.007);
         // Ears.
         c.ball([s * 0.077, -0.006, -0.012], [0.008, 0.031, 0.019]).k(0.008);
         c.ball([s * 0.086, -0.004, -0.008], [0.007, 0.019, 0.011]).cut().k(0.006);
     }
-    c.ball([0.0, -0.093, 0.068], [0.021 + h * 0.005, 0.016, 0.016]).k(0.02);
+    c.ball([0.0, -0.095, 0.066], [0.019 + h * 0.006, 0.015, 0.0165]).k(0.022);
     let n = f.nose;
-    c.cap([0.0, 0.008, 0.083], [0.0, -0.03, 0.1 + n * 0.006], 0.0075, 0.0105 + n * 0.002).k(0.013);
+    c.cap([0.0, 0.008, 0.083], [0.0, -0.03, 0.1 + n * 0.006], 0.0068 + n * 0.001, 0.009 + n * 0.003).k(0.012);
     for s in [-1.0, 1.0] {
-        c.ball([s * 0.0115, -0.035, 0.092], [0.0075, 0.007, 0.0095]).k(0.008);
+        c.ball([s * (0.0098 + n * 0.0015), -0.0345, 0.092], [0.0062 + n * 0.001, 0.0062, 0.0092]).k(0.007);
+        c.ball([s * 0.0062, -0.0412, 0.1005], [0.0028, 0.0026, 0.004]).cut().k(0.003).col(f.skin * 0.3);
     }
     c.ball([0.0, -0.06, 0.066], [0.031, 0.022, 0.025]).k(0.02);
-    let lip = f.skin * v3(0.86, 0.62, 0.6);
+    let lip = f.skin * v3(0.88, 0.62, 0.6);
     for s in [-1.0, 1.0] {
-        c.cap([s * 0.021, -0.0595, 0.083], [0.0, -0.0555, 0.0935], 0.0035, 0.0055).k(0.006).col(lip);
-        c.cap([s * 0.019, -0.0635, 0.083], [0.0, -0.067, 0.0915], 0.0035, 0.0062).k(0.006).col(lip);
-        // Lids.
-        c.cap([s * 0.0465, 0.0, 0.077], [s * 0.031, 0.0062, 0.0868], 0.0036, 0.004).k(0.005);
-        c.cap([s * 0.031, 0.0062, 0.0868], [s * 0.0165, 0.0, 0.083], 0.004, 0.0034).k(0.005);
-        c.cap([s * 0.0465, -0.002, 0.077], [s * 0.031, -0.0078, 0.085], 0.0036, 0.0038).k(0.006);
-        c.cap([s * 0.031, -0.0078, 0.085], [s * 0.0165, -0.002, 0.0815], 0.0038, 0.0034).k(0.006);
+        // A bow above, one full curve below.
+        c.cap([s * 0.0225, -0.0608, 0.0835], [s * 0.005, -0.0562, 0.0935], 0.0022, 0.0042).k(0.005).col(lip);
+        c.cap([s * 0.0205, -0.0628, 0.0835], [0.0, -0.0672, 0.0925], 0.0022, 0.0056).k(0.005).col(lip);
     }
     c
 }
@@ -394,13 +397,19 @@ fn skin_paint(at: Vec3, f: f32, old: f32, stubble: f32) -> impl Fn(Vec3, Vec3) -
             // Ruddy nose and cheeks.
             let red = (1.0 - q.distance(v3(0.0, -0.03, 0.1)) / 0.045).max(0.0) + (1.0 - v3(q.x.abs(), q.y, q.z).distance(v3(0.04, -0.03, 0.07)) / 0.03).max(0.0) * 0.6;
             c *= v3(1.0 + 0.1 * red, 1.0 - 0.14 * red, 1.0 - 0.16 * red);
-            if q.x.abs() < 0.024 && (q.y + 0.0613).abs() < 0.0022 {
-                c *= 0.35;
+            // Between the lips, and the brows.
+            let x = q.x.abs();
+            if x < 0.026 {
+                c *= 1.0 - 0.62 * (1.0 - (q.y + 0.0614 + 0.05 * x * (x / 0.024).powi(2)).abs() / 0.0034).max(0.0) * (1.0 - (x / 0.026).powi(4));
             }
-            let brow = (q.y - 0.0205 + (q.x.abs() - 0.03).abs() * 0.12).abs();
-            if (0.013..0.048).contains(&q.x.abs()) && brow < 0.004 {
-                c *= v3(0.5, 0.45, 0.4);
+            let along = (x - 0.012) / 0.038;
+            if (0.0..1.0).contains(&along) {
+                let y = 0.0195 + 0.0065 * (along * 2.3).sin();
+                let thick = 0.0042 * (1.0 - along * 0.65);
+                c = c.lerp(c * v3(0.3, 0.24, 0.2), (1.35 - (q.y - y).abs() / thick).clamp(0.0, 0.85) * (0.65 + 0.35 * noise3(q * v3(900.0, 250.0, 200.0))));
             }
+            // Tired eyes.
+            c *= 1.0 - (0.16 + 0.12 * old) * (1.0 - v3(x, q.y, 0.0).distance(v3(0.03, -0.006, 0.0)) / 0.021).clamp(0.0, 1.0);
             // Crow's feet and forehead.
             c *= 1.0 - old * 0.3 * (0.5 + 0.5 * (q.y * 700.0).sin()) * ((q.y > 0.035) as u8 as f32 * 0.7 + (q.x.abs() > 0.05) as u8 as f32 * 0.5);
         }
@@ -410,14 +419,37 @@ fn skin_paint(at: Vec3, f: f32, old: f32, stubble: f32) -> impl Fn(Vec3, Vec3) -
         c
     }
 }
-fn eyes(m: &mut Rigged, at: Vec3, f: f32, white: Vec3, iris: Vec3) {
+fn eyes(m: &mut Rigged, at: Vec3, f: f32, white: Vec3, iris: Vec3, lid: Vec3) {
     for s in [-1.0, 1.0] {
         let o = at + v3(s * 0.031, -0.001, 0.074) * f;
         let r = 0.0126 * f;
         let ring = |a: f32| [r * a.sin(), r * a.cos()];
         for (a, b, c) in [(0.0001, 0.21, Vec3::splat(0.004)), (0.21, 0.52, iris * 0.7), (0.52, 1.7, white)] {
             let prof: Vec<[f32; 2]> = (0..=4).map(|i| ring(b + (a - b) * i as f32 / 4.0)).collect();
-            m.lathe(Mat::Gloss, o, v3(s * 0.05, 0.0, 1.0), &prof, 12, c);
+            m.lathe(Mat::Gloss, o, v3(s * 0.05, 0.0, 1.0), &prof, 14, c);
+        }
+        // Lids: two shells over the ball, dark along the lashes.
+        for (top, line) in [(true, 0.40f32), (false, -0.34)] {
+            const N: usize = 10;
+            let k = m.geo.v.len() as u32;
+            m.geo.mat = Mat::Skin;
+            for i in 0..=N {
+                let a = (i as f32 / N as f32 - 0.5) * 2.5;
+                // Higher towards the nose above, lower towards the ear below.
+                let edge = line * (1.0 - (a / 1.25).powi(2)).max(0.0).powf(0.7) * (1.0 - 0.12 * a * s * if top { 1.0 } else { -1.0 }) - 0.04;
+                for j in 0..4 {
+                    let e = edge + (if top { 1.25 } else { -1.25 } - edge) * [0.0, 0.1, 0.45, 1.0][j];
+                    let n = v3(a.sin() * e.cos(), e.sin(), a.cos() * e.cos());
+                    let r = r * [1.02, 1.12, 1.13, 1.06][j];
+                    m.geo.vert(o + n * r, n, Vec3::X, Vec2::ZERO, lid * [if top { 0.12 } else { 0.5 }, 0.8, 0.9, 0.85][j]);
+                }
+            }
+            for i in 0..N as u32 {
+                for j in 0..3 {
+                    let q = k + i * 4 + j;
+                    m.geo.idx.extend(if top { [q, q + 4, q + 1, q + 1, q + 4, q + 5] } else { [q, q + 1, q + 4, q + 1, q + 5, q + 4] });
+                }
+            }
         }
     }
     m.bind(HEAD);
@@ -531,8 +563,8 @@ const PALE: Vec3 = v3(0.52, 0.34, 0.25);
 /// Everything except clothes: head, neck, eyes, hands.
 fn person(m: &mut Rigged, f: Face, stubble: f32, curl: f32, gloves: Option<Vec3>) -> Vec3 {
     let at = v3(0.0, 1.652, 0.008);
-    face(f).placed(1.0, at, HEAD).mesh(m, 0.0048, Mat::Skin, &skin_paint(at, 1.0, f.old, stubble));
-    eyes(m, at, 1.0, v3(0.3, 0.27, 0.24), f.eye);
+    face(f).placed(1.0, at, HEAD).mesh(m, 0.0032, Mat::Skin, &skin_paint(at, 1.0, f.old, stubble));
+    eyes(m, at, 1.0, v3(0.42, 0.39, 0.36), f.eye, f.skin);
     let mut c = Clay::new(gloves.unwrap_or(f.skin * 0.92));
     c.bend = 0.03;
     for i in 0..2 {
@@ -669,10 +701,11 @@ fn una(detail: f32) -> [Rigged; 2] {
     let red = v3(0.24, 0.085, 0.03);
     let mut h = Clay::new(red);
     hair(&mut h);
+    // Cut to the jaw, over the ears.
     for s in [-1.0, 1.0] {
-        h.cap([s * 0.072, 0.03, 0.0], [s * 0.078, -0.12, 0.012], 0.022, 0.014).k(0.02);
+        h.cap([s * 0.068, 0.04, -0.005], [s * 0.074, -0.075, 0.0], 0.028, 0.026).s(0.75, 1.0, 1.5).k(0.025);
     }
-    h.cap([0.0, 0.03, -0.09], [0.0, -0.14, -0.07], 0.045, 0.05);
+    h.cap([0.0, 0.03, -0.075], [0.0, -0.085, -0.06], 0.055, 0.052).k(0.03);
     h.placed(1.0, at, HEAD).mesh(&mut m, 0.006, Mat::Cloth, &|p, c| c * (0.55 + 0.9 * noise3(p * v3(160.0, 16.0, 160.0))));
     for s in [-1.0, 1.0] {
         for y in [1.36, 1.24, 1.1] {
@@ -1054,7 +1087,7 @@ fn corpse_head(m: &mut Rigged, at: Vec3, f: f32, skin: Vec3) {
     }
     m.bind(HEAD);
     // Blind eyes that still find you.
-    eyes(m, at + v3(0.0, -0.002, -0.004) * f, f, v3(0.55, 0.52, 0.36), v3(0.6, 0.62, 0.5));
+    eyes(m, at + v3(0.0, -0.002, -0.004) * f, f, v3(0.55, 0.52, 0.36), v3(0.6, 0.62, 0.5), v3(0.1, 0.09, 0.07));
     let mut h = Clay::new(v3(0.06, 0.05, 0.04));
     h.k = 0.008;
     for i in 0..26 {
@@ -1089,7 +1122,7 @@ fn ember(detail: f32) -> [Rigged; 2] {
         let c = c * (0.6 + 0.8 * noise3(q * 48.0));
         if bars { c.lerp(ash, 0.8) } else { c }
     });
-    eyes(&mut m, at, 1.0, v3(0.5, 0.36, 0.25), f.eye);
+    eyes(&mut m, at, 1.0, v3(0.5, 0.36, 0.25), f.eye, f.skin);
     let soot = v3(0.05, 0.036, 0.03);
     let edge = v3(0.36, 0.1, 0.02);
     let mut c = Clay::new(soot);

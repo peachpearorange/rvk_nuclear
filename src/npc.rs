@@ -85,7 +85,7 @@ impl Kind {
         match self {
             Kind::Raider => {
                 b.add(Item::PistolAmmo, 5 + (r.u() % 8) as u32);
-                for (i, p) in [(Item::MedKit, 0.3), (Item::Rations, 0.4), (Item::RifleAmmo, 0.25), (Item::ArmourPlate, 0.12), (Item::Tape, 0.3)] {
+                for (i, p) in [(Item::MedKit, 0.3), (Item::Rations, 0.4), (Item::RifleAmmo, 0.25), (Item::ArmourPlate, 0.12), (Item::Tape, 0.3), (Item::Grenade, 0.25)] {
                     if r.chance(p) {
                         b.add(i, 1 + (i == Item::RifleAmmo) as u32 * 3);
                     }
@@ -323,7 +323,7 @@ pub fn spawn(g: &mut Game) {
 
 pub fn think(g: &mut Game) {
     let dt = g.dt;
-    let Game { npcs, pl, city, solids, beams, snd, t: now, mode, .. } = g;
+    let Game { npcs, pl, city, solids, fx, snd, t: now, mode, .. } = g;
     let now = *now;
     // Menus pause the world, as in Fallout.
     if *mode != Mode::Play {
@@ -374,7 +374,8 @@ pub fn think(g: &mut Game) {
                     let hit = sees && fastrand(seed) < 0.75 - flat / st.shoots * 0.4;
                     let miss = if hit { Vec3::ZERO } else { Vec3::new(fastrand(seed + 1.0) - 0.5, fastrand(seed + 2.0) * 0.8, fastrand(seed + 3.0) - 0.5) * 2.2 };
                     let gun = mouth - Vec3::Y * 0.2 + up(to.xz().normalize_or_zero() * 0.6, 0.0);
-                    beam(beams, gun, eye - Vec3::Y * 0.35 + miss, n.kind == Kind::Robot);
+                    let end = eye - Vec3::Y * 0.35 + miss;
+                    if n.kind == Kind::Robot { fx.laser(gun, end) } else { fx.shot(gun, (end - gun).normalize_or(Vec3::Z), end, 1.3) }
                     if hit {
                         pl.hurt(st.damage);
                     }

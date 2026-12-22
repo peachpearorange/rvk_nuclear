@@ -3,7 +3,7 @@ use crate::Game;
 use crate::blast::Blast;
 use crate::city::*;
 use crate::gfx::Pixels;
-use crate::input::Key;
+use crate::input::{Input, Key};
 use crate::items::*;
 use crate::notes::NOTES;
 use crate::player::*;
@@ -16,7 +16,6 @@ use std::collections::{BTreeSet, HashMap};
 
 const GREEN: [u8; 4] = [26, 255, 128, 255];
 const DIM: [u8; 4] = [26, 255, 128, 64];
-const MAP_H: f32 = 560.0;
 
 // ------------------------------------------------------------------------------ drawing
 
@@ -154,7 +153,7 @@ fn wrap(s: &str, n: usize) -> String {
 
 /// Top-down map drawn from the same data as the world.
 pub fn map_image(city: &City, blast: &Blast, cover: &Cover) -> Pixels {
-    let (h, half) = (900u32, Vec2::from(city.half));
+    let (h, half) = (1800u32, Vec2::from(city.half));
     let w = (h as f32 * half.x / half.y) as u32;
     let mut d = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
@@ -175,6 +174,45 @@ pub fn map_image(city: &City, blast: &Blast, cover: &Cover) -> Pixels {
         }
     }
     Pixels { w, h, rgba: d }
+}
+
+/// The part of the map on screen, and the pointer over it.
+#[derive(Default, Clone, Copy)]
+pub struct MapView {
+    /// Place in the middle.
+    at: Vec2,
+    /// 1 shows the whole height of the city.
+    zoom: f32,
+    /// From the middle of the screen, in screen heights.
+    pointer: Vec2,
+}
+impl MapView {
+    /// Metres to one screen height.
+    fn span(&self, half: Vec2) -> f32 {
+        2.0 * half.y / self.zoom
+    }
+    fn steer(&mut self, keys: &Input, dt: f32, half: Vec2, me: Vec2) {
+        let key = |a: Key, b: Key| (keys.pressed(a) || keys.pressed(b)) as i32 as f32;
+        let go = Vec2::new(key(Key::KeyD, Key::ArrowRight) - key(Key::KeyA, Key::ArrowLeft), key(Key::KeyS, Key::ArrowDown) - key(Key::KeyW, Key::ArrowUp));
+        self.at += go * self.span(half) * 0.7 * dt;
+        let moved = keys.mouse / 800.0;
+        if keys.button[0] {
+            self.at -= moved * self.span(half);
+        }
+        self.pointer = (self.pointer + moved).clamp(Vec2::new(-0.9, -0.5), Vec2::new(0.9, 0.5));
+        if keys.wheel != 0.0 {
+            // What is under the pointer stays there.
+            let old = self.span(half);
+            self.zoom = (self.zoom * 1.25f32.powf(keys.wheel.clamp(-3.0, 3.0))).clamp(1.0, 14.0);
+            self.at += self.pointer * (old - self.span(half));
+        }
+        if keys.just_pressed(Key::Space) {
+            (self.at, self.zoom, self.pointer) = (me, self.zoom.max(5.0), Vec2::ZERO);
+        }
+        // No further than a little past the edge.
+        let far = (half - 0.4 * self.span(half)).max(Vec2::ZERO);
+        self.at = self.at.clamp(-far, far);
+    }
 }
 
 /// Notice named places, and put the quest item out once someone has asked for it.
@@ -205,11 +243,11 @@ fn rows(mode: Mode, pl: &Player, boxes: &HashMap<u64, Bag>, quest: Quest) -> Vec
                     Use::Weapon(w) => format!("DMG {:.0}{}", w.damage, if pl.weapon == *i { "  [EQUIPPED]" } else { "" }),
                     Use::Aid(h, r) if r < 0.0 => format!("{r:.0} RADS{}", if h > 0.0 { format!("  +{h:.0} HP") } else { String::new() }),
                     Use::Aid(h, r) => format!("+{h:.0} HP{}", if r > 0.0 { format!("  +{r:.0} RADS") } else { String::new() }),
-                    Use::Junk(p) => p.iter().map(|(i, n)| format!("{} {n}", i.def().name)).collect::<Vec<_>>().join(", "),
+                    Use::Thrown(d) => format!("DMG {d:.0}  [G] THROW"),
                     _ if *i == Item::ArmourPlate => "-12% damage taken (up to 3)".into(),
                     _ => String::new(),
                 };
-                format!("{:<30}{:>6.1}  {info}", count(i, n), d.weight * *n as f32)
+                format!("{:<28}{:>5.1}  {info}", count(i, n), d.weight * *n as f32)
             })
             .collect(),
         Mode::Loot(id) => boxes.get(&id).map(|b| b.0.iter().map(|(i, n)| count(i, n)).collect()).unwrap_or_default(),
@@ -226,7 +264,7 @@ fn rows(mode: Mode, pl: &Player, boxes: &HashMap<u64, Bag>, quest: Quest) -> Vec
 
 /// Keys and clicks for whichever menu is open.
 pub fn menus(g: &mut Game) {
-    let Game { input: keys, mode, cur, pl, boxes, quest, log, snd, last_mode: last, .. } = g;
+    let Game { input: keys, mode, cur, pl, boxes, quest, log, snd, last_mode: last, map, city, dt, .. } = g;
     if keys.just_pressed(Key::Tab) || keys.just_pressed(Key::Escape) && *mode != Mode::Play {
         *mode = if *mode == Mode::Play && pl.dead == 0.0 { Mode::Items } else { Mode::Play };
         *cur = 0;
@@ -236,13 +274,19 @@ pub fn menus(g: &mut Game) {
     if keys.just_pressed(Key::KeyM) && matches!(*mode, Mode::Play | Mode::Items | Mode::Map) {
         *mode = if *mode == Mode::Map { Mode::Play } else { Mode::Map };
     }
-    if matches!(*mode, Mode::Items | Mode::Map) && (keys.just_pressed(Key::KeyA) || keys.just_pressed(Key::KeyD)) {
+    if matches!(*mode, Mode::Items | Mode::Map) && keys.just_pressed(Key::KeyQ) {
         *mode = if *mode == Mode::Items { Mode::Map } else { Mode::Items };
     }
     // A menu opened this frame must not also react to the key that opened it.
     if *last != *mode {
         *last = *mode;
         *cur = 0;
+        *map = MapView { at: pl.pos.xz(), zoom: map.zoom.max(1.0), ..*map };
+        map.steer(keys, 0.0, Vec2::from(city.half), pl.pos.xz());
+        return;
+    }
+    if *mode == Mode::Map {
+        map.steer(keys, *dt, Vec2::from(city.half), pl.pos.xz());
         return;
     }
     if *mode == Mode::Play {
@@ -374,9 +418,9 @@ fn compass(pl: &Player, city: &City, found: &BTreeSet<String>, quest: Option<&st
 }
 
 /// Everything on the glass. Returns triangles for the renderer.
-pub fn draw(g: &mut Game, atlas: &mut Atlas, w: u32, h: u32, scale: f32) -> Vec<UiVert> {
-    // Shrink on small windows, so the menus always fit.
-    let k = scale * (h as f32 / scale / 710.0).min(w as f32 / scale / 960.0).min(1.0);
+pub fn draw(g: &mut Game, atlas: &mut Atlas, w: u32, h: u32) -> Vec<UiVert> {
+    // Everything grows and shrinks with the window.
+    let k = (h as f32 / 760.0).min(w as f32 / 1060.0);
     let mut u = Ui { a: atlas, v: vec![], k, w: w as f32 / k, h: h as f32 / k };
     if g.mode == Mode::Play { hud(g, &mut u) } else { panel(g, &mut u) }
     u.v
@@ -388,26 +432,29 @@ fn hud(g: &Game, u: &mut Ui) {
     if g.hurt.1 > 0.0 {
         u.rect(0.0, 0.0, w, h, [150, 0, 0, (g.hurt.1 * 255.0) as u8]);
     }
-    for (x, v) in [(40.0, pl.hp), (w - 270.0, pl.ap)] {
-        u.rect(x, h - 48.0, 230.0, 12.0, DIM);
-        u.rect(x + 2.0, h - 46.0, 226.0 * v.clamp(0.0, 100.0) / 100.0, 8.0, GREEN);
+    for (x, v) in [(40.0, pl.hp), (w - 290.0, pl.ap)] {
+        u.rect(x, h - 50.0, 250.0, 13.0, DIM);
+        u.rect(x + 2.0, h - 48.0, 246.0 * v.clamp(0.0, 100.0) / 100.0, 9.0, GREEN);
     }
     let rate = if pl.rad_rate > 0.05 { format!("  +{:.1}/s", pl.rad_rate) } else { String::new() };
-    u.text(40.0, h - 72.0, 17.0, 0.0, &format!("HP {:.0}/{:.0}   RADS {:.0}{rate}", pl.hp.max(0.0), pl.max_hp(), pl.rads));
-    u.text(40.0, h - 94.0, 17.0, 0.0, &compass(pl, &g.city, &g.found, g.quest.marker(&pl.bag)));
+    u.text(40.0, h - 78.0, 20.0, 0.0, &format!("HP {:.0}/{:.0}   RADS {:.0}{rate}", pl.hp.max(0.0), pl.max_hp(), pl.rads));
+    u.text(40.0, h - 104.0, 20.0, 0.0, &compass(pl, &g.city, &g.found, g.quest.marker(&pl.bag)));
     let ammo = match pl.weapon.weapon().and_then(|w| w.ammo) {
         Some(_) if pl.reload > 0.0 => "RELOADING".into(),
         Some(a) => format!("{} / {}", pl.clip.get(&pl.weapon).copied().unwrap_or(0), pl.bag.count(a)),
         None => String::new(),
     };
-    u.text(w - 40.0, h - 80.0, 22.0, 1.0, &ammo);
-    let n = (460.0 / u.cell(17.0)) as usize;
+    u.text(w - 40.0, h - 84.0, 26.0, 1.0, &ammo);
+    if pl.bag.count(Item::Grenade) > 0 {
+        u.text(w - 40.0, h - 110.0, 20.0, 1.0, &format!("GRENADES {}", pl.bag.count(Item::Grenade)));
+    }
+    let n = (520.0 / u.cell(20.0)) as usize;
     let log = g.log.0.iter().map(|l| wrap(&l.0, n)).collect::<Vec<_>>().join("\n");
-    u.text(40.0, 32.0, 17.0, 0.0, &log);
-    u.text(w - 40.0, 32.0, 16.0, 1.0, g.quest.objective(&pl.bag));
-    u.text(w / 2.0, h * 0.58, 20.0, 0.5, &g.target.prompt);
+    u.text(40.0, 32.0, 20.0, 0.0, &log);
+    u.text(w - 40.0, 32.0, 19.0, 1.0, g.quest.objective(&pl.bag));
+    u.text(w / 2.0, h * 0.58, 23.0, 0.5, &g.target.prompt);
     if pl.dead > 0.0 {
-        u.text(w / 2.0, h * 0.42, 34.0, 0.5, "YOU ARE DEAD");
+        u.text(w / 2.0, h * 0.42, 40.0, 0.5, "YOU ARE DEAD");
     } else {
         u.rect(w / 2.0 - 2.5, h / 2.0 - 2.5, 5.0, 5.0, GREEN);
     }
@@ -417,9 +464,19 @@ fn panel(g: &Game, u: &mut Ui) {
     let (pl, mode, quest) = (&g.pl, g.mode, g.quest);
     let (sw, sh) = (u.w, u.h);
     u.rect(0.0, 0.0, sw, sh, [0, 8, 4, 255]);
-    let (w, h) = (940.0, 690.0);
-    let (x, y) = ((sw - w) / 2.0, (sh - h) / 2.0);
-    for (a, b, c, d) in [(x, y, w, 2.0), (x, y + h - 2.0, w, 2.0), (x, y, 2.0, h), (x + w - 2.0, y, 2.0, h)] {
+    if mode == Mode::Map {
+        map_page(g, u);
+    }
+    // A frame round nearly the whole screen, with a bar above and below.
+    let (x, y, w, h) = (14.0, 14.0, sw - 28.0, sh - 28.0);
+    let (head, foot) = (54.0, 44.0);
+    if mode == Mode::Map {
+        u.rect(0.0, 0.0, sw, y + head, [0, 8, 4, 255]);
+        u.rect(0.0, y + h - foot, sw, foot + y, [0, 8, 4, 255]);
+        u.rect(0.0, 0.0, x, sh, [0, 8, 4, 255]);
+        u.rect(x + w, 0.0, x, sh, [0, 8, 4, 255]);
+    }
+    for (a, b, c, d) in [(x, y, w, 2.0), (x, y + h - 2.0, w, 2.0), (x, y, 2.0, h), (x + w - 2.0, y, 2.0, h), (x, y + head, w, 2.0), (x, y + h - foot, w, 2.0)] {
         u.rect(a, b, c, d, GREEN);
     }
     let (x, w) = (x + 26.0, w - 52.0);
@@ -432,47 +489,73 @@ fn panel(g: &Game, u: &mut Ui) {
         Mode::Note(n) => NOTES[n].title.into(),
         Mode::Play => String::new(),
     };
-    u.text(x, y + 26.0, 24.0, 0.0, &title);
+    u.text(x, y + 14.0, 26.0, 0.0, &title);
     let help = match mode {
-        Mode::Items => "W/S or wheel: select   E: use/equip   X: discard   A/D: page   TAB: close",
-        Mode::Map => "A/D: page   TAB: close",
+        Mode::Items => "W/S or wheel: select   E: use/equip   X: discard   Q: map   TAB: close",
+        Mode::Map => "Drag or WASD: move   Wheel: zoom   SPACE: find me   Q: items   TAB: close",
         Mode::Craft => "W/S or wheel: select   E: make   TAB: close",
         Mode::Loot(_) => "W/S or wheel: select   E: take   R: take all   TAB: close",
         Mode::Note(_) => "E: put it back",
         Mode::Talk(..) => "W/S or wheel: select   E: say   TAB: leave",
         Mode::Play => "",
     };
-    u.text(x, y + h - 45.0, 16.0, 0.0, help);
-    let top = y + 66.0;
+    u.text(x, y + h - 32.0, 18.0, 0.0, help);
     if mode == Mode::Map {
-        let half = Vec2::from(g.city.half);
-        let mw = MAP_H * half.x / half.y;
-        let mx = (sw - mw) / 2.0;
-        let k = u.k;
-        u.quad(mx * k, top * k, mw * k, MAP_H * k, [0.0, 0.0, 1.0, 1.0], GREEN, 2);
-        let at = |p: Vec2| Vec2::new(mx, top) + (p + half) / (2.0 * half) * Vec2::new(mw, MAP_H);
-        for n in &g.found {
-            let p = at(g.city.place(n));
-            u.text(p.x - 4.0, p.y - 8.0, 13.0, 0.0, &format!("+ {n}"));
-        }
-        if let Some(n) = quest.marker(&pl.bag) {
-            let p = at(g.city.place(n));
-            u.rect(p.x - 4.5, p.y - 4.5, 9.0, 9.0, [255, 77, 51, 255]);
-        }
-        let p = at(pl.pos.xz());
-        u.rect(p.x - 5.0, p.y - 5.0, 10.0, 10.0, [255, 204, 51, 255]);
         return;
     }
+    let top = y + head + 20.0;
+    let size = 24.0;
+    // What the chosen item breaks down into, in a column of its own.
+    let chosen = match mode {
+        Mode::Items => pl.bag.0.keys().nth(g.cur).copied(),
+        Mode::Loot(id) => g.boxes.get(&id).and_then(|b| b.0.keys().nth(g.cur).copied()),
+        _ => None,
+    };
+    let side = if matches!(mode, Mode::Items | Mode::Loot(_)) { 330.0 } else { 0.0 };
+    if let Some(Use::Junk(parts)) = chosen.map(|i| i.def().usage) {
+        let sx = x + w - side + 14.0;
+        u.rect(sx - 20.0, y + head, 2.0, h - head - foot, DIM);
+        let t = format!("{}\n\nBREAKS DOWN INTO\n{}", wrap(&chosen.unwrap().def().name.to_uppercase(), (side / u.cell(size)) as usize), parts.iter().map(|(i, n)| format!("  {n} {}", i.def().name)).collect::<Vec<_>>().join("\n"));
+        u.text(sx, top, size, 0.0, &t);
+    }
+    let show = ((h - head - foot - 30.0) / (size * 1.2)) as usize;
+    let n = ((w - side) / u.cell(size)) as usize;
     let list = rows(mode, pl, &g.boxes, quest);
-    const SHOW: usize = 24;
-    let from = g.cur.saturating_sub(SHOW - 4).min(list.len().saturating_sub(SHOW));
-    let list = list.iter().enumerate().skip(from).take(SHOW).map(|(i, r)| format!("{} {r}", if i == g.cur { ">" } else { " " })).collect::<Vec<_>>().join("\n");
+    let from = g.cur.saturating_sub(show - 4).min(list.len().saturating_sub(show));
+    let list = list.iter().enumerate().skip(from).take(show).map(|(i, r)| format!("{} {r}", if i == g.cur { ">" } else { " " })).collect::<Vec<_>>().join("\n");
     let body = match mode {
         Mode::Talk(w, n) => format!("{}\n\n{list}", line(w, n, quest, &pl.bag).0),
         Mode::Note(n) => NOTES[n].body.into(),
         Mode::Loot(_) if list.is_empty() => "Empty.".into(),
         _ => list,
     };
-    let n = (w / u.cell(18.0)) as usize;
-    u.text(x, top, 18.0, 0.0, &wrap(&body, n));
+    u.text(x, top, size, 0.0, &wrap(&body, n));
+}
+
+fn map_page(g: &Game, u: &mut Ui) {
+    let (m, half) = (g.map, Vec2::from(g.city.half));
+    let mid = Vec2::new(u.w, u.h) / 2.0;
+    let k = u.h / m.span(half);
+    let at = |p: Vec2| mid + (p - m.at) * k;
+    let (a, b) = (at(-half) * u.k, at(half) * u.k);
+    u.quad(a.x, a.y, b.x - a.x, b.y - a.y, [0.0, 0.0, 1.0, 1.0], GREEN, 2);
+    for n in &g.found {
+        let p = at(g.city.place(n));
+        u.rect(p.x - 4.0, p.y - 4.0, 8.0, 8.0, GREEN);
+        u.text(p.x + 9.0, p.y - 10.0, 18.0, 0.0, n);
+    }
+    if let Some(n) = g.quest.marker(&g.pl.bag) {
+        let p = at(g.city.place(n));
+        u.rect(p.x - 6.0, p.y - 6.0, 12.0, 12.0, [255, 77, 51, 255]);
+    }
+    // You, and a few dots the way you face.
+    let p = at(g.pl.pos.xz());
+    u.rect(p.x - 6.0, p.y - 6.0, 12.0, 12.0, [255, 204, 51, 255]);
+    for i in 1..4 {
+        let q = p - Vec2::new(g.pl.yaw.sin(), g.pl.yaw.cos()) * (6.0 + 6.0 * i as f32);
+        u.rect(q.x - 2.0, q.y - 2.0, 4.0, 4.0, [255, 204, 51, 255]);
+    }
+    let p = mid + m.pointer * u.h;
+    u.rect(p.x - 9.0, p.y - 1.0, 18.0, 2.0, GREEN);
+    u.rect(p.x - 1.0, p.y - 9.0, 2.0, 18.0, GREEN);
 }

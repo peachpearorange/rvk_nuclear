@@ -2,12 +2,17 @@
 use crate::geo::*;
 use crate::prelude::*;
 use crate::ui::{Atlas, UiVert};
+use crate::weather::Air;
 use wgpu::util::DeviceExt;
 use wgpu::*;
 
 const SHADOW: u32 = 2048;
 const SPLITS: [f32; 3] = [14.0, 45.0, 130.0];
 pub const MAX_LIGHTS: usize = 16;
+/// Half the width of the map of roofs, metres.
+const ROOF: f32 = 64.0;
+/// Raindrops and snowflakes around the camera, at the most.
+const FALL: f32 = 7000.0;
 const DEPTH: TextureFormat = TextureFormat::Depth32Float;
 
 /// Index ranges end at: closed, two-sided, then the same again for things too small to cast shadows.
@@ -43,6 +48,20 @@ pub struct Light {
     /// Colour times strength, in the shader's units: sunlight is about 6.
     pub color: Vec3,
     pub range: f32,
+    /// Shines only where the camera points.
+    pub torch: bool,
+}
+/// Smoke, sparks, flashes, drops and bullet holes.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Sprite {
+    pub pos: Vec3,
+    pub size: f32,
+    /// Half the length of a streak, or the way a hole faces.
+    pub axis: Vec3,
+    /// As in `fs_sprite`: 0 smoke, 1 streak, 2 flash, 3 hole, 4 drop.
+    pub kind: f32,
+    pub color: Vec4,
 }
 pub struct Item {
     model: usize,
@@ -50,6 +69,8 @@ pub struct Item {
     bones: u32,
     centre: Vec3,
     radius: f32,
+    /// Casts a shadow but isn't seen itself.
+    pub ghost: bool,
 }
 /// What to draw this frame.
 #[derive(Default)]
@@ -64,11 +85,13 @@ pub struct Scene {
     pub props: Vec<(usize, Mat4)>,
     pub items: Vec<Item>,
     pub mats: Vec<Mat4>,
+    pub sprites: Vec<Sprite>,
+    pub air: Air,
 }
 impl Scene {
     /// Draw a model with one matrix per bone.
     pub fn add(&mut self, model: usize, at: Vec3, reach: f32, bones: &[Mat4], tint: Vec3) {
-        self.items.push(Item { model, first: self.mats.len() as u32, bones: bones.len() as u32, centre: at, radius: reach });
+        self.items.push(Item { model, first: self.mats.len() as u32, bones: bones.len() as u32, centre: at, radius: reach, ghost: false });
         self.mats.extend(bones.iter().map(|m| {
             let mut t = m.transpose();
             t.w_axis = tint.extend(1.0);
@@ -88,6 +111,8 @@ struct FrameData {
     ahead: Vec4,
     half: Vec4,
     lights: [[Vec4; 2]; MAX_LIGHTS],
+    roof: Mat4,
+    air: Air,
 }
 
 struct Pipes {
@@ -97,6 +122,8 @@ struct Pipes {
     model: RenderPipeline,
     model_open: RenderPipeline,
     sky: RenderPipeline,
+    sprite: RenderPipeline,
+    fall: RenderPipeline,
     shadow_world: RenderPipeline,
     shadow_model: RenderPipeline,
     ui: RenderPipeline,
@@ -131,6 +158,9 @@ pub struct Gfx {
     ui_size: Buffer,
     font: Texture,
     ui_verts: Buffer,
+    sprites: Buffer,
+    /// Where the map of roofs was last drawn; None when something was built since.
+    roof_at: Option<Vec3>,
     statics: Vec<Option<Static>>,
     models: Vec<Model>,
 }
@@ -140,7 +170,7 @@ impl Gfx {
         (self.config.width, self.config.height)
     }
     /// Pass no window to draw off screen.
-    pub async fn new(window: Option<SurfaceTarget<'static>>, w: u32, h: u32, mask: &Pixels, sky: &Pixels, map: &Pixels) -> Gfx {
+    pub async fn new(window: Option<SurfaceTarget<'static>>, w: u32, h: u32, mask: &Pixels, map: &Pixels) -> Gfx {
         let instance = Instance::new(&InstanceDescriptor { backends: Backends::PRIMARY, ..Default::default() });
         let surface = window.map(|w| instance.create_surface(w).expect("surface"));
         let adapter = instance.request_adapter(&RequestAdapterOptions { power_preference: PowerPreference::HighPerformance, compatible_surface: surface.as_ref(), ..Default::default() }).await.expect("no graphics card found");
@@ -164,7 +194,6 @@ impl Gfx {
         let cols = texture(&device, &queue, &cols, TextureFormat::Rgba8UnormSrgb, true);
         let nors = texture(&device, &queue, &nors, TextureFormat::Rgba8Unorm, true);
         let mask = texture(&device, &queue, std::slice::from_ref(mask), TextureFormat::Rgba8Unorm, false);
-        let sky = texture(&device, &queue, std::slice::from_ref(sky), TextureFormat::Rgba8UnormSrgb, false);
         let map = texture(&device, &queue, std::slice::from_ref(map), TextureFormat::Rgba8Unorm, false);
         let array = |t: &Texture| t.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() });
         let flat = |t: &Texture| t.create_view(&Default::default());
@@ -172,8 +201,8 @@ impl Gfx {
         let tile = device.create_sampler(&SamplerDescriptor { address_mode_u: AddressMode::Repeat, address_mode_v: AddressMode::Repeat, mag_filter: lin, min_filter: lin, mipmap_filter: lin, anisotropy_clamp: 8, ..Default::default() });
         let smooth = device.create_sampler(&SamplerDescriptor { address_mode_u: AddressMode::Repeat, mag_filter: lin, min_filter: lin, ..Default::default() });
         let compare = device.create_sampler(&SamplerDescriptor { mag_filter: lin, min_filter: lin, compare: Some(CompareFunction::LessEqual), ..Default::default() });
-        let shadow = device.create_texture(&TextureDescriptor { label: None, size: Extent3d { width: SHADOW, height: SHADOW, depth_or_array_layers: 3 }, mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format: DEPTH, usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING, view_formats: &[] });
-        let shadow_layers = (0..3).map(|i| shadow.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2), base_array_layer: i, array_layer_count: Some(1), ..Default::default() })).collect();
+        let shadow = device.create_texture(&TextureDescriptor { label: None, size: Extent3d { width: SHADOW, height: SHADOW, depth_or_array_layers: 4 }, mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format: DEPTH, usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING, view_formats: &[] });
+        let shadow_layers = (0..4).map(|i| shadow.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2), base_array_layer: i, array_layer_count: Some(1), ..Default::default() })).collect();
 
         // ---- bindings
         let entry = |binding, visibility, ty| BindGroupLayoutEntry { binding, visibility, ty, count: None };
@@ -186,21 +215,20 @@ impl Gfx {
         let filt = SamplerBindingType::Filtering;
         let frame_layout = layout(&[
             entry(0, both, uniform(false)),
-            entry(1, fs, tex(d2a, TextureSampleType::Depth)),
-            entry(2, fs, samp(SamplerBindingType::Comparison)),
+            entry(1, both, tex(d2a, TextureSampleType::Depth)),
+            entry(2, both, samp(SamplerBindingType::Comparison)),
             entry(3, fs, samp(filt)),
             entry(4, fs, samp(filt)),
             entry(5, fs, tex(d2a, fl)),
             entry(6, fs, tex(d2a, fl)),
             entry(7, fs, tex(d2, fl)),
-            entry(8, fs, tex(d2, fl)),
         ]);
         let insts_layout = layout(&[entry(0, vs, BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None })]);
         let cascade_layout = layout(&[entry(0, vs, uniform(true))]);
         let ui_layout = layout(&[entry(0, vs, uniform(false)), entry(1, fs, samp(filt)), entry(2, fs, tex(d2, fl)), entry(3, fs, tex(d2, fl))]);
         let buf = |size, usage| device.create_buffer(&BufferDescriptor { label: None, size, usage: usage | BufferUsages::COPY_DST, mapped_at_creation: false });
         let frame = buf(size_of::<FrameData>() as u64, BufferUsages::UNIFORM);
-        let cascades = buf(3 * 256, BufferUsages::UNIFORM);
+        let cascades = buf(4 * 256, BufferUsages::UNIFORM);
         let ui_size = buf(16, BufferUsages::UNIFORM);
         let bind = |layout: &BindGroupLayout, r: &[BindingResource]| device.create_bind_group(&BindGroupDescriptor { label: None, layout, entries: &r.iter().enumerate().map(|(i, r)| BindGroupEntry { binding: i as u32, resource: r.clone() }).collect::<Vec<_>>() });
         use BindingResource::{Sampler as S, TextureView as T};
@@ -215,7 +243,6 @@ impl Gfx {
                 T(&array(&cols)),
                 T(&array(&nors)),
                 T(&flat(&mask)),
-                T(&flat(&sky)),
             ],
         );
         let cascade_bind = bind(&cascade_layout, &[BindingResource::Buffer(BufferBinding { buffer: &cascades, offset: 0, size: std::num::NonZeroU64::new(64) })]);
@@ -235,7 +262,10 @@ impl Gfx {
         let empty_bind = bind(&empty, &[]);
         let shadow_layout = pl(&[&empty, &insts_layout, &cascade_layout]);
         let ui_pl = pl(&[&ui_layout]);
+        let sprite = VertexBufferLayout { array_stride: size_of::<Sprite>() as u64, step_mode: VertexStepMode::Instance, attributes: &vertex_attr_array![0 => Float32x3, 1 => Float32, 2 => Float32x3, 3 => Float32, 4 => Float32x4] };
         let make = |v: &str, f: &str, buffers: &[VertexBufferLayout], cull: bool, depth: bool| {
+            // Sprites are laid over what is there, or added to it.
+            let blend = (f == "fs_sprite").then_some(BlendState::PREMULTIPLIED_ALPHA_BLENDING);
             device.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some(v),
                 layout: Some(&main_layout),
@@ -244,7 +274,7 @@ impl Gfx {
                 // Depth runs from 1 at the eye to 0 far away, which keeps distant walls from flickering.
                 depth_stencil: Some(DepthStencilState { format: DEPTH, depth_write_enabled: depth, depth_compare: if depth { CompareFunction::Greater } else { CompareFunction::GreaterEqual }, stencil: Default::default(), bias: Default::default() }),
                 multisample: MultisampleState { count: samples, ..Default::default() },
-                fragment: Some(FragmentState { module: &shader, entry_point: Some(f), compilation_options: Default::default(), targets: &[Some(format.into())] }),
+                fragment: Some(FragmentState { module: &shader, entry_point: Some(f), compilation_options: Default::default(), targets: &[Some(ColorTargetState { format, blend, write_mask: ColorWrites::ALL })] }),
                 multiview: None,
                 cache: None,
             })
@@ -270,6 +300,8 @@ impl Gfx {
             model: make("vs_model", "fs_world", &m1, true, true),
             model_open: make("vs_model", "fs_world", &m1, false, true),
             sky: make("vs_sky", "fs_sky", &[], false, false),
+            sprite: make("vs_sprite", "fs_sprite", &[sprite], false, false),
+            fall: make("vs_fall", "fs_sprite", &[], false, false),
             shadow_world: make_shadow("vs_shadow_world", w1),
             shadow_model: make_shadow("vs_shadow_model", &m1),
             ui: device.create_render_pipeline(&RenderPipelineDescriptor {
@@ -285,8 +317,9 @@ impl Gfx {
             }),
         };
         let ui_verts = buf(4096 * size_of::<UiVert>() as u64, BufferUsages::VERTEX);
+        let sprites = buf(512 * size_of::<Sprite>() as u64, BufferUsages::VERTEX);
         let (colour, depth) = targets(&device, &config, samples);
-        let mut g = Gfx { device, queue, surface, config, samples, colour, depth, offscreen: None, pipes, frame, frame_bind, insts, insts_bind, insts_layout, shadow_layers, cascades, cascade_bind, empty_bind, ui_bind, ui_size, font, ui_verts, statics: vec![], models: vec![] };
+        let mut g = Gfx { device, queue, surface, config, samples, colour, depth, offscreen: None, pipes, frame, frame_bind, insts, insts_bind, insts_layout, shadow_layers, cascades, cascade_bind, empty_bind, ui_bind, ui_size, font, ui_verts, sprites, roof_at: None, statics: vec![], models: vec![] };
         g.resize(w, h);
         g
     }
@@ -319,6 +352,7 @@ impl Gfx {
     /// Upload world geometry: closed and two-sided surfaces, then those that cast no shadow. Returns a handle.
     pub fn add_static(&mut self, parts: [&Geo; 4], ground: bool, shadow: bool) -> usize {
         let s = Some(Static { b: self.buffers(parts), ground, shown: true, shadow });
+        self.roof_at = None;
         match self.statics.iter().position(|s| s.is_none()) {
             Some(i) => {
                 self.statics[i] = s;
@@ -335,6 +369,7 @@ impl Gfx {
     }
     pub fn show_static(&mut self, i: usize, shown: bool) {
         self.statics[i].as_mut().unwrap().shown = shown;
+        self.roof_at = None;
     }
     /// Closed parts and two-sided parts of one model.
     pub fn add_model(&mut self, parts: &[Rigged; 2]) -> usize {
@@ -372,13 +407,17 @@ impl Gfx {
         });
         let mut lights = [[Vec4::ZERO; 2]; MAX_LIGHTS];
         for (o, l) in lights.iter_mut().zip(&s.lights) {
-            *o = [l.at.extend(l.range), l.color.extend(0.0)];
+            *o = [l.at.extend(l.range), l.color.extend(l.torch as u32 as f32)];
         }
         let ahead = s.turn * Vec3::NEG_Z;
-        let data = FrameData { clip, unclip: far_dir, shadow, splits: Vec3::from(SPLITS).extend(s.lights.len().min(MAX_LIGHTS) as f32), eye: s.eye.extend(0.0), ahead: ahead.extend(0.0), half: s.half.extend(0.0).extend(0.0), lights };
+        // Seen from straight above, in steps so it is seldom drawn anew.
+        let above = (s.eye / 8.0).round() * 8.0;
+        let roof = Mat4::orthographic_rh(-ROOF, ROOF, -ROOF, ROOF, 0.0, 200.0) * Mat4::look_to_rh(above + Vec3::Y * 120.0, Vec3::NEG_Y, Vec3::NEG_Z);
+        let roof_old = self.roof_at.replace(above) == Some(above);
+        let data = FrameData { roof, air: s.air, clip, unclip: far_dir, shadow, splits: Vec3::from(SPLITS).extend(s.lights.len().min(MAX_LIGHTS) as f32), eye: s.eye.extend(0.0), ahead: ahead.extend(0.0), half: s.half.extend(0.0).extend(0.0), lights };
         self.queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&data));
-        let mut c = [0u8; 3 * 256];
-        for (i, m) in shadow.iter().enumerate() {
+        let mut c = [0u8; 4 * 256];
+        for (i, m) in shadow.iter().chain([&roof]).enumerate() {
             c[i * 256..i * 256 + 64].copy_from_slice(bytemuck::bytes_of(m));
         }
         self.queue.write_buffer(&self.cascades, 0, &c);
@@ -387,9 +426,9 @@ impl Gfx {
         let mut mats = s.mats.clone();
         let mut order: Vec<&Item> = s.items.iter().collect();
         order.sort_by_key(|i| i.model);
-        let mut plan = |planes: &[Vec4], tiny: f32| -> Vec<(usize, u32, u32)> {
+        let mut plan = |planes: &[Vec4], tiny: f32, ghosts: bool| -> Vec<(usize, u32, u32)> {
             let mut runs: Vec<(usize, u32, u32)> = vec![];
-            for i in order.iter().filter(|i| i.radius > tiny && seen(planes, i.centre, i.radius)) {
+            for i in order.iter().filter(|i| i.radius > tiny && (ghosts || !i.ghost) && seen(planes, i.centre, i.radius)) {
                 if i.bones > 1 {
                     runs.push((i.model, i.first, 1));
                     continue;
@@ -404,15 +443,21 @@ impl Gfx {
             runs
         };
         let view_planes = planes(&clip, true);
-        let main_runs = plan(&view_planes, 0.0);
-        let shadow_planes = shadow.map(|m| planes(&m, false));
-        let shadow_runs = [plan(&shadow_planes[0], 0.0), plan(&shadow_planes[1], 0.25), plan(&shadow_planes[2], 0.7)];
+        let main_runs = plan(&view_planes, 0.0, false);
+        let shadow_planes = [shadow[0], shadow[1], shadow[2], roof].map(|m| planes(&m, false));
+        let shadow_runs = [plan(&shadow_planes[0], 0.0, true), plan(&shadow_planes[1], 0.25, true), plan(&shadow_planes[2], 0.7, true)];
         let bytes: &[u8] = bytemuck::cast_slice(&mats);
         if bytes.len() as u64 > self.insts.size() {
             self.insts = self.device.create_buffer(&BufferDescriptor { label: None, size: bytes.len() as u64 * 3 / 2 / 64 * 64, usage: BufferUsages::STORAGE | BufferUsages::COPY_DST, mapped_at_creation: false });
             self.insts_bind = self.device.create_bind_group(&BindGroupDescriptor { label: None, layout: &self.insts_layout, entries: &[BindGroupEntry { binding: 0, resource: self.insts.as_entire_binding() }] });
         }
         self.queue.write_buffer(&self.insts, 0, bytes);
+
+        let sb: &[u8] = bytemuck::cast_slice(&s.sprites);
+        if sb.len() as u64 > self.sprites.size() {
+            self.sprites = self.device.create_buffer(&BufferDescriptor { label: None, size: sb.len() as u64 * 2, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false });
+        }
+        self.queue.write_buffer(&self.sprites, 0, sb);
 
         // ---- UI
         for (x, y, w, h, px) in atlas.fresh.drain(..) {
@@ -439,6 +484,9 @@ impl Gfx {
         let target = shown.as_ref().map_or_else(|| self.offscreen.as_ref().unwrap(), |t| &t.texture).create_view(&Default::default());
         let mut enc = self.device.create_command_encoder(&Default::default());
         for (k, layer) in self.shadow_layers.iter().enumerate() {
+            if k == 3 && roof_old {
+                continue;
+            }
             let mut p = enc.begin_render_pass(&RenderPassDescriptor { depth_stencil_attachment: Some(RenderPassDepthStencilAttachment { view: layer, depth_ops: Some(Operations { load: LoadOp::Clear(1.0), store: StoreOp::Store }), stencil_ops: None }), ..Default::default() });
             p.set_bind_group(0, &self.empty_bind, &[]);
             p.set_bind_group(1, &self.insts_bind, &[]);
@@ -449,7 +497,7 @@ impl Gfx {
                 p.draw_indexed(0..s.b.ends[1], 0, 0..1);
             }
             p.set_pipeline(&self.pipes.shadow_model);
-            for &(m, first, n) in &shadow_runs[k] {
+            for &(m, first, n) in shadow_runs.get(k).into_iter().flatten() {
                 let m = &self.models[m];
                 m.b.set(&mut p);
                 p.set_vertex_buffer(1, m.bones.slice(..));
@@ -493,6 +541,11 @@ impl Gfx {
             }
             p.set_pipeline(&self.pipes.sky);
             p.draw(0..3, 0..1);
+            p.set_pipeline(&self.pipes.fall);
+            p.draw(0..6, 0..(FALL * (s.air.rain + s.air.snow).min(1.0)) as u32);
+            p.set_pipeline(&self.pipes.sprite);
+            p.set_vertex_buffer(0, self.sprites.slice(..));
+            p.draw(0..6, 0..s.sprites.len() as u32);
         }
         {
             let mut p = enc.begin_render_pass(&RenderPassDescriptor { color_attachments: &[Some(RenderPassColorAttachment { view: &target, depth_slice: None, resolve_target: None, ops: Operations { load: LoadOp::Load, store: StoreOp::Store } })], ..Default::default() });

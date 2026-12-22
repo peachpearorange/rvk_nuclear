@@ -36,16 +36,32 @@ pub struct Player {
     pub reload: f32,
     pub safe: Vec3,
     pub dead: f32,
+    /// How far the last shot has thrown the gun up, radians.
+    pub kick: f32,
+    /// Metres a second over the ground.
+    pub speed: f32,
+    /// Half a turn for every step taken.
+    stride: f32,
+    /// Knees giving when you jump and land: height and speed.
+    knees: Vec2,
 }
 impl Player {
     pub fn max_hp(&self) -> f32 {
         100.0 - self.rads / 10.0
     }
     pub fn eye(&self) -> Vec3 {
-        self.pos + Vec3::Y * EYE
+        let b = self.bob();
+        self.pos + Vec3::new(self.yaw.cos() * b.x, EYE + b.y + self.knees.x, -self.yaw.sin() * b.x)
+    }
+    /// The head swings aside with every step and dips with every other: more, the faster you go.
+    fn bob(&self) -> Vec2 {
+        Vec2::new(self.stride.sin() * 0.7, (self.stride * 2.0).cos()) * 0.045 * (self.speed / 6.8).powi(2)
     }
     pub fn look(&self) -> Vec3 {
-        Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0) * Vec3::NEG_Z
+        self.turn() * Vec3::NEG_Z
+    }
+    pub fn turn(&self) -> Quat {
+        Quat::from_euler(EulerRot::YXZ, self.yaw, (self.pitch + self.kick).min(1.55), 0.0)
     }
     pub fn hurt(&mut self, dmg: f32) {
         self.hp -= dmg * (1.0 - 0.12 * self.bag.count(Item::ArmourPlate).min(3) as f32);
@@ -56,12 +72,12 @@ impl Player {
     let p = b.centre + Vec2::new(4.0, 34.0);
     let pos = up(p, city.ground(p) + 0.1);
     let mut bag = Bag::default();
-    for (i, n) in [(Item::Crowbar, 1), (Item::Pistol, 1), (Item::PistolAmmo, 24), (Item::MedKit, 1), (Item::RadFlush, 1)] {
+    for (i, n) in [(Item::Crowbar, 1), (Item::Pistol, 1), (Item::PistolAmmo, 24), (Item::Grenade, 2), (Item::MedKit, 1), (Item::RadFlush, 1)] {
         bag.add(i, n);
     }
         Player {
             pos, vy: 0.0, grounded: true, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, bag,
-            weapon: Item::Pistol, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, safe: pos, dead: 0.0,
+            weapon: Item::Pistol, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO,
         }
     }
 }
@@ -101,19 +117,6 @@ impl Log {
         if self.0.len() > 6 {
             self.0.remove(0);
         }
-    }
-}
-
-/// Path of a bullet or laser, shown for a moment.
-pub struct Beam {
-    a: Vec3,
-    b: Vec3,
-    laser: bool,
-    left: f32,
-}
-pub fn beam(beams: &mut Vec<Beam>, a: Vec3, b: Vec3, laser: bool) {
-    if a.distance(b) > 0.5 {
-        beams.push(Beam { a, b, laser, left: 0.07 });
     }
 }
 
@@ -158,14 +161,19 @@ pub fn walk(g: &mut Game) {
         run = keys.pressed(Key::ShiftLeft) && dir != Vec2::ZERO && pl.ap > 1.0;
         if keys.just_pressed(Key::Space) && pl.grounded {
             pl.vy = 4.8;
+            pl.knees.y = -0.7;
             pl.grounded = false;
         }
     }
     let wet = city.water(pl.pos.xz()).is_some_and(|w| pl.pos.y < w - 0.6);
     let speed = if run { 6.8 } else { 4.2 } * if wet { 0.5 } else { 1.0 } * if pl.bag.weight() > CARRY { 0.45 } else { 1.0 };
+    // Slower uphill.
+    let dir = dir.normalize_or_zero();
+    let rise = if pl.grounded { ((solids.floor(city, pl.pos.xz() + dir * 0.5, pl.pos.y + 0.6) - pl.pos.y) / 0.5).clamp(0.0, 1.0) } else { 0.0 };
+    let speed = speed / (1.0 + 1.3 * rise);
     pl.ap = (pl.ap + if run { -11.0 } else { 14.0 } * dt).clamp(0.0, 100.0);
     let was = pl.pos.y;
-    let mut p = slide(city, solids, pl.pos, dir.normalize_or_zero() * speed * dt, RADIUS, HEIGHT);
+    let mut p = slide(city, solids, pl.pos, dir * speed * dt, RADIUS, HEIGHT);
     // Stay on the map.
     let edge = Vec2::from(city.half) - 25.0;
     (p.x, p.z) = (p.x.clamp(-edge.x, edge.x), p.z.clamp(-edge.y, edge.y));
@@ -188,6 +196,9 @@ pub fn walk(g: &mut Game) {
             let v = -pl.vy - 11.0;
             pl.hurt(v * v * 2.0);
         }
+        if !pl.grounded {
+            pl.knees.y += pl.vy.max(-9.0) * 0.3;
+        }
         y = floor;
         pl.vy = 0.0;
         pl.grounded = true;
@@ -195,6 +206,13 @@ pub fn walk(g: &mut Game) {
         pl.grounded = false;
     }
     p.y = y;
+    let gone = if pl.grounded { p.xz().distance(pl.pos.xz()) } else { 0.0 };
+    pl.speed += (gone / dt.max(1e-4) - pl.speed) * (dt * 10.0).min(1.0);
+    pl.stride += gone / if run { 2.1 } else { 1.5 } * std::f32::consts::PI;
+    for _ in 0..4 {
+        pl.knees.y -= (pl.knees.x * 170.0 + pl.knees.y * 20.0) * dt / 4.0;
+        pl.knees.x += pl.knees.y * dt / 4.0;
+    }
     pl.pos = p;
 }
 
@@ -212,8 +230,11 @@ pub fn rads_at(pos: Vec3, city: &City, blast: &Blast, solids: &Solids) -> f32 {
 
 pub fn radiation(g: &mut Game) {
     let dt = g.dt;
-    let Game { pl, city, blast, solids, chunks, snd, tick, mode, t, .. } = g;
-    let mut r = rads_at(pl.pos, &city, blast, solids);
+    let Game { pl, city, blast, solids, chunks, snd, tick, mode, t, sky, .. } = g;
+    let mut r = rads_at(pl.pos, city, blast, solids);
+    if solids.ceiling(pl.pos.xz(), pl.pos.y + 1.5) > pl.pos.y + 12.0 {
+        r += sky.rads();
+    }
     for p in &chunks.props {
         if p.kind == PropKind::RadBarrel {
             r += 7.0 * (1.0 - p.pos.distance(pl.pos) / 4.5).max(0.0);
@@ -362,7 +383,11 @@ pub fn interact(g: &mut Game) {
 
 pub fn fight(g: &mut Game) {
     let dt = g.dt;
-    let Game { pl, mode, input: keys, npcs, city, solids, beams, log, snd, t, busy, .. } = g;
+    let Game { pl, mode, input: keys, npcs, city, solids, fx, log, snd, t, busy, lamp_on, .. } = g;
+    if keys.just_pressed(Key::KeyF) && *mode == Mode::Play {
+        *lamp_on = !*lamp_on;
+    }
+    pl.kick *= (-dt * 9.0).exp();
     pl.cooldown = (pl.cooldown - dt).max(0.0);
     // The click that closes a menu or grabs the mouse must not fire.
     let playing = *mode == Mode::Play && pl.dead == 0.0;
@@ -379,6 +404,11 @@ pub fn fight(g: &mut Game) {
             pl.weapon = w;
             pl.reload = 0.0;
         }
+    }
+    if keys.just_pressed(Key::KeyG) && pl.cooldown == 0.0 && pl.bag.take(Item::Grenade, 1) {
+        fx.throw(pl.eye() + pl.look() * 0.4, pl.look() * 14.0 + Vec3::Y * 2.5);
+        snd.play(Sound::Swing, 0.4);
+        pl.cooldown = 0.7;
     }
     let item = pl.weapon;
     let w = item.weapon().unwrap();
@@ -426,14 +456,29 @@ pub fn fight(g: &mut Game) {
             hit = Some((n.id, head));
         }
     }
+    let at = o + d * reach;
+    if hit.is_none() && reach < w.range {
+        // Only the hole needs to know which way the wall faces.
+        let n = solids.normal(city, o, d, reach);
+        fx.strike(at, n.unwrap_or(-d), w.ammo.is_some() && n.is_some());
+        if w.ammo.is_none() {
+            snd.play(Sound::Clang, 0.5);
+        }
+    }
     if w.ammo.is_some() {
-        let q = Quat::from_euler(EulerRot::YXZ, pl.yaw, pl.pitch, 0.0);
-        beam(beams, o + q * Vec3::new(0.18, -0.14, -0.6), o + d * reach, false);
+        let big = if item == Item::Rifle { 1.6 } else { 1.0 };
+        let muzzle = if item == Item::Rifle { Vec3::new(0.17, -0.13, -1.0) } else { Vec3::new(0.17, -0.11, -0.6) };
+        fx.shot(o + pl.turn() * muzzle, pl.look(), at, big);
+        pl.kick += if item == Item::Rifle { 0.09 } else { 0.035 };
     }
     for n in npcs.iter_mut() {
         if let Some((id, head)) = hit && n.id == id {
             n.hurt(w.damage * if head { 2.0 } else { 1.0 });
             snd.play(Sound::Hit, 0.6);
+            if n.kind == Kind::Robot && w.ammo.is_none() {
+                snd.play(Sound::Clang, 0.4);
+            }
+            fx.wound(n.kind, at, d);
             if n.hp <= 0.0 {
                 log.say(format!("{} killed.", n.kind.name()));
             }
@@ -447,40 +492,39 @@ pub fn fight(g: &mut Game) {
 
 /// Point the camera and draw what the player holds.
 pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, bool) -> usize, bare: bool) {
-    let Game { pl, input, mode, beams, lamp_on, dt, .. } = g;
+    let Game { pl, input, mode, lamp_on, t, .. } = g;
     s.eye = if pl.dead > 0.0 { pl.pos + Vec3::Y * 0.3 } else { pl.eye() };
-    s.turn = Quat::from_euler(EulerRot::YXZ, pl.yaw, pl.pitch, if pl.dead > 0.0 { 1.3 } else { 0.0 });
+    s.turn = pl.turn() * Quat::from_rotation_z(if pl.dead > 0.0 { 1.3 } else { 0.0 });
     let zoom = input.button[1] && *mode == Mode::Play;
     s.fov = if !zoom { 65f32 } else if pl.weapon == Item::Rifle { 22.0 } else { 42.0 }.to_radians();
     let swing = if pl.weapon == Item::Crowbar { pl.cooldown / 0.55 } else { 0.0 };
-    let m = Mat4::from_rotation_translation(s.turn, s.eye) * hold(pl.weapon, swing, pl.reload);
+    let m = Mat4::from_rotation_translation(s.turn, s.eye) * Mat4::from_translation((pl.bob() * Vec2::new(-0.35, 0.3)).extend(0.0)) * hold(pl.weapon, swing, pl.reload, pl.kick);
     if !bare {
         s.add(model(pl.weapon.def().model, false), s.eye, 2.0, &[m], Vec3::ONE);
-    }
-    if input.just_pressed(Key::KeyF) && *mode == Mode::Play {
-        *lamp_on = !*lamp_on;
+        // Your own body is only ever seen as a shadow.
+        let mut bones = vec![];
+        let act = if pl.dead > 0.0 { Act::Die } else if pl.speed > 1.0 { Act::Run } else { Act::Idle };
+        let clock = if pl.dead > 0.0 { 4.0 - pl.dead } else { *t };
+        let name = crate::creatures::pose(Kind::Survivor(Who::Una), act, clock, (act, clock), pl.speed, &mut bones);
+        let at = Mat4::from_rotation_translation(Quat::from_rotation_y(pl.yaw + std::f32::consts::PI), pl.pos);
+        bones.iter_mut().for_each(|b| *b = at * *b);
+        s.add(model(name, true), pl.pos + Vec3::Y, 1.2, &bones, Vec3::ONE);
+        s.items.last_mut().unwrap().ghost = true;
     }
     if *lamp_on {
-        s.lights.push(Light { at: s.eye, color: srgb(0.75, 1.0, 0.8) * 20.0, range: 22.0 });
+        s.lights.push(Light { at: s.eye + s.turn * Vec3::new(-0.15, -0.2, 0.0), color: srgb(0.95, 1.0, 0.85) * 34.0, range: 32.0, torch: true });
     }
-    for b in beams.iter_mut() {
-        b.left -= *dt;
-        let (d, w) = (b.b - b.a, if b.laser { 0.03 } else { 0.008 });
-        let c = if b.laser { srgb(1.0, 0.08, 0.04) } else { srgb(1.0, 0.85, 0.5) };
-        let m = Mat4::from_scale_rotation_translation(Vec3::new(w, w, d.length()), Quat::from_rotation_arc(Vec3::Z, d.normalize()), (b.a + b.b) / 2.0);
-        s.add(model("beam", false), (b.a + b.b) / 2.0, d.length(), &[m], c);
-    }
-    beams.retain(|b| b.left > 0.0);
 }
 /// Where the weapon sits in view. Guns are modelled pointing along +x.
-fn hold(w: Item, swing: f32, reload: f32) -> Mat4 {
-    let dip = if reload > 0.0 { -0.35 } else { 0.0 };
+fn hold(w: Item, swing: f32, reload: f32, kick: f32) -> Mat4 {
+    let dip = if reload > 0.0 { -0.35 } else { kick * 2.5 };
+    let back = kick * 1.4;
     match w {
         Item::Crowbar => {
             let s = (swing * std::f32::consts::PI).sin();
             Mat4::from_rotation_translation(Quat::from_euler(EulerRot::YXZ, 0.3, -0.35 - s * 1.3, 0.15), Vec3::new(0.32 - s * 0.25, -0.22, -0.55 - s * 0.2))
         }
-        Item::Rifle => Mat4::from_rotation_translation(Quat::from_euler(EulerRot::XYZ, dip, 90f32.to_radians(), 0.0), Vec3::new(0.17, -0.19, -0.42)),
-        _ => Mat4::from_rotation_translation(Quat::from_euler(EulerRot::XYZ, dip, 90f32.to_radians(), 0.0), Vec3::new(0.17, -0.17, -0.45)),
+        Item::Rifle => Mat4::from_rotation_translation(Quat::from_euler(EulerRot::XYZ, dip, 90f32.to_radians(), 0.0), Vec3::new(0.17, -0.19, -0.42 + back)),
+        _ => Mat4::from_rotation_translation(Quat::from_euler(EulerRot::XYZ, dip, 90f32.to_radians(), 0.0), Vec3::new(0.17, -0.17, -0.45 + back)),
     }
 }

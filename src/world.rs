@@ -17,8 +17,6 @@ use std::collections::{HashMap, HashSet};
 pub const CHUNK: f32 = 80.0;
 const NEAR: f32 = 110.0;
 const PROPS: f32 = 45.0;
-/// sRGB; the shader has it too.
-const FOG: Vec3 = Vec3::new(0.53, 0.53, 0.44);
 
 enum Outdoor {
     Lamp { p: Vec2, yaw: f32, state: f32 },
@@ -332,7 +330,7 @@ fn branch(g: &mut Geo, r: &mut Rng, a: Vec3, dir: Vec3, len: f32, w: f32, depth:
 
 /// Lights are given in lumens.
 fn lamp((at, color, lumens): (Vec3, Vec3, f32)) -> Light {
-    Light { at, color: color * lumens / 12500.0, range: 14.0 }
+    Light { at, color: color * lumens / 12500.0, range: 14.0, torch: false }
 }
 
 fn dist_to_chunk(p: Vec2, c: IVec2) -> f32 {
@@ -389,29 +387,6 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
         let taken = &chunks.taken;
         chunks.props = chunks.map.iter().filter(|(c, _)| dist_to_chunk(p, **c) < PROPS).flat_map(|(_, i)| &i.props).filter(|q| q.pos.distance(pl.pos) < PROPS && !taken.contains(&q.id)).cloned().collect();
     }
-}
-
-fn image(w: u32, h: u32, f: impl Fn(f32, f32) -> Vec3) -> Pixels {
-    let mut d = Vec::with_capacity((w * h * 4) as usize);
-    for y in 0..h {
-        for x in 0..w {
-            let c = f((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32).clamp(Vec3::ZERO, Vec3::ONE) * 255.0;
-            d.extend([c.x as u8, c.y as u8, c.z as u8, 255]);
-        }
-    }
-    Pixels { w, h, rgba: d }
-}
-/// Heavy, sickly overcast that fades into the fog colour at the horizon.
-pub fn sky_image() -> Pixels {
-    let fog = FOG;
-    image(1024, 512, |u, v| {
-        let (a, e) = (u * std::f32::consts::TAU, (0.5 - v) * std::f32::consts::PI);
-        let d = Vec3::new(a.cos() * e.cos(), e.sin(), a.sin() * e.cos());
-        let q = d.xz() / (d.y.max(0.0) + 0.12);
-        let n: f32 = (0..5).map(|o| noise(q * 0.9 * 2f32.powi(o) + o as f32 * 17.0, 50 + o as u64) * 0.5f32.powi(o + 1)).sum();
-        let cloud = Vec3::new(0.36, 0.37, 0.33).lerp(Vec3::new(0.72, 0.7, 0.58), ((n - 0.32) * 2.6).clamp(0.0, 1.0));
-        fog.lerp(cloud, (d.y * 4.5 - 0.1).clamp(0.0, 1.0))
-    })
 }
 
 impl Chunks {

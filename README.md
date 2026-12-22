@@ -17,8 +17,10 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 | E | search, take, talk, use workbench |
 | Left / right mouse, R | attack, aim, reload |
 | 1 2 3 | crowbar, pistol, rifle |
+| G | throw a grenade |
 | F | light |
-| Tab, M | items, map |
+| Tab, M | items, map (Q switches between them) |
+| On the map | drag or WASD to move, wheel to zoom, Space to find yourself |
 | Esc | close a menu, release the mouse |
 
 Junk breaks down into components at a workbench. Radiation lowers your maximum health until you flush it.
@@ -30,6 +32,8 @@ The clicking gets faster where it is worse: the crater, and downwind to the east
 - **Hill people**: Hallgrímskirkja and the gardens around it. White paint. Friendly.
 - **Shore people**: fish, boats, Grandi. Blue paint. Friendly.
 - **Ember**: moved to the crater on purpose. Green paint. Those who stay longest grow into something else.
+
+- **Skrot**: a town of scrap metal in the park at Klambratún, round a bomb that never went off. Friendly.
 
 Also draugar, foxes and sentry robots. Cairns with orange rags mark safe paths.
 
@@ -44,13 +48,16 @@ Also draugar, foxes and sentry robots. Cairns with orange rags mark safe paths.
    building can be entered. Far ones are drawn simplified, and detail streams in around you.
 
 4. `src/details.rs` decides who has lived where since, and leaves about 8,900 small scenes behind: camps, toll barricades,
-   gardens, graves, shrines, wrecks. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read.
+   gardens, graves, shrines, wrecks, dead settlements, raider forts. `src/town.rs` builds Skrot. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read.
 
 ## How it is drawn
 
 - `src/gfx.rs` and `src/shaders/`: the renderer. Three shadow maps, fog, a few point lights, one vertex format.
 - `src/creatures.rs`: people and creatures. Bodies are blobs of clay melted together and meshed (`src/sculpt.rs`), then moved by
   two-bone limbs and stepping cycles written in code.
+- `src/weather.rs`: overcast, clear, fog, rain, snow and radiation storms, one drifting into the next.
+- `src/effects.rs`: muzzle flashes, blood, sparks, bullet holes, grenades.
+- `src/music.rs`, `src/sound.rs`: every sound and the music are computed when the game starts.
 - `src/models.rs`: weapons, furniture and junk, from boxes, lathed shapes, pipes and clay.
 
 `tools/fetch_assets.py` rebuilds the textures. None of the tools are needed to play.

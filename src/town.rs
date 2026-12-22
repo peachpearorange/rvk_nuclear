@@ -382,7 +382,7 @@ fn bomb(k: &mut Kit) {
         k.prop("plastic_chair", x, z, t, PropKind::Scenery, Vec2::ZERO, 0.0);
     }
     k.bar(Mat::Planks, [2.6, 0.0, 4.2], [2.6, 1.5, 4.2], 0.05, Vec3::splat(0.4));
-    k.scrap(2.6, 4.3, 1.9, 1.5, 0.0, Some("DO NOT KICK"));
+    k.scrap(2.6, 4.3, 2.7, 1.5, 0.0, Some("DO NOT KICK"));
 }
 
 /// What is in a room depends on whose it is.

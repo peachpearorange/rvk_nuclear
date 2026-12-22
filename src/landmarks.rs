@@ -135,7 +135,14 @@ impl Church {
             prop(5, "cabinet", 9.0, 46.0, 1.57, PropKind::Container),
             prop(6, "military_crate", -8.6, 42.0, -1.57, PropKind::Container),
             prop(7, "armchair", -6.0, 47.0, -2.2, PropKind::Scenery),
+            prop(8, "fire_pit", -2.6, 46.0, 0.0, PropKind::Scenery),
         ]);
+        let fire = up(self.at(-2.6, 46.0), y);
+        for i in 0..9 {
+            let d = up(Vec2::from_angle(i as f32 * 2.4) * 0.25, 0.1);
+            crate::kit::chunk(out.g(Mat::Glow), &mut r, fire + d, Vec3::splat(0.07), Vec3::new(1.0, 0.24, 0.03));
+        }
+        out.lights.push((fire + Vec3::Y * 0.9, srgb(1.0, 0.6, 0.28), 110_000.0));
     }
 }
 

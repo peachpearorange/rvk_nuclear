@@ -46,6 +46,9 @@ pub struct Building {
     pub colour: Option<String>,
     #[serde(default)]
     pub look: Look,
+    /// Not on the map from the start. Left out where dice are rolled for every building, so that saved games still fit.
+    #[serde(default)]
+    pub added: bool,
     #[serde(skip)]
     pub poly: Vec<Vec2>,
     #[serde(skip)]

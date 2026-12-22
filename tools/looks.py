@@ -8,6 +8,14 @@ from pathlib import Path
 here = Path(__file__).resolve().parent
 path = here.parent / "assets/city/city.json"
 city = json.loads(path.read_text())
+# The map outlines Höfðatorg as one, but it is a tower of 19 storeys on a base of 7. The tower comes last, so
+# that every other building keeps its number, and keeps its use, which decides what lives there.
+base = city["buildings"][15]
+if len(base["ring"]) == 11:
+    tower = [[1221.05, 200.56], [1210.67, 172.49], [1206.7, 161.78], [1226.98, 163.17], [1242.78, 201.99]]
+    city["buildings"].append({**base, "ring": tower, "base": 11.17, "low": 9.48, "added": True})
+    base["ring"] = [[1205.98, 168.16], [1189.86, 167.08], [1192.29, 127.72], [1233.81, 130.28], [1233.0, 143.24], [1223.01, 151.98], [1226.98, 163.17], [1206.7, 161.78]]
+    base["low"] = 10.63
 for line in (here / "looks.txt").read_text().splitlines():
     if not line or line.startswith("# "): continue
     i, *words = line.split()

@@ -301,9 +301,10 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
             // Dark rooms, a curtain, or boards. Each window has its own.
             let own = hash2(floor(i.uv) + n.xz * 17.0 + floor(w.xz / 40.0) * 3.0);
             var room = vec3(0.012 + 0.03 * own.y);
-            if own.x < 0.13 { room = vec3(0.13, 0.095, 0.06); }
-            if own.x > 0.88 { room = vec3(0.17, 0.16, 0.135); }
-            col = mix(mix(col, i.col * 0.4 + vec3(0.14), frame * 0.75), mix(room, vec3(0.04), blend), hole);
+            // Large panes only mirror the sky, each a little askew.
+            if kind == 4u { room = i.col * (0.12 + 0.5 * own.y * own.y); } else if own.x < 0.13 { room = vec3(0.13, 0.095, 0.06); }
+            if own.x > 0.88 && kind != 4u { room = vec3(0.17, 0.16, 0.135); }
+            col = mix(mix(col, i.col * 0.4 + vec3(0.14), frame * 0.75), mix(room, select(vec3(0.04), i.col * 0.3, kind == 4u), blend), hole);
         }
     } else if i.mat == 10u { // water
         let q = i.world.xz;
@@ -346,7 +347,7 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
         let steep = 1.0 - smoothstep(0.8, 0.95, n.y + 0.12 * (blobs(q / 210.0) - 0.5));
         let gully = blobs(vec2(across / 130.0, dot(q, down) / 700.0)) * 0.6 + blobs(vec2(across / 45.0, dot(q, down) / 300.0) + 9.0) * 0.4;
         let ledge = 0.65 + 0.7 * smoothstep(0.35, 0.65, blobs(vec2(i.world.y / 26.0, across / 900.0)));
-        col = mix(mix(vec3(0.085, 0.075, 0.04), vec3(0.078, 0.06, 0.044), blobs(q / 420.0)) * (0.7 + 0.6 * blobs(q / 23.0)), vec3(0.085, 0.072, 0.066) * ledge, steep);
+        col = mix(mix(vec3(0.085, 0.075, 0.04), vec3(0.078, 0.06, 0.044), blobs(q / 420.0)) * (0.7 + 0.6 * blobs(q / 23.0)) * (0.7 + 0.6 * blobs(q / 2.7)), vec3(0.085, 0.072, 0.066) * ledge, steep);
         col *= mix(1.0, 0.55 + 0.9 * gully, smoothstep(0.02, 0.15, 1.0 - n.y));
         let snow = smoothstep(620.0, 800.0, i.world.y + 260.0 * (0.5 - gully)) * (1.0 - 0.75 * steep);
         col = mix(col, vec3(0.6, 0.63, 0.67), max(snow, F.air.white * 0.8));

@@ -312,7 +312,10 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     }
     gfx.add_static([&g, &none, &none, &none], false, false);
 
-    gfx.add_static([&none, &distance::land(city), &none, &none], false, false);
+    let land = distance::Land::new(city);
+    for g in distance::suburbs(&land, blast).iter().chain([&land.mesh()]) {
+        gfx.add_static([&none, g, &none, &none], false, false);
+    }
 
     // Landmarks are few and must show on the skyline, so they are always at full detail.
     for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b), &|b: &mut Built| glass_hill(city, b), &|b: &mut Built| crate::timemachine::build(city, sites.machine, b), &|b: &mut Built| crate::intro::build(city, church, b), &|b: &mut Built| crate::stories::build(city, sites, b)] {
@@ -338,7 +341,7 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
         for o in &c.outdoor {
             match o {
                 Outdoor::Car { p, yaw } => distance::far_car(city, &mut g, *p, *yaw),
-                Outdoor::Growth(t) => t.build(city, &mut g, &mut leaf, false),
+                Outdoor::Growth(t) => t.build(city.ground(t.p), &mut g, &mut leaf, false),
                 Outdoor::Lamp { p, state, .. } if *state <= 6.0 => g.bar(up(*p, city.ground(*p)), lamp_top(city, blast, *p, *state), 0.08, Vec3::new(0.12, 0.09, 0.07)),
                 _ => {}
             }
@@ -433,7 +436,7 @@ fn scatter(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites: &S
     }
     // Mapped street trees, plus garden and park trees (common all over the old town).
     let mut trees: Vec<Vec2> = city.trees.iter().map(v).collect();
-    for b in &city.buildings {
+    for b in city.buildings.iter().filter(|b| !b.added) {
         if r.chance(0.3) {
             trees.push(b.centre + Vec2::from_angle(r.range(0.0, 6.28)) * (b.area.sqrt() * 0.7 + r.range(2.0, 6.0)));
         }
@@ -492,7 +495,7 @@ fn outdoor(o: &Outdoor, city: &City, blast: &Blast, out: &mut Built) {
         }
         Outdoor::Growth(t) => {
             let [solid, open] = &mut out.geo;
-            t.build(city, solid.m(Mat::Planks), open.m(Mat::Leaf), true);
+            t.build(city.ground(t.p), solid.m(Mat::Planks), open.m(Mat::Leaf), true);
         }
         Outdoor::Street(t) => streets::build(t, city, out),
         Outdoor::Prop(p, solid) => {

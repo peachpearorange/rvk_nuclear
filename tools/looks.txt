@@ -299,3 +299,6 @@
 4015 #3f9a88 plaster cross lv=3
 4011 #d8923a plaster cross lv=4
 4017 #dedcdc plaster cross lv=3 dorm=2
+# --- Höfðatorg
+15 #2f5358 plaster glass flat lv=7 shop
+5270 #2f5358 plaster glass flat lv=19

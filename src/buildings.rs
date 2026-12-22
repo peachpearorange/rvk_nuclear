@@ -146,14 +146,14 @@ fn hex(c: &str) -> Option<Vec3> {
     Some(Vec3::new(f(0)?, f(1)?, f(2)?))
 }
 /// As it looks from the street, to what thirty years of salt wind have left of it.
-fn paint(c: &str) -> Vec3 {
+pub fn paint(c: &str) -> Vec3 {
     let c = hex(c).unwrap_or(Vec3::splat(0.6)).powf(2.2).max(Vec3::splat(0.02));
     c.lerp(Vec3::splat(c.element_sum() / 3.0), 0.12) * 0.8
 }
 // For the buildings nobody looked at: the colours of those that were, about as often.
 const IRON: [&str; 17] = ["#e4e2da", "#dcd9cc", "#cfccc0", "#b5b5b5", "#a9a9a5", "#9ca3a9", "#a32a2c", "#a8322e", "#8c3a28", "#2c4a38", "#3f5a42", "#2b2c2f", "#35608a", "#56687a", "#c08a45", "#d9c27a", "#bcc7b4"];
-const CONCRETE: [&str; 18] = ["#e8e6e0", "#e8e6e0", "#e6e4de", "#dcdad2", "#dcdad2", "#dedbd4", "#dcd0b4", "#dcd0b4", "#cfc3a8", "#b9b9b6", "#b5ada2", "#8d8a80", "#6a645e", "#7fae7c", "#d9b566", "#a9bfd8", "#a8483a", "#5a5f66"];
-const ROOFS: [&str; 9] = ["#4a4d52", "#55585c", "#2a2c2e", "#8a8d90", "#a9adae", "#8a3a30", "#a83a3a", "#5f7a6a", "#6a4438"];
+pub const CONCRETE: [&str; 18] = ["#e8e6e0", "#e8e6e0", "#e6e4de", "#dcdad2", "#dcdad2", "#dedbd4", "#dcd0b4", "#dcd0b4", "#cfc3a8", "#b9b9b6", "#b5ada2", "#8d8a80", "#6a645e", "#7fae7c", "#d9b566", "#a9bfd8", "#a8483a", "#5a5f66"];
+pub const ROOFS: [&str; 9] = ["#4a4d52", "#55585c", "#2a2c2e", "#8a8d90", "#a9adae", "#8a3a30", "#a83a3a", "#5f7a6a", "#6a4438"];
 
 impl<'a> Plan<'a> {
     pub fn new(city: &'a City, blast: &Blast, i: usize) -> Plan<'a> {
@@ -1652,7 +1652,7 @@ fn divide(r: &mut Rng, parts: &mut Vec<Part>, [x0, x1, y0, y1]: [i32; 4], big: i
     divide(r, parts, b, big);
 }
 
-fn far_poly(g: &mut Geo, p: &[Vec2], y: impl Fn(Vec2) -> f32, c: Vec3, kind: Vec2) {
+pub fn far_poly(g: &mut Geo, p: &[Vec2], y: impl Fn(Vec2) -> f32, c: Vec3, kind: Vec2) {
     let flat: Vec<f32> = p.iter().flat_map(|v| [v.x, v.y]).collect();
     for t in earcutr::earcut(&flat, &[], 2).unwrap_or_default().chunks_exact(3) {
         let mut q = [p[t[0]], p[t[1]], p[t[2]]];

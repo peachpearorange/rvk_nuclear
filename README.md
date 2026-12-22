@@ -56,7 +56,7 @@ and the map is wrong near Tjörnin.
 ## How the city is made
 
 1. `tools/fetch_osm.py` and `tools/bake_city.py` turn OpenStreetMap footprints, roads, lakes and trees plus the
-   ArcticDEM 2 m elevation model into `assets/city/` (2.6 × 2.8 km, 5270 buildings). About a fifth of the buildings have a
+   ArcticDEM 2 m elevation model into `assets/city/` (2.6 × 2.8 km, 5271 buildings). About a fifth of the buildings have a
    tagged height. A few large ones are measured from the elevation model. The rest copy similar buildings nearby.
 2. `src/blast.rs` runs when the game starts: overpressure from a surface burst, reduced where hills or buildings are in the way,
    compared with the strength of each building's material; then fires that spread downwind, a crater and a fallout plume.
@@ -75,7 +75,8 @@ and the map is wrong near Tjörnin.
 ## How it is drawn
 
 - `src/distance.rs`: what makes the city look full from afar. The mountains and islands around it (`tools/bake_land.py` turns
-  a public elevation model into `assets/city/land.bin`), 17,000 trees that have grown since, parked cars, and shadows
+  a public elevation model into `assets/city/land.bin`), the real houses of the suburbs east and south of the map
+  (`tools/bake_suburbs.py`, `suburbs.bin`; only a backdrop), 17,000 trees that have grown since, parked cars, and shadows
   beyond the shadow maps, worked out once at the start as the sun never moves.
 - `src/gfx.rs` and `src/shaders/`: the renderer. Three shadow maps, fog, a few point lights, one vertex format. `src/relief.rs` works out from each texture where its hollows are, for small shadows in the surface; `crevice.wgsl` darkens corners and creases at half resolution.
 - `src/creatures.rs`: people and creatures. Bodies are blobs of clay melted together and meshed (`src/sculpt.rs`), then moved by
@@ -95,7 +96,7 @@ Every push builds the web version and puts it on GitHub Pages (`.github/workflow
 
 ## Credits
 
-- Map data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). `assets/city/` is derived from it and stays under ODbL.
+- Map data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). `assets/city/` is derived from it and stays under ODbL. The suburbs come from it by way of [Overture Maps](https://overturemaps.org), with some footprints from Microsoft's ML Buildings (ODbL).
 - Elevation: ArcticDEM v4.1, Polar Geospatial Center, CC BY 4.0.
 - Land around the city: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen), here derived from ArcticDEM and other public sources.
 - Textures: [Poly Haven](https://polyhaven.com), CC0.

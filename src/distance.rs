@@ -9,44 +9,177 @@ use crate::kit::{At, Auto, coat};
 use crate::landmarks::Church;
 use crate::prelude::*;
 use crate::world::Cover;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// Everything from the edge of the map to 45 km out. Esja is the big one in the north-east.
-pub fn land(city: &City) -> Geo {
-    let raw = include_bytes!("../assets/city/land.bin");
-    let n = |i: usize| u16::from_le_bytes([raw[i], raw[i + 1]]) as usize;
-    let (around, rows) = (n(0), n(2));
-    let far = |k: usize| f32::from_le_bytes(raw[4 + k * 4..8 + k * 4].try_into().unwrap());
-    let half = Vec2::from(city.half) - 6.0;
-    // The first row lies along the edge of the map.
-    let at = |k: usize, i: usize| {
-        let i = i % around;
-        let (s, c) = (i as f32 / around as f32 * std::f32::consts::TAU).sin_cos();
-        let d = Vec2::new(s, -c);
-        let rim = (half / d.abs().max(Vec2::splat(1e-6))).min_element();
-        if k == 0 || far(k - 1) < rim + 60.0 {
-            return up(d * rim, city.ground(d * rim) - 0.4);
-        }
-        let h = 4 + rows * 4 + ((k - 1) * around + i) * 2;
-        up(d * far(k - 1), i16::from_le_bytes([raw[h], raw[h + 1]]) as f32 / 2.0)
-    };
-    let mut g = Geo::of(Mat::Land);
-    for k in 0..=rows {
-        for i in 0..around {
-            let n = (at(k, i + 1) - at(k, i + around - 1)).cross(at((k + 1).min(rows), i) - at(k.saturating_sub(1), i)).try_normalize().unwrap_or(Vec3::Y);
-            g.vert(at(k, i), n, Vec3::X, Vec2::ZERO, Vec3::ONE);
-        }
-    }
-    for k in 0..rows {
-        for i in 0..around {
-            let j = (i + 1) % around;
-            let [a, b, c, d] = [(k, i), (k, j), (k + 1, i), (k + 1, j)].map(|(k, i)| (k * around + i) as u32);
-            if [a, b, c, d].iter().any(|v| g.v[*v as usize].pos[1] > 0.0) {
-                g.idx.extend([a, b, c, c, b, d]);
+/// Everything from the edge of the map to 45 km out, in rings of points. Esja is the big one in the north-east.
+pub struct Land {
+    around: usize,
+    points: Vec<Vec3>,
+}
+impl Land {
+    pub fn new(city: &City) -> Land {
+        let raw = include_bytes!("../assets/city/land.bin");
+        let n = |i: usize| u16::from_le_bytes([raw[i], raw[i + 1]]) as usize;
+        let (around, rows) = (n(0), n(2));
+        let far = |k: usize| f32::from_le_bytes(raw[4 + k * 4..8 + k * 4].try_into().unwrap());
+        let half = Vec2::from(city.half) - 0.5;
+        let mut points = vec![];
+        for k in 0..=rows {
+            for i in 0..around {
+                let (s, c) = (i as f32 / around as f32 * std::f32::consts::TAU).sin_cos();
+                let d = Vec2::new(s, -c);
+                let rim = (half / d.abs().max(Vec2::splat(1e-6))).min_element();
+                // The first ones lie along the edge of the map.
+                points.push(if k == 0 || far(k - 1) < rim + 60.0 {
+                    up(d * rim, city.ground(d * rim) - 0.3)
+                } else {
+                    let h = 4 + rows * 4 + ((k - 1) * around + i) * 2;
+                    up(d * far(k - 1), i16::from_le_bytes([raw[h], raw[h + 1]]) as f32 / 2.0)
+                });
             }
         }
+        Land { around, points }
     }
-    g
+    fn height(&self, p: Vec2) -> f32 {
+        let turn = (p.x.atan2(-p.y) / std::f32::consts::TAU).rem_euclid(1.0) * self.around as f32;
+        let (i, f) = (turn as usize % self.around, turn.fract());
+        let r = p.length();
+        // Distance and height along the ray through p.
+        let on = |row: &[Vec3]| {
+            let (a, b) = (row[i], row[(i + 1) % self.around]);
+            Vec2::new(a.xz().length(), a.y).lerp(Vec2::new(b.xz().length(), b.y), f)
+        };
+        let mut last = on(&self.points);
+        for row in self.points.chunks(self.around) {
+            let next = on(row);
+            if next.x > r {
+                return last.y + (next.y - last.y) * ((r - last.x) / (next.x - last.x).max(0.01)).clamp(0.0, 1.0);
+            }
+            last = next;
+        }
+        last.y
+    }
+    pub fn mesh(&self) -> Geo {
+        let (around, rows) = (self.around, self.points.len() / self.around - 1);
+        let at = |k: usize, i: usize| self.points[k * around + i % around];
+        let mut g = Geo::of(Mat::Land);
+        for k in 0..=rows {
+            for i in 0..around {
+                let n = (at(k, i + 1) - at(k, i + around - 1)).cross(at((k + 1).min(rows), i) - at(k.saturating_sub(1), i)).try_normalize().unwrap_or(Vec3::Y);
+                g.vert(at(k, i), n, Vec3::X, Vec2::ZERO, Vec3::ONE);
+            }
+        }
+        for k in 0..rows {
+            for i in 0..around {
+                let j = (i + 1) % around;
+                let [a, b, c, d] = [(k, i), (k, j), (k + 1, i), (k + 1, j)].map(|(k, i)| (k * around + i) as u32);
+                if [a, b, c, d].iter().any(|v| g.v[*v as usize].pos[1] > 0.0) {
+                    g.idx.extend([a, b, c, c, b, d]);
+                }
+            }
+        }
+        g
+    }
+}
+
+/// The real houses east and south of the map (tools/bake_suburbs.py), in squares of a kilometre. Nobody can go there.
+pub fn suburbs(land: &Land, blast: &Blast) -> Vec<Geo> {
+    const MID: Vec2 = Vec2::new(2600.0, 1450.0);
+    let mut raw = include_bytes!("../assets/city/suburbs.bin").as_slice();
+    let mut squares: BTreeMap<(i32, i32), Geo> = BTreeMap::new();
+    let mut r = Rng::new(1968);
+    let mut taken = HashSet::new();
+    let square = |p: Vec2| ((p.x / 1000.0).floor() as i32, (p.y / 1000.0).floor() as i32);
+    // A tree is a handful of large leaves.
+    let tree = |squares: &mut BTreeMap<(i32, i32), Geo>, r: &mut Rng, p: Vec2| {
+        let (h, green) = (r.range(3.0, 8.5), *r.pick(&[Vec3::new(0.105, 0.125, 0.036), Vec3::new(0.1, 0.112, 0.055), Vec3::new(0.034, 0.055, 0.028)]));
+        let y = land.height(p);
+        if p.abs().cmple(Vec2::new(1308.0, 1388.0)).all() || y < 0.8 {
+            return;
+        }
+        let g = squares.entry(square(p)).or_default();
+        // Whoever stands at the edge of the map sees these well.
+        if p.abs().cmple(Vec2::new(1700.0, 1780.0)).all() {
+            let kind = *r.pick(&[Tree::Birch, Tree::Spruce]);
+            let (mut wood, mut leaf) = (Geo::of(Mat::Paint), Geo::of(Mat::Leaf));
+            Growth { p, kind, h }.build(y, &mut wood, &mut leaf, false);
+            for part in [wood, leaf] {
+                let k = g.v.len() as u32;
+                g.v.extend(part.v);
+                g.idx.extend(part.idx.iter().map(|i| i + k));
+            }
+            return;
+        }
+        g.mat = Mat::Leaf;
+        for _ in 0..7 {
+            let d = Vec3::new(r.range(-0.22, 0.22), r.range(0.3, 0.85), r.range(-0.22, 0.22)) * h;
+            let q = Quat::from_euler(EulerRot::YXZ, r.range(0.0, 6.28), r.range(-0.9, 0.9), r.range(0.0, 6.28));
+            let k = g.v.len() as u32;
+            for (x, z) in [(-0.6, -0.5), (0.7, -0.35), (0.0, 0.75)] {
+                g.vert(up(p, y) + d + q * Vec3::new(x, z, 0.0) * h * 0.4, (d - Vec3::Y * h * 0.3).normalize(), Vec3::X, Vec2::ZERO, green);
+            }
+            g.idx.extend([k, k + 1, k + 2]);
+        }
+    };
+    while let [levels, pitched, n, rest @ ..] = raw {
+        let (ring, rest) = rest.split_at(*n as usize * 4);
+        raw = rest;
+        let p: Vec<Vec2> = ring.chunks_exact(4).map(|b| MID + Vec2::new(i16::from_le_bytes([b[0], b[1]]) as f32, -(i16::from_le_bytes([b[2], b[3]]) as f32)) / 8.0).collect();
+        let mid = p.iter().sum::<Vec2>() / p.len() as f32;
+        let ground = land.height(mid);
+        // On a pier or a bank too small for the land around.
+        if ground < -1.0 {
+            continue;
+        }
+        let y = ground.max(0.6);
+        let hurt = overpressure(mid.distance(blast.zero)) / if *pitched == 1 { 5.0 } else { 8.0 } * r.range(0.4, 1.4) + r.range(0.0, 0.3);
+        let burnt = if hurt > 0.7 && r.chance(0.5) { 0.4 } else { 1.0 };
+        let c = paint(*r.pick(&CONCRETE)) * 0.64 * burnt;
+        let roof = paint(*r.pick(&ROOFS)) * 0.64 * burnt;
+        // Of the worst hit a wall or two is left, and others have lost their roof.
+        let storeys = if hurt > 1.0 { 1 } else { *levels as u32 };
+        let top = y + storeys as f32 * STOREY - if hurt > 1.0 { r.range(0.6, 2.2) } else { 0.0 };
+        let kind = if *levels > 2 { *r.pick(&[1.0, 1.0, 2.0]) } else { *r.pick(&[0.0, 1.0]) } * 32.0;
+        let g = squares.entry(square(mid)).or_default();
+        g.mat = Mat::Facade;
+        for (i, a) in p.iter().enumerate() {
+            let b = p[(i + 1) % p.len()];
+            let (m, s) = ((a.distance(b) / 3.0).round(), storeys as f32);
+            let blank = [Vec2::splat(0.03); 4];
+            g.quad([up(*a, y - 4.0), up(b, y - 4.0), up(b, y), up(*a, y)], blank, c * 0.7);
+            let uv = if m < 1.0 || hurt > 1.0 { blank } else { [Vec2::new(0.0, s + kind), Vec2::new(m, s + kind), Vec2::new(m, kind), Vec2::new(0.0, kind)] };
+            g.quad([up(*a, y), up(b, y), up(b, top), up(*a, top)], uv, c);
+        }
+        if *pitched == 1 && hurt < 0.75 {
+            let s = (p[0].distance(p[1]) < p[1].distance(p[2])) as usize;
+            let q = |i: usize| p[(i + s) % 4];
+            let rise = Vec3::Y * (q(1).distance(q(2)) * 0.22).min(2.6);
+            let (e, f) = (up(q(3).lerp(q(0), 0.5), top) + rise, up(q(1).lerp(q(2), 0.5), top) + rise);
+            let uv = [Vec2::new(0.03, 6.0 * 32.0 + 0.03); 4];
+            g.quad([up(q(0), top), up(q(1), top), f, e], uv, roof);
+            g.quad([up(q(2), top), up(q(3), top), e, f], uv, roof);
+            g.fan(&[up(q(1), top), up(q(2), top), f], &[Vec2::splat(0.03); 3], c);
+            g.fan(&[up(q(3), top), up(q(0), top), e], &[Vec2::splat(0.03); 3], c);
+        } else {
+            let (y, c) = if hurt > 0.75 { (top - 0.4, Vec3::splat(0.1)) } else { (top, Vec3::splat(0.2)) };
+            far_poly(g, &p, |_| y, c, Vec2::new(0.03, 7.0 * 32.0 + 0.03));
+        }
+        if r.chance(0.75) {
+            let p = mid + Vec2::from_angle(r.range(0.0, 6.28)) * (p[0].distance(mid) + r.range(2.0, 7.0));
+            tree(&mut squares, &mut r, p);
+        }
+        taken.insert((mid / 25.0).floor().as_ivec2());
+    }
+    // Between the houses nearest to the map, and in the woods on Öskjuhlíð.
+    const HILL: Vec2 = Vec2::new(660.0, 1640.0);
+    for i in 0..30000 {
+        let hill = i < 4000;
+        let p = if hill { HILL + Vec2::from_angle(r.range(0.0, 6.28)) * r.f().sqrt() * 430.0 } else if i % 2 == 0 { Vec2::new(r.range(1310.0, 2700.0), r.range(-1300.0, 2900.0)) } else { Vec2::new(r.range(-1300.0, 2700.0), r.range(1390.0, 2900.0)) };
+        if (hill || r.f() < ((noise(p / 90.0, 31) - 0.3) * 1.8).clamp(0.05, 1.0)) && !taken.contains(&(p / 25.0).floor().as_ivec2()) {
+            tree(&mut squares, &mut r, p);
+        }
+    }
+    squares.into_values().collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -63,10 +196,10 @@ pub struct Growth {
 }
 impl Growth {
     /// Trunks go into `wood` and leaves into `leaf`. From afar there are fewer and larger leaves in the same shape.
-    pub fn build(&self, city: &City, wood: &mut Geo, leaf: &mut Geo, fine: bool) {
+    pub fn build(&self, ground: f32, wood: &mut Geo, leaf: &mut Geo, fine: bool) {
         let Growth { p, kind, h } = *self;
         let mut r = Rng::new((p.x.to_bits() as u64) << 21 ^ p.y.to_bits() as u64);
-        let foot = up(p, city.ground(p) - 0.2);
+        let foot = up(p, ground - 0.2);
         let bark = match kind {
             Tree::Birch => Vec3::new(0.36, 0.33, 0.29),
             Tree::Willow => Vec3::new(0.16, 0.13, 0.1),
@@ -352,10 +485,23 @@ mod tests {
     #[test]
     fn esja_is_there() {
         let (city, _, _) = crate::world::make();
-        let g = land(&city);
+        let g = Land::new(&city).mesh();
         let top = g.v.iter().map(|v| Vec3::from(v.pos)).filter(|p| p.x > 0.0 && p.z < 0.0 && p.xz().length() < 19000.0).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
         println!("{} triangles, highest near {top:.0}", g.triangles());
         assert!((840.0..930.0).contains(&top.y) && g.triangles() < 140_000);
+    }
+    /// The suburbs stand on dry land outside the map.
+    #[test]
+    fn suburbs_surround_the_map() {
+        let (city, blast, _) = crate::world::make();
+        let all = suburbs(&Land::new(&city), &blast);
+        let (n, v) = (all.iter().map(|g| g.triangles()).sum::<usize>(), all.iter().flat_map(|g| &g.v).map(|v| Vec3::from(v.pos)));
+        println!("{} squares, {n} triangles", all.len());
+        assert!(n > 200_000 && n < 700_000);
+        let half = Vec2::from(city.half);
+        for p in v {
+            assert!(p.y > -4.0 && p.y < 260.0 && p.xz().abs().cmpgt(half).any(), "{p}");
+        }
     }
     /// Cars and trees stand clear of each other, of roads they would block and of standing houses.
     #[test]

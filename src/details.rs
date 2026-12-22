@@ -336,7 +336,7 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
         }
     }
     // ---- others built onto a house: on the roof, on new floors where the old ones fell in, or against the wall
-    let mut houses: Vec<usize> = (0..city.buildings.len()).collect();
+    let mut houses: Vec<usize> = (0..city.buildings.len()).filter(|&i| !city.buildings[i].added).collect();
     for i in (1..houses.len()).rev() {
         houses.swap(i, r.u() as usize % (i + 1));
     }

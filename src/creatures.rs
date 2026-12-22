@@ -163,7 +163,11 @@ pub fn pose(kind: Kind, act: Act, clock: f32, was: (Act, f32), speed: f32, out: 
         Kind::Survivor(Who::Bjarki) => (&MAN, "bjarki"),
         Kind::Survivor(Who::Una) => (&MAN, "una"),
         Kind::Survivor(Who::Stella) => (&MAN, "stella"),
-        _ => (&MAN, "gunnar"),
+        Kind::Survivor(Who::Gunnar) => (&MAN, "gunnar"),
+        Kind::Survivor(Who::Ragna) => (&MAN, "ragna"),
+        Kind::Survivor(Who::Otto) => (&MAN, "otto"),
+        Kind::Survivor(Who::Disa) => (&MAN, "disa"),
+        _ => (&MAN, "kari"),
     };
     let mut p = biped(f, kind, act, clock, speed);
     if t < 1.0 {
@@ -315,6 +319,8 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
                 Survivor(Who::Bjarki) => p.hand = [v3(0.13, 1.18, 0.16), v3(-0.12, 1.2, 0.18)],
                 Survivor(Who::Stella) => p.hand = [v3(0.2, 1.02, -0.02), v3(-0.2, 1.02, -0.02)],
                 Survivor(Who::Gunnar) => p.hand[1] = v3(-0.36, 1.12, 0.2),
+                Survivor(Who::Ragna | Who::Kari) => p.hand = [v3(0.2, 1.02, -0.02), v3(-0.2, 1.02, -0.02)],
+                Survivor(Who::Disa) => p.hand = [v3(0.09, 1.02, 0.17), v3(-0.02, 1.06, 0.19)],
                 _ => {}
             }
             p.elbow = [v3(1.0, -0.4, -0.5), v3(-1.0, -0.4, -0.5)];
@@ -809,6 +815,88 @@ fn gunnar(detail: f32) -> [Rigged; 2] {
     let d = v3(0.35, 0.35, 0.93).normalize();
     m.pipe(Mat::Planks, &[grip - d * 1.12, grip + d * 0.35], 0.014, 7, v3(0.4, 0.33, 0.22));
     m.bind(HAND + 1);
+    [m, open]
+}
+
+/// The people of Skrot, dressed from the same heap.
+fn citizen(detail: f32, name: &str) -> [Rigged; 2] {
+    let (mut m, open) = (Rigged { detail, ..default() }, Rigged::default());
+    // skin, build, hair, coat, shirt, trousers, how far down the coat goes
+    let (f, stubble, locks, coat, shirt, legs, hem) = match name {
+        "ragna" => (Face { skin: PALE * v3(0.62, 0.55, 0.5), heavy: 0.2, nose: 0.4, old: 0.55, eye: v3(0.1, 0.06, 0.03) }, 0.0, v3(0.02, 0.018, 0.018), v3(0.22, 0.05, 0.045), v3(0.3, 0.27, 0.2), v3(0.05, 0.05, 0.055), 0.6),
+        "otto" => (Face { skin: PALE * v3(0.98, 0.9, 0.88), heavy: 0.1, nose: 0.9, old: 1.0, eye: v3(0.12, 0.2, 0.26) }, 0.5, v3(0.32, 0.31, 0.29), v3(0.3, 0.23, 0.06), v3(0.12, 0.13, 0.15), v3(0.09, 0.08, 0.06), 0.72),
+        "disa" => (Face { skin: PALE * v3(1.0, 0.92, 0.9), heavy: 0.3, nose: 0.1, old: 0.25, eye: v3(0.09, 0.16, 0.24) }, 0.0, v3(0.34, 0.24, 0.1), v3(0.08, 0.16, 0.19), v3(0.32, 0.3, 0.26), v3(0.07, 0.075, 0.1), 0.8),
+        _ => (Face { skin: PALE * v3(0.8, 0.72, 0.68), heavy: 1.0, nose: 0.6, old: 0.45, eye: v3(0.12, 0.09, 0.04) }, 0.4, v3(0.07, 0.04, 0.025), v3(0.12, 0.1, 0.07), v3(0.11, 0.12, 0.08), v3(0.1, 0.095, 0.075), 0.74),
+    };
+    let at = person(&mut m, f, stubble, 0.45, (name == "otto").then_some(v3(0.1, 0.07, 0.04)));
+    let mut c = cloth(shirt);
+    trunk(&mut c, 0.012, 0.01, 0.0);
+    c.cap([0.0, 1.49, -0.018], [0.0, 1.535, -0.01], 0.07, 0.068).on(CHEST).k(0.015);
+    c.mesh(&mut m, 0.0162, Mat::Cloth, &|p, c| if name == "disa" && (p.y * 24.0).rem_euclid(1.0) < 0.45 { c * v3(0.35, 0.12, 0.1) } else { c });
+    let mut c = cloth(coat);
+    trunk(&mut c, 0.03, 0.01, 0.006);
+    sleeves(&mut c, &MAN, 0.02);
+    skirt(&mut c, hem, 0.15);
+    c.slab([0.0, 1.1, 0.26], [0.045, 0.5, 0.2], 0.01, Quat::IDENTITY).cut().k(0.015);
+    c.slab([0.0, 1.46, 0.17], [0.08, 0.17, 0.1], 0.01, rz(0.78)).cut().k(0.015);
+    c.cap([-0.085, 1.49, -0.05], [0.085, 1.49, -0.05], 0.03, 0.03).on(CHEST).k(0.012);
+    // Patches from other coats.
+    c.mesh(&mut m, 0.0149, Mat::Cloth, &|p, c| {
+        let n = noise3((p * 5.0).floor() + 3.0);
+        if n > 0.78 { c * v3(0.5, 0.7, 1.1) } else if n < 0.14 { c * v3(1.4, 1.2, 0.8) } else { c }
+    });
+    let mut c = cloth(legs);
+    trousers(&mut c, &MAN, 0.012);
+    c.mesh(&mut m, 0.0203, Mat::Cloth, &|_, c| c);
+    boots(&mut m, &MAN, v3(0.045, 0.035, 0.025), 0.2);
+    let mut h = Clay::new(locks);
+    if name == "otto" {
+        // A ring of hair round a bald head.
+        h.rough = (0.0035, v3(150.0, 14.0, 150.0));
+        h.k = 0.02;
+        h.ball([0.0, 0.01, -0.03], [0.084, 0.05, 0.092]);
+        h.ball([0.0, 0.0, 0.09], [0.085, 0.12, 0.085]).cut().k(0.012);
+        beard(&mut h, 0.6);
+    } else {
+        hair(&mut h);
+    }
+    match name {
+        "ragna" => {
+            h.ball([0.0, 0.11, -0.085], [0.045, 0.045, 0.045]);
+        }
+        "disa" => {
+            for s in [-1.0, 1.0] {
+                h.cap([s * 0.066, 0.03, -0.05], [s * 0.075, -0.09, -0.03], 0.024, 0.02).k(0.02);
+                h.cap([s * 0.075, -0.1, -0.03], [s * 0.085, -0.2, 0.02], 0.02, 0.012).k(0.01);
+            }
+        }
+        "kari" => {
+            beard(&mut h, 0.9);
+        }
+        _ => {}
+    }
+    h.placed(1.0, at, HEAD).mesh(&mut m, 0.006, Mat::Cloth, &|p, c| c * (0.55 + 0.9 * noise3(p * v3(160.0, 16.0, 160.0))));
+    match name {
+        "kari" => {
+            // Woollen hat, and a road sign for a breastplate.
+            let mut h = cloth(v3(0.2, 0.06, 0.03));
+            h.ball([0.0, 0.075, -0.018], [0.092, 0.075, 0.11]);
+            h.slab([0.0, -0.03, 0.0], [0.2, 0.065, 0.2], 0.01, Quat::IDENTITY).cut().k(0.01);
+            h.placed(1.0, at, HEAD).mesh(&mut m, 0.0075, Mat::Cloth, &|p, c| c * if (p.x.atan2(p.z) * 14.0).sin() > 0.0 { 1.0 } else { 0.7 });
+            m.slab(Mat::Metal, v3(0.0, 1.27, 0.178), v3(0.15, 0.15, 0.006), 0.004, rx(-0.06), v3(0.1, 0.2, 0.42));
+            m.slab(Mat::Metal, v3(0.0, 1.27, 0.186), v3(0.03, 0.1, 0.003), 0.002, rx(-0.06), Vec3::splat(0.5));
+            m.bind(CHEST);
+        }
+        "otto" => {
+            // Welding goggles pushed up.
+            for s in [-1.0, 1.0] {
+                m.lathe(Mat::Leather, at + v3(s * 0.032, 0.062, 0.072), v3(s * 0.25, 0.5, 1.0), &[[0.026, 0.0], [0.026, 0.02], [0.021, 0.021]], 16, v3(0.05, 0.035, 0.025));
+                m.lathe(Mat::Gloss, at + v3(s * 0.032, 0.062, 0.072), v3(s * 0.25, 0.5, 1.0), &[[0.021, 0.014], [0.0, 0.016]], 16, v3(0.01, 0.03, 0.02));
+            }
+            m.bind(HEAD);
+        }
+        _ => {}
+    }
     [m, open]
 }
 
@@ -1604,6 +1692,7 @@ pub fn build(name: &str, detail: f32) -> Option<[Rigged; 2]> {
         "una" => una(detail),
         "stella" => stella(detail),
         "gunnar" => gunnar(detail),
+        "ragna" | "otto" | "disa" | "kari" => citizen(detail, name),
         "raider" => raider(detail),
         "draugur" => draugur(detail),
         "ember" => ember(detail),
@@ -1613,4 +1702,4 @@ pub fn build(name: &str, detail: f32) -> Option<[Rigged; 2]> {
         _ => return None,
     })
 }
-pub const ALL: [&str; 11] = ["sigrun", "bjarki", "una", "stella", "gunnar", "raider", "draugur", "ember", "haugbui", "robot", "fox"];
+pub const ALL: [&str; 15] = ["sigrun", "bjarki", "una", "stella", "gunnar", "ragna", "otto", "disa", "kari", "raider", "draugur", "ember", "haugbui", "robot", "fox"];

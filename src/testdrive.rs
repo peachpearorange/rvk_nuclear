@@ -76,6 +76,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             let p = match a[1] {
                 "plane" => sites.plane,
                 "trawler" => sites.trawler,
+                "town" => crate::town::centre(city),
                 k => scenes.iter().filter(|s| format!("{:?}{}", s.scene, s.who.map_or(String::new(), |w| format!("{w:?}"))).starts_with(k)).map(|s| s.p).min_by(|x, y| x.distance(pl.pos.xz()).total_cmp(&y.distance(pl.pos.xz()))).expect("scene"),
             };
             let at = p + Vec2::from_angle(f(3).to_radians()) * f(2);
@@ -141,7 +142,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
                 let p = p.with_y(city.ground(p.xz()));
                 let part: Vec<&str> = name.split(':').collect();
                 let g = |i: usize| part.get(i).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
-                let kinds = [Kind::Draugur, Kind::Fox, Kind::Raider, Kind::Robot, Kind::Ember, Kind::Haugbui, Kind::Survivor(Who::Sigrun), Kind::Survivor(Who::Bjarki), Kind::Survivor(Who::Una), Kind::Survivor(Who::Stella), Kind::Survivor(Who::Gunnar)];
+                let kinds = [Kind::Draugur, Kind::Fox, Kind::Raider, Kind::Robot, Kind::Ember, Kind::Haugbui, Kind::Survivor(Who::Sigrun), Kind::Survivor(Who::Bjarki), Kind::Survivor(Who::Una), Kind::Survivor(Who::Stella), Kind::Survivor(Who::Gunnar), Kind::Survivor(Who::Ragna), Kind::Survivor(Who::Otto), Kind::Survivor(Who::Disa), Kind::Survivor(Who::Kari)];
                 let yaw = (-f.x).atan2(-f.z);
                 if let Some(k) = kinds.into_iter().find(|k| format!("{k:?}").contains(part[0])) {
                     let act = [Act::Idle, Act::Walk, Act::Run, Act::Attack, Act::Die].into_iter().find(|x| part.get(1).is_some_and(|p| format!("{x:?}") == *p)).unwrap_or(Act::Idle);

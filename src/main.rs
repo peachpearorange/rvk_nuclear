@@ -22,6 +22,7 @@ mod sculpt;
 mod sound;
 #[cfg(not(target_arch = "wasm32"))]
 mod testdrive;
+mod town;
 mod ui;
 mod weather;
 mod world;

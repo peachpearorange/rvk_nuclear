@@ -93,6 +93,27 @@ pub fn line(who: Who, node: u32, q: Quest, bag: &Bag) -> (&'static str, Vec<(&'s
         ),
         (Who::Gunnar, 1) => ("We scraped off the top half-metre and threw it over the wall. Took six of us four summers. Now we grow in what the glaciers left. It tastes of stone, but it doesn't tick.", vec![("Another thing.", Go(0))]),
         (Who::Gunnar, _) => ("Follow the cairns with the orange rags, they mark the way folk have walked without clicking. White paint is ours. Red paint, have cans ready. Green paint, go back.", vec![("Another thing.", Go(0))]),
+        (Who::Kari, 0) => (
+            "Hands where I can see them. Good. Now wipe your feet, there's a bomb in there and Ragna's just swept round it.",
+            vec![("A bomb?", Go(1)), ("Who do you keep out?", Go(2)), ("Feet wiped.", Bye)],
+        ),
+        (Who::Kari, 1) => ("Everyone says one fell on us. Two fell. This one landed in the football pitch and lay there. My father walked up and knocked on it. It's that sort of town.", vec![("Right.", Go(0))]),
+        (Who::Kari, _) => ("Tollmen, mostly. They've forts out past Hlemmur, timber ones. Draugar don't bother us. They come as far as the wall, listen for a bit, and go home.", vec![("Right.", Go(0))]),
+        (Who::Ragna, 0) => (
+            "Welcome to Skrot. Every sheet of it was something else once. The gate was a Boeing. What are you: buying, selling, or lost?",
+            vec![("Why build round a bomb?", Go(1)), ("There are empty camps all over the city.", Go(2)), ("Just looking.", Bye)],
+        ),
+        (Who::Ragna, 1) => ("Because nobody robs a town with a bomb in it. The Tollmen came once, forty of them. Ottó stood on the casing with a hammer and asked them to leave. They left.", vec![("Another thing.", Go(0))]),
+        (Who::Ragna, _) => ("That was us, the first ten years. Four families, a fire, a line of washing. Some got sick. Some were late paying. The clever ones came here and brought their roofs with them.", vec![("Another thing.", Go(0))]),
+        (Who::Otto, 0) => ("Shh. Put your hand on it. Go on. Warm, isn't it?", vec![("Is it going to explode?", Go(1)), ("What does NO 2 mean?", Go(2)), ("I'll keep my hands to myself.", Bye)]),
+        (Who::Otto, 1) => ("I was an electrician. I've had the panel off. There is no fuse in it. There's no place for a fuse in it. Somebody dropped this on us with great care, and it isn't a bomb.", vec![("Then what is it?", Go(3))]),
+        (Who::Otto, 2) => ("That there was a number one. You've seen the hole. I often wonder who was counting, and how far they got.", vec![("Hm.", Go(0))]),
+        (Who::Otto, _) => ("It hums. Low, all night. The hole at the airport hums as well. I've stood halfway between with my eyes shut. They're taking turns.", vec![("I should go.", Bye)]),
+        (Who::Disa, 0) => (
+            "Sit anywhere that holds you. It's soup. It was soup yesterday. If you're bleeding, bleed on the lino, it wipes.",
+            vec![("Could you patch me up?", Heal), ("Heard anything lately?", Go(1)), ("Not hungry.", Bye)],
+        ),
+        (Who::Disa, _) => ("The robots at Harpa have started a new programme. Kári heard it from the shore road. Mahler, he says, and they've left gaps for the audience to cough.", vec![("Good for them.", Bye)]),
         (Who::Una, _) => (
             "Lights, under the water, going round the point. Regular as a ferry. And one night all the draugar in Hlíðar stopped and faced the airport for an hour. Like listening to a sermon.",
             vec![("I'll leave you to it.", Bye)],
@@ -140,7 +161,7 @@ mod tests {
     use super::*;
     #[test]
     fn every_dialogue_can_end() {
-        for who in [Who::Sigrun, Who::Bjarki, Who::Una, Who::Stella, Who::Gunnar] {
+        for who in [Who::Sigrun, Who::Bjarki, Who::Una, Who::Stella, Who::Gunnar, Who::Ragna, Who::Otto, Who::Disa, Who::Kari] {
             for q in [Quest::FindHill, Quest::GetController, Quest::Done] {
                 let (mut seen, mut todo, mut ends) = (vec![], vec![0], false);
                 while let Some(n) = todo.pop() {

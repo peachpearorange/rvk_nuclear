@@ -427,6 +427,23 @@ impl<'a> Plan<'a> {
                         g.face(up(p, l), up(p + inn, l), up(p + inn, t), up(p, t), grey);
                         g.face(up(q + inn, l), up(q, l), up(q, t), up(q + inn, t), grey);
                         g.face(up(p + inn, t), up(q + inn, t), up(q, t), up(p, t), grey);
+                        if self.skin == Mat::Iron && !door && !gone {
+                            // White wooden casings, and what is left of the sash.
+                            let turn = Quat::from_rotation_y(-(b - a).y.atan2((b - a).x));
+                            let white = Vec3::splat(0.85 + 0.1 * k) * (0.4 + 0.6 * soot);
+                            let (c, wide, tall) = (p.lerp(q, 0.5) + e.out * 0.03, p.distance(q) / 2.0, (t - l) / 2.0);
+                            let u = (q - p).normalize_or_zero();
+                            let g = out.small(Mat::Planks);
+                            let mut slat = |x: f32, y: f32, hx: f32, hy: f32, back: f32, hz: f32| g.block(up(c + u * x - e.out * back, l + tall + y), Vec3::new(hx, hy, hz), turn, white);
+                            slat(-wide - 0.05, 0.0, 0.065, tall + 0.1, 0.0, 0.035);
+                            slat(wide + 0.05, 0.0, 0.065, tall + 0.1, 0.0, 0.035);
+                            slat(0.0, tall + 0.07, wide + 0.16, 0.08, -0.01, 0.045);
+                            slat(0.0, -tall - 0.04, wide + 0.14, 0.045, -0.02, 0.07);
+                            if k < 0.75 {
+                                slat(0.0, tall * 0.35, wide, 0.03, 0.1, 0.025);
+                                slat(0.0, if k < 0.5 { 0.0 } else { tall * 0.67 }, 0.028, if k < 0.5 { tall } else { tall * 0.33 }, 0.1, 0.025);
+                            }
+                        }
                         if tall_glass {
                             // Harpa's steel honeycomb, glass long gone
                             let o = e.out * 0.15;

@@ -10,6 +10,7 @@ use crate::items::*;
 use crate::landmarks::{Church, Sites};
 use crate::player::*;
 use crate::sound::*;
+use crate::town;
 use crate::world::*;
 use crate::prelude::*;
 use std::collections::HashSet;
@@ -21,6 +22,11 @@ pub enum Who {
     Una,
     Stella,
     Gunnar,
+    // in Skrot
+    Ragna,
+    Otto,
+    Disa,
+    Kari,
 }
 impl Who {
     pub fn name(self) -> &'static str {
@@ -30,6 +36,10 @@ impl Who {
             Who::Una => "Una of the Shore",
             Who::Stella => "Stella, Skipper at Grandi",
             Who::Gunnar => "Gunnar the Gardener",
+            Who::Ragna => "Ragna, Mayor of Skrot",
+            Who::Otto => "Ottó, Keeper of the Bomb",
+            Who::Disa => "Dísa of the Café",
+            Who::Kari => "Kári at the Gate",
         }
     }
 }
@@ -207,7 +217,7 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
             // Outdoor spots in this block: open ground, not water, not inside a wall.
             let spots: Vec<Vec2> = (0..12).map(|_| lo + Vec2::new(r.f(), r.f()) * CHUNK).filter(|p| city.building_at(*p).is_none() && city.water(*p).is_none() && p.abs().cmplt(half - 30.0).all()).collect();
             let mid = lo + CHUNK / 2.0;
-            if spots.len() < 4 || mid.distance(church.at(0.0, 25.0)) < 120.0 || mid.distance(start) < 95.0 || mid.distance(sites.trawler) < 110.0 {
+            if spots.len() < 4 || mid.distance(church.at(0.0, 25.0)) < 120.0 || mid.distance(start) < 95.0 || mid.distance(sites.trawler) < 110.0 || mid.distance(town::centre(city)) < 95.0 {
                 continue;
             }
             let hot = blast.rads(mid);
@@ -241,7 +251,7 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
     }
     // Whoever belongs to the scenes.
     for s in scenes {
-        if s.p.distance(start) < 60.0 || s.p.distance(church.at(0.0, 25.0)) < 120.0 {
+        if s.p.distance(start) < 60.0 || s.p.distance(church.at(0.0, 25.0)) < 120.0 || s.p.distance(town::centre(city)) < 80.0 {
             continue;
         }
         let mut group = |kind: Kind, n: usize, d: f32| {
@@ -261,6 +271,8 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
                     group(Kind::Haugbui, 1, 6.5);
                 }
             }
+            (Spot::Stockade, _) => group(Kind::Raider, 4, 3.4),
+            (Spot::Hamlet, _) if r.chance(0.3) => group(Kind::Draugur, 2, 3.0),
             (Spot::Graves, None) if r.chance(0.12) => group(Kind::Draugur, 2, 3.0),
             _ => {}
         }
@@ -277,6 +289,9 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
     }
     for (w, s, t) in [(Who::Sigrun, 0.0, 48.5), (Who::Bjarki, -6.5, 41.0)] {
         add(&mut pop, Kind::Survivor(w), up(church.at(s, t), church.y));
+    }
+    for (w, p) in town::people(city) {
+        add(&mut pop, Kind::Survivor(w), p);
     }
     let p = blast.zero + Vec2::new(6.0, 4.0);
     add(&mut pop, Kind::Haugbui, up(p, city.ground(p)));

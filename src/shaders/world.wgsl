@@ -197,7 +197,8 @@ fn light(world: vec3<f32>, flat_n: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, r
         if q < 1.0 {
             let dir = d / sqrt(r2);
             var w = (1.0 - q * q) * (1.0 - q * q) / max(r2, 0.04);
-            if l.color.w > 0.0 { w *= smoothstep(0.45, 0.92, dot(F.ahead.xyz, -dir)); }
+            // The torch: a wide cone that starts beyond your own hands.
+            if l.color.w > 0.0 { w *= smoothstep(0.45, 0.92, dot(F.ahead.xyz, -dir)) * smoothstep(0.3, 2.5, distance(l.pos.xyz, world)); }
             c += l.color.rgb * max(dot(n, dir), 0.0) * w * (base + ggx(n, v, dir, max(rough, 0.2), f0));
         }
     }
@@ -341,6 +342,18 @@ fn crease(p: vec3<f32>) -> f32 {
         col = mix(col, vec3(0.035, 0.032, 0.026), c1 * 0.85);
         lift -= c1 * 0.035;
     }
+    // Paving slabs in staggered rows, sunk and tilted.
+    let slab = creep * step(0.05, m.g) * (1.0 - tar) * (1.0 - debris) * (1.0 - smoothstep(25.0, 60.0, away));
+    if slab > 0.02 {
+        let row = floor(p.y / 0.6);
+        let q = vec2(p.x / 0.6 + 0.5 * (row - 2.0 * floor(row / 2.0)), p.y / 0.6);
+        let id = floor(q);
+        let e = min(fract(q), 1.0 - fract(q));
+        let own = fract(sin(dot(id, vec2(12.99, 78.23))) * 43758.5);
+        let joint = 1.0 - smoothstep(0.02, 0.05, min(e.x, e.y));
+        col *= 1.0 + slab * (0.3 * (own - 0.5) - 0.5 * joint);
+        lift += slab * (0.025 * (own - 0.5) - 0.03 * joint);
+    }
     let N = normalize(i.nor);
     let open = open_sky(i.world, N);
     // Standing water in the hollows.
@@ -355,8 +368,10 @@ fn crease(p: vec3<f32>) -> f32 {
     let r1 = cross(dpy, N);
     let r2 = cross(N, dpx);
     let det = dot(dpx, r1);
-    let slope = sign(det) * (dpdx(lift) * r1 + dpdy(lift) * r2) * (1.0 - wet) * (1.0 - smoothstep(30.0, 80.0, away));
-    let n = normalize(abs(det) * N - slope);
+    // Capped, or far stones turn to pepper.
+    var slope = (dpdx(lift) * r1 + dpdy(lift) * r2) / max(abs(det), 1e-9) * sign(det) * (1.0 - wet) * (1.0 - smoothstep(8.0, 50.0, away));
+    slope *= min(1.0, 0.55 / max(length(slope), 1e-5));
+    let n = normalize(N - slope);
     var o = light(i.world, N, n, col * 1.15, mix(0.95, 0.15, wet * (1.0 - snow)), 0.0, open);
     let glance = pow(1.0 - clamp(dot(N, normalize(F.eye.xyz - i.world)), 0.0, 1.0), 3.0);
     o = mix(o, F.air.fog * open, wet * (1.0 - snow) * (0.1 + 0.75 * glance));

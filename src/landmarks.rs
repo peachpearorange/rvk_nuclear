@@ -165,6 +165,39 @@ pub fn sun_voyager(city: &City, out: &mut Built) {
     }
 }
 
+/// The little eight-sided kiosk on Lækjartorg: white boards under a red roof in two tiers.
+pub fn kiosk(city: &City, out: &mut Built) {
+    let p = kiosk_at(city);
+    let y = city.ground(p) + 0.1;
+    let (white, red) = (Vec3::new(0.95, 0.93, 0.87), Vec3::new(0.34, 0.06, 0.04));
+    let at = |i: usize, r: f32, h: f32| up(p + Vec2::from_angle(i as f32 * 0.7854 + 0.3) * r, y + h);
+    out.solid(Mat::Concrete, up(p, y - 0.4), Vec3::new(2.0, 0.42, 2.0), 0.0, Vec3::splat(0.4));
+    for i in 0..8 {
+        let (a, b) = (at(i, 1.9, 0.0), at(i + 1, 1.9, 0.0));
+        out.g(Mat::Planks).bar(a, a + Vec3::Y * 2.7, 0.08, white);
+        if i != 2 {
+            // boarded to the counter, open above it
+            for (h0, h1) in [(0.0, 1.0), (2.2, 2.7)] {
+                let (u, v) = (Vec3::Y * h0, Vec3::Y * h1);
+                out.g(Mat::Planks).face(b + u, a + u, a + v, b + v, white);
+                out.g(Mat::Planks).face(a + u, b + u, b + v, a + v, white * 0.6);
+            }
+            out.g(Mat::Planks).bar(a.lerp(b, 0.5) + Vec3::Y, a.lerp(b, 0.5) + Vec3::Y * 2.2, 0.03, white);
+            out.shapes.push(Shape::Wall { a: a.xz(), b: b.xz(), y0: y - 1.0, y1: y + 2.7 });
+        }
+        for (r0, h0, r1, h1, m, c) in [(2.6, 2.55, 1.05, 3.5, Mat::Iron, red), (0.95, 3.5, 0.95, 4.05, Mat::Planks, white), (1.35, 3.95, 0.0, 5.0, Mat::Iron, red)] {
+            let q = [at(i + 1, r0, h0), at(i, r0, h0), at(i, r1, h1), at(i + 1, r1, h1)];
+            out.g(m).face(q[0], q[1], q[2], q[3], c);
+            out.g(m).face(q[1], q[0], q[3], q[2], c * 0.5);
+        }
+    }
+    out.g(Mat::Rust).bar(up(p, y + 4.9), up(p, y + 5.7), 0.04, Vec3::splat(0.4));
+}
+pub fn kiosk_at(city: &City) -> Vec2 {
+    let p = city.place("Lækjartorg");
+    (0..400).map(|i| p + Vec2::from_angle(i as f32 * 2.4) * (i as f32).sqrt() * 1.5).find(|q| (0..9).all(|k| city.building_at(*q + Vec2::from_angle(k as f32 * 0.785) * 5.5 * (k < 8) as i32 as f32).is_none())).unwrap_or(p)
+}
+
 /// Big made-up wrecks that must show from far away.
 pub struct Sites {
     pub plane: Vec2,

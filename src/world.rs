@@ -12,6 +12,7 @@ use crate::landmarks::*;
 use crate::Game;
 use crate::gfx::{Gfx, Light, Pixels, png};
 use crate::prelude::*;
+use crate::town;
 use std::collections::{HashMap, HashSet};
 
 pub const CHUNK: f32 = 80.0;
@@ -77,6 +78,14 @@ impl Cover {
                 }
             }
         }
+        // The ground in Skrot is trodden bare.
+        for j in 0..nz {
+            for i in 0..nx {
+                if (Vec2::new(i as f32, j as f32) * st - half).distance(town::centre(city)) < 34.0 {
+                    debris[j * nx + i] = 0.42;
+                }
+            }
+        }
         (self.debris, self.row, self.step) = (debris, nx, st);
     }
     /// How much of the city lies in pieces here, 0 to 1.1.
@@ -102,6 +111,7 @@ pub fn make() -> (City, Blast, Cover) {
         1.0 - 0.88 * m.x - 0.7 * m.y * (1.0 - m.x)
     });
     let blast = simulate(&mut city);
+    town::dig(&mut city);
     cover.strew(&city, &blast);
     city.index_buildings();
     (city, blast, cover)
@@ -123,7 +133,7 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
         }
     }
     scatter(city, blast, cover, church, &mut chunks);
-    let keep_off = |p: Vec2| p.distance(church.at(0.0, 30.0)) < 44.0 || p.distance(blast.zero) < blast.crater_r * 1.3 || p.distance(city.place("Sólfar")) < 11.0 || sites.taken(p);
+    let keep_off = |p: Vec2| p.distance(church.at(0.0, 30.0)) < 44.0 || p.distance(blast.zero) < blast.crater_r * 1.3 || p.distance(city.place("Sólfar")) < 11.0 || sites.taken(p) || town::taken(city, p) || p.distance(kiosk_at(city)) < 7.0;
     let scenes = details::plan(city, blast, cover, &keep_off);
     info!("{} scenes", scenes.len());
     let (lo, hi) = (chunk_of(-half), chunk_of(half));
@@ -187,7 +197,7 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     gfx.add_static([&g, &none, &none, &none], false, false);
 
     // Landmarks are few and must show on the skyline, so they are always at full detail.
-    for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b)] {
+    for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b)] {
         let mut b = Built::default();
         build(&mut b);
         gfx.add_static([&b.geo[0], &b.geo[1], &b.small[0], &b.small[1]], false, true);
@@ -213,7 +223,7 @@ fn scatter(city: &City, blast: &Blast, cover: &Cover, church: &Church, chunks: &
     let mut r = Rng::new(4242);
     let mut n = 1u64 << 41;
     let put = |chunks: &mut Chunks, p: Vec2, o: Outdoor| chunks.map.entry(chunk_of(p)).or_default().outdoor.push(o);
-    let free = |p: Vec2| city.building_at(p).is_none() && city.water(p).is_none() && p.distance(blast.zero) > blast.crater_r * 1.5 && p.distance(church.at(0.0, 30.0)) > 42.0;
+    let free = |p: Vec2| city.building_at(p).is_none() && city.water(p).is_none() && p.distance(blast.zero) > blast.crater_r * 1.5 && p.distance(church.at(0.0, 30.0)) > 42.0 && !town::taken(city, p);
     let psi = |p: Vec2| overpressure(p.distance(blast.zero));
     for road in &city.roads {
         let pts: Vec<Vec2> = road.pts.iter().map(v).collect();

@@ -14,7 +14,7 @@ const WALL: f32 = 30.0;
 const DEEP: f32 = 4.2;
 /// Upper floors and the walkway that joins them.
 const UPPER: f32 = 2.75;
-const STOREY: f32 = 2.6;
+pub const STOREY: f32 = 2.6;
 
 pub fn centre(city: &City) -> Vec2 {
     city.place("Klambratún") + Vec2::new(-10.0, 84.0)
@@ -74,13 +74,13 @@ impl<'a> Town<'a> {
     }
 }
 
-const COLOURS: [Vec3; 9] = [
+pub const COLOURS: [Vec3; 9] = [
     Vec3::new(0.3, 0.16, 0.1), Vec3::new(0.32, 0.32, 0.3), Vec3::new(0.12, 0.2, 0.22), Vec3::new(0.35, 0.27, 0.14), Vec3::new(0.26, 0.12, 0.08),
     Vec3::new(0.42, 0.42, 0.4), Vec3::new(0.2, 0.22, 0.2), Vec3::new(0.38, 0.2, 0.08), Vec3::new(0.1, 0.15, 0.26),
 ];
 
 /// One run of patched wall from a to b (local x, z), with a doorway and the odd window.
-fn run(k: &mut Kit, a: Vec2, b: Vec2, h: f32, door: bool) {
+pub fn run(k: &mut Kit, a: Vec2, b: Vec2, h: f32, door: bool) {
     let (len, dir) = (a.distance(b), (b - a).normalize());
     let turn = (-dir.y).atan2(dir.x);
     let gap = door.then_some((len * 0.5 - 0.65, len * 0.5 + 0.65));
@@ -122,7 +122,7 @@ fn run(k: &mut Kit, a: Vec2, b: Vec2, h: f32, door: bool) {
     }
 }
 /// Level or sloped floor over local corners, seen from both sides. `y` is the height at each corner's z.
-fn deck(k: &mut Kit, m: Mat, x0: f32, x1: f32, z0: f32, z1: f32, y0: f32, y1: f32, col: Vec3) {
+pub fn deck(k: &mut Kit, m: Mat, x0: f32, x1: f32, z0: f32, z1: f32, y0: f32, y1: f32, col: Vec3) {
     let q = [k.at.g(x0, y1, z1), k.at.g(x1, y1, z1), k.at.g(x1, y0, z0), k.at.g(x0, y0, z0)];
     k.out.g(m).face(q[0], q[1], q[2], q[3], col);
     let d = Vec3::Y * 0.08;
@@ -136,7 +136,7 @@ fn deck(k: &mut Kit, m: Mat, x0: f32, x1: f32, z0: f32, z1: f32, y0: f32, y1: f3
     k.out.shapes.push(Shape::Tile { p: q.map(|v| v.xz()).to_vec(), c: q[0].y - g.dot(q[0].xz()), g });
 }
 /// One room: `w` wide, `d` deep, door in +z. The frame's level is its floor.
-fn room(k: &mut Kit, w: f32, d: f32, roof: bool, words: &str) {
+pub fn room(k: &mut Kit, w: f32, d: f32, roof: bool, words: &str) {
     let (x, z) = (w / 2.0, d / 2.0);
     deck(k, Mat::Planks, -x, x, -z, z, 0.0, 0.0, Vec3::splat(0.42));
     run(k, Vec2::new(-x, z), Vec2::new(x, z), STOREY, true);
@@ -386,7 +386,7 @@ fn bomb(k: &mut Kit) {
 }
 
 /// What is in a room depends on whose it is.
-fn furnish(k: &mut Kit, i: usize, w: f32) {
+pub fn furnish(k: &mut Kit, i: usize, w: f32) {
     use PropKind::*;
     let x = w / 2.0;
     let none = Vec2::ZERO;

@@ -12,7 +12,7 @@ use crate::world::Cover;
 use crate::prelude::*;
 
 pub const STOREY: f32 = 3.0;
-const CELL: f32 = 1.7; // floor grid; two cells make a flight of stairs
+pub const CELL: f32 = 1.7; // floor grid; two cells make a flight of stairs
 const PANEL: f32 = 2.6; // wall panel width
 const THICK: f32 = 0.24;
 /// Floors lie this far above the tops of the walls they rest on, so the two never flicker.
@@ -49,6 +49,8 @@ pub struct Built {
     pub lights: Vec<(Vec3, Vec3, f32)>,
     pub shapes: Vec<Shape>,
     pub props: Vec<Prop>,
+    /// Where somebody stands.
+    pub people: Vec<Vec3>,
     /// For the walkability tests: (doorway, outward) and (foot of stairs, direction, height).
     #[cfg(test)]
     pub doors: Vec<(Vec2, Vec2)>,
@@ -94,20 +96,20 @@ impl Edge {
 }
 
 pub struct Plan<'a> {
-    b: &'a Building,
-    seed: u64,
-    d: Damage,
+    pub b: &'a Building,
+    pub seed: u64,
+    pub d: Damage,
     to_zero: Vec2,
-    y0: f32,
-    full: f32,
+    pub y0: f32,
+    pub full: f32,
     edges: Vec<Edge>,
     // local frame along the longest wall
-    o: Vec2,
-    u: Vec2,
-    w: Vec2,
+    pub o: Vec2,
+    pub u: Vec2,
+    pub w: Vec2,
     lo: Vec2,
     hi: Vec2,
-    gable: bool,
+    pub gable: bool,
     tint: Vec3,
     /// The ground floor.
     base: Vec3,
@@ -117,8 +119,8 @@ pub struct Plan<'a> {
     base_skin: Mat,
     win: Win,
     dorm: u32,
-    shop: bool,
-    balconies: bool,
+    pub shop: bool,
+    pub balconies: bool,
 }
 
 /// "#rgb" or "#rrggbb"
@@ -241,20 +243,20 @@ impl<'a> Plan<'a> {
         let w = ((p - self.o).dot(self.w) - self.mid_w()).abs() / ((self.hi.y - self.lo.y) / 2.0);
         self.rise() * (1.0 - w).max(0.0)
     }
-    fn cell_poly(&self, i: i32, j: i32, extra: Option<(Vec2, f32)>, size: f32) -> Vec<Vec2> {
+    pub fn cell_poly(&self, i: i32, j: i32, extra: Option<(Vec2, f32)>, size: f32) -> Vec<Vec2> {
         let (x, y) = (i as f32 * size, self.mid_w() + j as f32 * size);
         let (c, d) = (self.u.dot(self.o), self.w.dot(self.o));
         let mut planes = vec![(-self.u, -x - c), (self.u, x + size + c), (-self.w, -y - d), (self.w, y + size + d)];
         planes.extend(extra);
         clip(&self.b.poly, &planes)
     }
-    fn cell_mid(&self, i: i32, j: i32, size: f32) -> Vec2 {
+    pub fn cell_mid(&self, i: i32, j: i32, size: f32) -> Vec2 {
         self.world(Vec2::new((i as f32 + 0.5) * size, self.mid_w() + (j as f32 + 0.5) * size))
     }
-    fn corners(&self, i: i32, j: i32) -> [Vec2; 4] {
+    pub fn corners(&self, i: i32, j: i32) -> [Vec2; 4] {
         [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(a, b)| self.world(Vec2::new((i + a) as f32 * CELL, self.mid_w() + (j + b) as f32 * CELL)))
     }
-    fn range(&self, size: f32) -> (i32, i32, i32, i32) {
+    pub fn range(&self, size: f32) -> (i32, i32, i32, i32) {
         let m = self.mid_w();
         ((self.lo.x / size).floor() as i32, (self.hi.x / size).ceil() as i32, ((self.lo.y - m) / size).floor() as i32, ((self.hi.y - m) / size).ceil() as i32)
     }
@@ -371,9 +373,43 @@ impl<'a> Plan<'a> {
     }
 
     /// Rubble depth on the ground floor.
-    fn mound(&self, p: Vec2) -> f32 {
+    pub fn mound(&self, p: Vec2) -> f32 {
         let lost = (1.15 - self.standing(p) * 1.7).clamp(0.0, 1.0);
         lost * (0.55 * self.b.levels as f32 + 0.4).min(3.2) * (0.35 + 1.1 * noise(p / 2.6, self.seed + 1)) * (edge(&self.b.poly, p) / 2.4).clamp(0.06, 1.0)
+    }
+
+    /// Is all of this cell inside?
+    pub fn whole(&self, i: i32, j: i32) -> bool {
+        self.corners(i, j).iter().all(|c| inside(&self.b.poly, *c))
+    }
+    /// The first of the two cells the stairs take up.
+    pub fn stairs(&self) -> Option<(i32, i32)> {
+        if self.b.levels < 2 {
+            return None;
+        }
+        let (i0, i1, j0, j1) = self.range(CELL);
+        for j in j0..j1 {
+            for i in i0..i1 {
+                if (0..4).all(|k| self.whole(i + k, j)) && ((0..4).all(|k| self.whole(i + k, j + 1)) || (0..4).all(|k| self.whole(i + k, j - 1))) {
+                    return Some((i + 1, j));
+                }
+            }
+        }
+        None
+    }
+    /// Is there a floor here at this level? (level 0 = ground, `levels` = roof)
+    /// A slab needs neighbours to hang on to, or it would float.
+    pub fn has(&self, s: i32, i: i32, j: i32) -> bool {
+        let intact = |i: i32, j: i32| s == 0 || self.standing(self.cell_mid(i, j, CELL)) * self.full >= s as f32 * STOREY - if s == self.b.levels as i32 { 0.2 } else { 0.7 };
+        intact(i, j) && (s == 0 || [(0, -1), (1, 0), (0, 1), (-1, 0)].iter().filter(|(a, b)| intact(i + a, j + b)).count() > 2)
+    }
+    /// The cell a place is in.
+    pub fn cell_at(&self, p: Vec2) -> (i32, i32) {
+        (((p - self.o).dot(self.u) / CELL).floor() as i32, (((p - self.o).dot(self.w) - self.mid_w()) / CELL).floor() as i32)
+    }
+    /// Every wall panel: its ends, the way it faces and how high it still stands.
+    pub fn panels(&self) -> impl Iterator<Item = (Vec2, Vec2, Vec2, f32)> {
+        self.edges.iter().flat_map(|e| (0..e.n).map(move |i| (e.at(i), e.at(i + 1), e.out, e.tops[i])))
     }
 
     /// Middle of each door and the way it faces.
@@ -419,24 +455,10 @@ impl<'a> Plan<'a> {
 
         // ---- stairs: four full cells in a row (landing, two of stairs, landing) with room to walk round
         let (i0, i1, j0, j1) = self.range(CELL);
-        let whole = |i: i32, j: i32| self.corners(i, j).iter().all(|c| inside(&self.b.poly, *c));
-        let mut stairs = None;
-        if levels > 1 {
-            'find: for j in j0..j1 {
-                for i in i0..i1 {
-                    if (0..4).all(|k| whole(i + k, j)) && ((0..4).all(|k| whole(i + k, j + 1)) || (0..4).all(|k| whole(i + k, j - 1))) {
-                        stairs = Some((i + 1, j));
-                        break 'find;
-                    }
-                }
-            }
-        }
+        let whole = |i: i32, j: i32| self.whole(i, j);
+        let stairs = self.stairs();
         let is_stair = |i: i32, j: i32| stairs.is_some_and(|(a, b)| j == b && (i == a || i == a + 1));
-        // Is there a floor here at this level? (level 0 = ground, `levels` = roof)
-        let intact = |s: i32, i: i32, j: i32| s == 0 || self.standing(self.cell_mid(i, j, CELL)) * self.full >= s as f32 * STOREY - if s == levels { 0.2 } else { 0.7 };
-
-        // A slab needs neighbours to hang on to, or it would float.
-        let has = |s: i32, i: i32, j: i32| intact(s, i, j) && (s == 0 || [(0, -1), (1, 0), (0, 1), (-1, 0)].iter().filter(|(a, b)| intact(s, i + a, j + b)).count() > 2);
+        let has = |s: i32, i: i32, j: i32| self.has(s, i, j);
 
         // ---- walls
         for (ei, e) in self.edges.iter().enumerate() {
@@ -813,7 +835,7 @@ impl<'a> Plan<'a> {
                 }
                 let rad = fallen.range(1.3, 2.0) + lost * 0.9;
                 let p = m + e.out * rad * fallen.range(0.45, 0.8);
-                if city.building_at(p).is_none() && city.building_at(m + e.out * (rad * 1.5 + 1.0)).is_none() && city.water(p).is_none() {
+                if city.building_at(p).is_none() && city.building_at(m + e.out * (rad * 1.5 + 1.0)).is_none() && city.water(p).is_none() && !cover.kept(p, rad) {
                     let high = (0.35 + 0.28 * self.full / STOREY * lost).min(1.7) * fallen.range(0.7, 1.2);
                     heap(city, out, &mut fallen, p, rad, high, self.tint.lerp(Vec3::splat(0.42), 0.75));
                 }

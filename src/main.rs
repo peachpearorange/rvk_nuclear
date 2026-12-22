@@ -21,6 +21,7 @@ mod player;
 mod quest;
 mod save;
 mod sculpt;
+mod settle;
 mod sound;
 mod streets;
 #[cfg(not(target_arch = "wasm32"))]
@@ -103,10 +104,11 @@ pub struct Game {
 }
 impl Game {
     fn new() -> Game {
-        let (city, blast, cover) = world::make();
+        let (city, blast, mut cover) = world::make();
         let church = landmarks::Church::new(&city);
         let sites = landmarks::Sites::find(&city, &blast);
         let (chunks, scenes) = world::lay_out(&city, &blast, &cover, &church, &sites);
+        cover.kept = details::kept(&scenes);
         let pl = Player::new(&city);
         let pop = npc::populate(&city, &blast, &cover, &church, &sites, &scenes, pl.pos.xz());
         let mut log = player::Log::default();

@@ -1,6 +1,7 @@
 //! One saved game, written by sleeping in a bed: a file in the home folder, or the browser's storage.
 use crate::Game;
 use crate::items::{Bag, Item};
+use crate::npc::{Kind, Who};
 use crate::player::{Mode, OPENING};
 use crate::quest::{Machine, Quest};
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,10 @@ pub fn load(g: &mut Game, s: Save) {
     g.npcs.clear();
     g.pop.live.clear();
     g.pop.dead = s.dead;
+    if g.machine == Machine::Gone {
+        let gone = g.pop.spawns.iter().filter(|s| s.kind == Kind::Survivor(Who::Isleifur)).map(|s| s.id);
+        g.pop.dead.extend(gone);
+    }
     g.chunks.wait = 0.0;
     g.ready = false;
     (pl.climb, pl.step, pl.blink) = (None, 0.0, OPENING);

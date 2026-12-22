@@ -58,11 +58,13 @@ pub struct Cover {
     debris: Vec<f32>,
     row: usize,
     step: f32,
+    /// Ground that settlements keep clear.
+    pub kept: Vec<details::Kept>,
 }
 impl Cover {
     fn load(city: &City) -> Cover {
         let img = png(include_bytes!("../assets/city/ground.png"));
-        Cover { img, half: Vec2::from(city.half), debris: vec![], row: 0, step: 1.0 }
+        Cover { img, half: Vec2::from(city.half), debris: vec![], row: 0, step: 1.0, kept: vec![] }
     }
     fn strew(&mut self, city: &City, blast: &Blast) {
         let (nx, nz, st, half) = (city.nx, city.nz, city.step, self.half);
@@ -91,6 +93,9 @@ impl Cover {
             }
         }
         (self.debris, self.row, self.step) = (debris, nx, st);
+    }
+    pub fn kept(&self, p: Vec2, by: f32) -> bool {
+        self.kept.iter().any(|k| k.covers(p, by))
     }
     /// How much of the city lies in pieces here, 0 to 1.1.
     pub fn debris(&self, p: Vec2) -> f32 {
@@ -167,24 +172,21 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
         }
     }
     // Cars and trees from the walled streets went into the walls and the fires.
-    for s in scenes.iter().filter(|s| s.half > 0) {
-        let at = At { city, p: s.p, yaw: s.yaw, level: None };
-        for c in chunks.map.values_mut() {
-            c.outdoor.retain(|o| {
-                let (Outdoor::Car { p, .. } | Outdoor::Tree { p, .. }) = o else { return !matches!(o, Outdoor::Prop(q, _) if inside_street(&at, s, q.pos.xz())) };
-                !inside_street(&at, s, *p)
-            });
-        }
+    let kept = details::kept(&scenes);
+    for c in chunks.map.values_mut() {
+        c.outdoor.retain(|o| {
+            let p = match o {
+                Outdoor::Car { p, .. } | Outdoor::Tree { p, .. } => *p,
+                Outdoor::Prop(q, _) => q.pos.xz(),
+                _ => return true,
+            };
+            !kept.iter().any(|k| k.covers(p, 1.5))
+        });
     }
     for s in &scenes {
         chunks.map.entry(chunk_of(s.p)).or_default().scenes.push(s.clone());
     }
     (chunks, scenes)
-}
-
-fn inside_street(at: &At, s: &Placed, p: Vec2) -> bool {
-    let q = at.local(p);
-    q.x.abs() < s.width / 2.0 && q.y.abs() < s.half as f32 + 3.0
 }
 
 /// Hand the permanent parts of the world to the renderer: terrain, water, landmarks and the distant city.

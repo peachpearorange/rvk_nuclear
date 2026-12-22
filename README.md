@@ -42,6 +42,8 @@ The clicking gets faster where it is worse: the crater, and downwind to the east
 
 - **Ísleifur**: is building a time machine on Arnarhóll, and is a few parts short.
 
+- **Settlers**: small groups with no colours, on rooftops, in broken houses, in shacks and walled streets. Friendly. Raiders live the same way, and shoot.
+
 Also draugar, foxes and sentry robots. Cairns with orange rags mark safe paths.
 
 ## How the city is made
@@ -57,8 +59,10 @@ Also draugar, foxes and sentry robots. Cairns with orange rags mark safe paths.
    the city by `tools/looks.py`); the rest get likely ones.
 
 4. `src/details.rs` decides who has lived where since, and leaves about 9,000 small scenes behind: camps, toll barricades,
-   gardens, graves, shrines, wrecks, dead settlements, raider forts. Settlements and forts are streets
-   shut at both ends with trash walls between houses that still stand, and barricades reach from house to house. `src/town.rs` builds Skrot, `src/timemachine.rs` the time machine, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read.
+   gardens, graves, shrines, wrecks, settlements, raider forts. Some settlements and all forts are streets
+   shut at both ends with trash walls between houses that still stand, and barricades reach from house to house.
+   `src/settle.rs` builds the settlements in, on and against houses: ramps up to a flat roof or a broken floor, patched floors
+   and roofs, shacks, trash walls where the house is open, planks to the next roof, and two-storey rows of shacks. `src/town.rs` builds Skrot, `src/timemachine.rs` the time machine, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read.
 
 ## How it is drawn
 
@@ -73,7 +77,7 @@ Also draugar, foxes and sentry robots. Cairns with orange rags mark safe paths.
 `tools/fetch_assets.py` rebuilds the textures. None of the tools are needed to play.
 
 `cargo test` checks the blast curve, that doors and stairs are walkable, that no hill comes up
-through a floor, that scenes are dense, clear of walls and cheap enough to draw, and crafting, and that every model can be built. `src/testdrive.rs` plays the game
+through a floor, that scenes are dense, clear of walls and cheap enough to draw, that nearly everyone in the settlements can be reached on foot, and crafting, and that every model can be built. `src/testdrive.rs` plays the game
 from a script in `RVK_TEST`.
 
 Every push builds the web version and puts it on GitHub Pages (`.github/workflows/pages.yml`). To try it locally: `trunk serve --release`.

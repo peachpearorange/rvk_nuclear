@@ -1,6 +1,7 @@
 //! Scripted play for automated checks. Set RVK_TEST to a `;`-separated script, e.g.
 //!   RVK_TEST="go 0 0 90 -5; shot out/a; key KeyE; wait 5; state"
 //! go X Z YAW PITCH (degrees) | at PLACE YAW PITCH [back metres] | scene KIND METRES [ANGLE] | fly Y | key/hold/release NAME | click
+//! | front KIND N METRES UP [ANGLE] (the Nth settlement of a kind and folk, from in front and above)
 //! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | gallery METRES MODEL... | shot PATH | hurt HP DX DZ (from there) | state. The game exits at the end.
 use crate::player::*;
 use crate::Game;
@@ -85,6 +86,15 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             let c = up2(p, city.ground(p) + 1.0);
             aim(pl, c);
             info!("TEST scene {} at {p:.0}", a[1]);
+            s.wait = 3;
+        }
+        "front" => {
+            let n = scenes.iter().filter(|s| format!("{:?}{:?}", s.scene, s.folk).starts_with(a[1])).nth(f(2) as usize).expect("scene");
+            let at = n.p + Vec2::from_angle(-f(5).to_radians()).rotate(Vec2::new(n.yaw.sin(), n.yaw.cos())) * f(3);
+            pl.pos = up2(at, city.ground(at) + f(4) + 0.1);
+            aim(pl, up2(n.p, city.ground(n.p) + 2.5));
+            s.fly = (f(4) > 0.0).then_some(pl.pos.y);
+            info!("TEST front {} at {:.0}, house {}", a[1], n.p, n.on);
             s.wait = 3;
         }
         "weather" => g.sky.force(crate::weather::ALL.into_iter().find(|s| format!("{s:?}") == a[1]).expect("weather")),

@@ -4,7 +4,7 @@ use crate::blast::Blast;
 use crate::buildings::up;
 use crate::city::*;
 use crate::creatures;
-use crate::details::{Faction, Placed, Spot, faction};
+use crate::details::{Faction, Folk, Placed, Spot, faction};
 use crate::gfx::Scene;
 use crate::items::*;
 use crate::landmarks::{Church, Sites};
@@ -28,6 +28,8 @@ pub enum Who {
     Disa,
     Kari,
     Isleifur,
+    /// One of the many in the small settlements.
+    Settler(u16),
 }
 impl Who {
     pub fn name(self) -> &'static str {
@@ -42,6 +44,11 @@ impl Who {
             Who::Disa => "Dísa á kaffihúsinu",
             Who::Kari => "Kári í hliðinu",
             Who::Isleifur => "Ísleifur á Arnarhóli",
+            // In step with the four bodies in creatures.rs.
+            Who::Settler(n) => {
+                const NAMES: [&str; 20] = ["Birta", "Hildur", "Þorsteinn", "Aron", "Lilja", "Guðrún", "Sveinn", "Tómas", "Sóley", "Steinunn", "Helgi", "Daníel", "Embla", "Ásta", "Baldur", "Jónas", "Freyja", "Erla", "Magnús", "Elías"];
+                NAMES[n as usize % 20]
+            }
         }
     }
 }
@@ -211,6 +218,8 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
     let mut id = 1u64 << 42;
     let mut add = |pop: &mut Population, kind: Kind, at: Vec3| {
         id += 1;
+        // People are counted apart, so that no monster killed in an old save is one of them.
+        let id = if matches!(kind, Kind::Survivor(_)) { id | 1 << 46 } else { id };
         pop.spawns.push(Spawn { id, kind, at });
     };
     let half = Vec2::from(city.half);
@@ -254,7 +263,20 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
         }
     }
     // Whoever belongs to the scenes.
+    let mut settlers = 0;
     for s in scenes {
+        let mut b = crate::buildings::Built::default();
+        if s.folk != Folk::Nobody && s.half > 0 && s.scene != Spot::Stockade {
+            crate::details::build(s, city, blast, &mut b);
+        }
+        for p in b.people {
+            if s.folk == Folk::Settlers {
+                add(&mut pop, Kind::Survivor(Who::Settler(settlers)), p);
+                settlers += 1;
+            } else if s.p.distance(start) > 60.0 {
+                add(&mut pop, Kind::Raider, p);
+            }
+        }
         if s.p.distance(start) < 60.0 || s.p.distance(church.at(0.0, 25.0)) < 120.0 || s.p.distance(town::centre(city)) < 80.0 || s.p.distance(sites.machine) < 80.0 {
             continue;
         }
@@ -276,7 +298,7 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
                 }
             }
             (Spot::Stockade, _) => group(Kind::Raider, 4, 3.4),
-            (Spot::Hamlet, _) if r.chance(0.3) => group(Kind::Draugur, 2, 3.0),
+            (Spot::Hamlet, _) if s.folk == Folk::Nobody && r.chance(0.3) => group(Kind::Draugur, 2, 3.0),
             (Spot::Graves, None) if r.chance(0.12) => group(Kind::Draugur, 2, 3.0),
             _ => {}
         }
@@ -488,8 +510,11 @@ pub fn think(g: &mut Game) {
             n.yaw = dir.x.atan2(dir.y);
         }
         let floor = solids.floor(city, new.xz(), new.y + 0.5);
-        // Stay out of the sea.
-        if city.water(new.xz()).is_none_or(|w| floor > w - 0.7) {
+        // Stay out of the sea, and on the roof when only strolling.
+        if !hunting && floor < n.pos.y - 1.0 {
+            n.wander = n.home;
+            n.stuck += dt;
+        } else if city.water(new.xz()).is_none_or(|w| floor > w - 0.7) {
             n.pos = new.with_y(if floor < new.y { (new.y - 9.0 * dt).max(floor) } else { floor });
         } else {
             n.wander = n.home;

@@ -7,6 +7,7 @@ use crate::geo::*;
 use crate::items::*;
 use crate::kit::*;
 use crate::notes;
+use crate::settle;
 use crate::world::{CHUNK, Cover, chunk_id};
 use crate::prelude::*;
 
@@ -73,14 +74,27 @@ pub enum Spot {
     Rocks,
     Laundry,
     Boat,
+    /// A street between walls: people's, and raiders'.
     Hamlet,
     Stockade,
+    // built onto a house, see settle.rs
+    Roost,
+    Loft,
+    Row,
+}
+/// Who is at home in a settlement.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Folk {
+    Settlers,
+    Raiders,
+    Nobody,
 }
 use Spot::*;
 impl Spot {
     fn radius(self) -> f32 {
         match self {
             Hamlet | Stockade => 11.0,
+            Roost | Loft | Row => 5.0,
             Checkpoint | Containers => 7.0,
             Garden | Shrine | Boat => 5.5,
             Barricade | Pileup | Graves | Shack | FishRack | Heap | Tower | Playground | Laundry => 4.5,
@@ -96,10 +110,30 @@ pub struct Placed {
     pub yaw: f32,
     /// From house to house, for things that block roads.
     pub width: f32,
-    /// Half the length of the street it takes up, for things between two walls.
+    /// Half the length of the ground it keeps clear, `width` wide; 0 for everything small.
     pub half: i32,
+    pub folk: Folk,
+    /// The house it is built onto.
+    pub on: usize,
     pub who: Option<Faction>,
     pub id: u64,
+}
+
+/// Ground that a settlement keeps clear.
+pub struct Kept {
+    p: Vec2,
+    yaw: f32,
+    half: Vec2,
+}
+impl Kept {
+    pub fn covers(&self, p: Vec2, by: f32) -> bool {
+        let (s, c) = self.yaw.sin_cos();
+        let d = p - self.p;
+        Vec2::new(d.x * c - d.y * s, d.x * s + d.y * c).abs().cmplt(self.half + by).all()
+    }
+}
+pub fn kept(scenes: &[Placed]) -> Vec<Kept> {
+    scenes.iter().filter(|s| s.half > 0).map(|s| Kept { p: s.p, yaw: s.yaw, half: Vec2::new(s.width / 2.0, s.half as f32) }).collect()
 }
 
 /// How far from the middle of a street to look for its houses.
@@ -227,11 +261,8 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
     let cell = |p: Vec2| (p / 24.0).floor().as_ivec2();
     let mut add = |all: &mut Vec<Placed>, scene: Spot, p: Vec2, yaw: f32, width: f32, half: i32| {
         // Inside somebody's walls there is no room for anything else.
-        let shut = |s: &Placed| {
-            let q = At { city, p: s.p, yaw: s.yaw, level: None }.local(p);
-            q.x.abs() < s.width / 2.0 + scene.radius() && q.y.abs() < s.half as f32 + 2.0 + scene.radius().max(half as f32)
-        };
-        if all.iter().take_while(|s| s.half > 0).any(shut) {
+        let by = scene.radius().max(half as f32) + 1.0;
+        if kept(all.split_at(all.partition_point(|s| s.half > 0)).0).iter().any(|k| k.covers(p, by)) {
             return false;
         }
         for x in -1..=1 {
@@ -244,7 +275,7 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
             }
         }
         grid.entry(cell(p)).or_default().push(all.len());
-        all.push(Placed { scene, p, yaw, width, half, who: faction(city, blast, p), id: (1 << 43) | (all.len() as u64) << 8 });
+        all.push(Placed { scene, p, yaw, width, half, folk: Folk::Nobody, on: 0, who: faction(city, blast, p), id: (1 << 43) | (all.len() as u64) << 8 });
         true
     };
     let edge = Vec2::from(city.half) - 25.0;
@@ -272,7 +303,7 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
     for (i, (p, dir)) in spots.into_iter().enumerate() {
         let who = faction(city, blast, p);
         let s = if i % 3 == 0 && matches!(who, None | Some(Tollmen)) { Stockade } else if who.is_none() || who == Some(Shore) { Hamlet } else { continue };
-        if all.iter().any(|o| o.scene == s && o.p.distance(p) < 120.0) || p.distance(blast.zero) < blast.crater_r * 2.0 {
+        if all.iter().any(|o| o.scene == s && o.p.distance(p) < 100.0) || p.distance(blast.zero) < blast.crater_r * 2.0 {
             continue;
         }
         let Some((p, _)) = across(city, blast, p, dir) else { continue };
@@ -288,11 +319,42 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
         while st.half >= 14 {
             if st.fits() && st.berths(city, blast).len() >= 2 {
                 let wide = st.sides.iter().flatten().flatten().map(|f| f.0).fold(0.0, f32::max) * 2.0;
-                add(&mut all, s, p, yaw, wide, st.half);
+                if add(&mut all, s, p, yaw, wide, st.half) {
+                    all.last_mut().unwrap().folk = if s == Stockade { Folk::Raiders } else if who == Some(Shore) || r.chance(0.6) { Folk::Settlers } else { Folk::Nobody };
+                }
                 break;
             }
             st.shorten();
         }
+    }
+    // ---- others built onto a house: on the roof, on new floors where the old ones fell in, or against the wall
+    let mut houses: Vec<usize> = (0..city.buildings.len()).collect();
+    for i in (1..houses.len()).rev() {
+        houses.swap(i, r.u() as usize % (i + 1));
+    }
+    for (i, b) in houses.iter().map(|b| (0, *b)).chain(houses.iter().flat_map(|b| [(1, *b), (2, *b), (3, *b)])) {
+        let c = city.buildings[b].centre;
+        let who = faction(city, blast, c);
+        // Roofs with another in reach are rare, so those go first.
+        let s = [Roost, Roost, Loft, Row][i];
+        if who == Some(Ember) || all.iter().any(|o| o.p.distance(c) < if o.scene == s { 90.0 } else { 42.0 }) {
+            continue;
+        }
+        let place = match s {
+            Row => settle::row_at(city, blast, b).map(|(p, yaw, n)| (p, yaw, n as f32 * settle::WIDE + 0.1, 3)),
+            _ => settle::Nest::find(city, blast, b, s == Roost).filter(|n| i > 0 || settle::bridge(city, blast, n, b).is_some()).map(|n| (n.ground().0, n.ground().1, 10.0, 2)),
+        };
+        let Some((p, yaw, wide, half)) = place else { continue };
+        if keep_off(p) || keep_off(c) || !p.abs().cmplt(edge).all() || !add(&mut all, s, p, yaw, wide, half) {
+            continue;
+        }
+        let new = all.last_mut().unwrap();
+        new.on = b;
+        new.folk = match who {
+            Some(Tollmen) => Folk::Raiders,
+            Some(_) => Folk::Settlers,
+            None => *r.pick(&[Folk::Settlers, Folk::Settlers, Folk::Settlers, Folk::Raiders, Folk::Nobody]),
+        };
     }
     // ---- on the roads
     for road in &city.roads {
@@ -574,14 +636,18 @@ impl Kit<'_, '_> {
 }
 
 const NONE: Vec2 = Vec2::ZERO;
+pub fn cloth(r: &mut Rng) -> Vec3 {
+    *r.pick(&[Vec3::new(0.2, 0.05, 0.04), Vec3::new(0.05, 0.1, 0.17), Vec3::new(0.35, 0.33, 0.27), Vec3::new(0.14, 0.15, 0.08), Vec3::new(0.3, 0.2, 0.06)])
+}
 use PropKind::{Container, Scenery};
 
 pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
     let mut k = Kit { at: At { city, p: s.p, yaw: s.yaw, level: None }, r: Rng::new(s.id), out, id: s.id, who: s.who };
     let k = &mut k;
     let lived_in = s.who.is_some();
-    let cloth = |r: &mut Rng| *r.pick(&[Vec3::new(0.2, 0.05, 0.04), Vec3::new(0.05, 0.1, 0.17), Vec3::new(0.35, 0.33, 0.27), Vec3::new(0.14, 0.15, 0.08), Vec3::new(0.3, 0.2, 0.06)]);
     match s.scene {
+        Roost | Loft => settle::roost(k, s, blast),
+        Row => settle::row(k, s),
         Barricade => {
             // A wall of whatever was lying about, with one gap to be charged at.
             let w = s.width / 2.0;
@@ -733,8 +799,9 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
             k.junk(4, 4.2);
         }
         Hamlet => {
-            // A few families got through the first winters here. Not the last one.
-            let end = k.r.u() % 3;
+            // A few families got through the first winters here. In some streets, not the last one.
+            let home = s.folk == Folk::Settlers;
+            let end = if home { 3 } else { k.r.u() % 3 };
             let street = Street::new(city, blast, s.p, s.yaw, s.half);
             street.enclose(k, Wall::High, &["LOKAÐ", "VEIKIR INNI", "BANKIÐ FYRST"]);
             for (i, (x, z, side)) in street.berths(city, blast).into_iter().enumerate() {
@@ -747,10 +814,10 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                     (2, 2) => "TÓKUM GEITINA",
                     _ => *k.r.pick(&["ANNA", "JÓN + RÓSA", "HEIMA", "ÞURRKIÐ AF YKKUR"]),
                 };
-                shack(k, words, false);
+                shack(k, words, home);
             }
             k.at = street.at;
-            k.fire(0.0, 0.0, false);
+            k.fire(0.0, 0.0, home);
             for (x, z, t) in [(1.6, 0.3, -1.8), (-1.2, 1.2, 2.4), (0.1, -1.7, 0.0)] {
                 k.prop("plastic_chair", x, z, t, Scenery, NONE, 0.0);
             }
@@ -780,6 +847,15 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                     }
                     k.scrap(0.0, -4.4, 2.6, 1.9, 0.0, Some("3 DÓSIR VANTAR"));
                     k.prop("ammo_box", 1.4, -2.6, 0.3, Container, NONE, 0.0);
+                }
+                3 => {
+                    for (x, z) in [(1.4, 1.6), (-1.7, 0.2), (0.6, -2.2), (0.8, 8.0)] {
+                        let p = k.at.g(x, 0.05, z);
+                        k.out.people.push(p);
+                    }
+                    for x in [-1.2, 0.4] {
+                        k.prop("planter", x, -4.6, 0.0, Scenery, Vec2::new(0.46, 0.21), 0.42);
+                    }
                 }
                 _ => {
                     // packed and gone
@@ -1337,7 +1413,7 @@ pub fn fence(out: &mut Built, r: &mut Rng, city: &City, cover: &Cover, corners: 
         for i in 0..n {
             let (p, q) = (a.lerp(b, i as f32 / n as f32), a.lerp(b, (i + 1) as f32 / n as f32));
             let m = p.lerp(q, 0.5);
-            let blocked = [p, m, q].iter().any(|&x| city.building_at(x).is_some() || cover.at(x).x > 0.3 || city.ground(x) < 0.6);
+            let blocked = [p, m, q].iter().any(|&x| city.building_at(x).is_some() || cover.at(x).x > 0.3 || city.ground(x) < 0.6 || cover.kept(x, 0.5));
             let in_way = doors.iter().any(|(d, o)| (m - *d).dot(*o) > -1.0 && (m - *d).perp_dot(*o).abs() < 2.2);
             if blocked || in_way || r.chance(0.28) {
                 continue;
@@ -1394,7 +1470,7 @@ mod tests {
         all.iter().for_each(|s| *kinds.entry(format!("{:?}", s.scene)).or_insert(0) += 1);
         println!("{kinds:?}");
         assert!(all.len() > 3000);
-        assert_eq!(kinds.len(), 22, "every kind of scene is used");
+        assert_eq!(kinds.len(), 25, "every kind of scene is used");
         assert!(all.iter().all(|s| city.building_at(s.p).is_none()));
     }
     /// The only ways into a walled street are the gate and the houses.
@@ -1402,7 +1478,7 @@ mod tests {
     fn walled_streets_are_shut() {
         let (city, blast, cover) = crate::world::make();
         let all = plan(&city, &blast, &cover, &|_| false);
-        for s in all.iter().filter(|s| s.half > 0) {
+        for s in all.iter().filter(|s| matches!(s.scene, Hamlet | Stockade)) {
             let mut b = Built::default();
             build(s, &city, &blast, &mut b);
             let at = At { city: &city, p: s.p, yaw: s.yaw, level: None };
@@ -1452,7 +1528,7 @@ mod tests {
                 }
                 let (u, w) = if half.x > half.y { (*rot * half.x, rot.perp() * (half.y + 0.4)) } else { (rot.perp() * half.y, *rot * (half.x + 0.4)) };
                 // Over the bonnet of a car there is only a window, so look lower too.
-                let open = [0.4, 0.9].map(|h| (y1 - 0.12).min(city.ground(*at) + h).max(*y0)).map(|y| (0..9).filter(|i| {
+                let open = [0.4, 0.9].map(|h| (y1 - 0.12).min(city.ground(*at).max(*y0) + h).max(*y0)).map(|y| (0..9).filter(|i| {
                     let (o, d) = (up(*at + u * (*i as f32 / 4.0 - 1.0) * 0.95 - w, y), up(w * 2.0, 0.0));
                     !tris.iter().any(|[a, b, c]| {
                         let (e, f) = (*b - *a, *c - *a);

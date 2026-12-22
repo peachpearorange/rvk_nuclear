@@ -55,6 +55,20 @@ pub fn goals(q: Quest, m: Machine, bag: &Bag) -> Vec<(String, &'static str)> {
     to
 }
 
+/// What people in the small settlements have to say: a greeting, a question to it, and the answer.
+const SETTLERS: [((&str, &str), &str); 10] = [
+    (("Þú gekkst ekki í gegnum neitt á leiðinni upp. Gott. Hálft af þessu er bárujárn og hinn helmingurinn er bjartsýni.", "Hver smíðaði þetta?"), "Við öll. Þegar gólfið gaf sig lögðum við annað gólf ofan á gatið. Þegar þakið fór settum við bíldyr í staðinn. Húsið er orðið meira viðgerð en hús."),
+    (("Komdu inn úr vindinum. Hér rænir enginn neinn, það er ekkert að hafa.", "Af hverju búið þið hér?"), "Veggirnir voru til. Það er meira en flestir geta sagt. Og draugarnir eru latir við að klifra."),
+    (("Ertu að selja eitthvað? Nei? Þá ertu fyrsti gesturinn á árinu sem er það ekki.", "Hverjir koma hingað?"), "Fólk frá Skroti, með málm. Tollarar, með reikning. Refir, með tennur. Ég kann best við refina, þeir ljúga ekki."),
+    (("Farðu varlega við brúnina. Við misstum stól þar niður í fyrra, og það var góður stóll.", "Hvernig er útsýnið?"), "Á heiðskírum degi sérðu allt sem er farið. Á kvöldin sérðu ljósið í Hallgrímskirkju. Við horfum meira á kvöldin."),
+    (("Heyrirðu tifið? Ekki ég heldur. Þess vegna settumst við að hérna.", "Hvar er óhætt að fara um?"), "Fylgdu vörðunum. Haltu þig vestan við gíginn þegar vindurinn er að austan, og farðu inn þegar rignir. Og treystu aldrei rauðri málningu."),
+    (("Þú ert með byssu. Það er í lagi. Haltu henni bara niðri, börnin eru sofandi.", "Eru börn hér?"), "Tvö. Þau hafa aldrei séð tré með laufum. Þau halda að við höfum fundið þau upp, eins og jólasveinana."),
+    (("Ef þú ert með dósir, þá er ég með sögur. Ef þú ert ekki með dósir, þá er ég samt með sögur.", "Segðu mér eina."), "Afi var á vakt í Perlunni um morguninn. Hann sagði að fuglarnir hefðu farið fyrst, allir í einu, klukkutíma áður. Eins og einhver hefði sagt þeim frá."),
+    (("Við erum bara nokkur. Við tökum ekki pláss frá neinum.", "Láta Tollararnir ykkur í friði?"), "Þeir komu einu sinni og töldu okkur. Svo töldu þeir þrepin upp til okkar og fóru heim. Hæð er besta vörnin gegn letingjum."),
+    (("Þetta þak hélt í nótt. Ég segi það á hverjum morgni, og einn daginn hef ég rangt fyrir mér.", "Vantar ykkur eitthvað?"), "Nagla. Alltaf nagla. Og kaffi, en það er eins og að biðja um tunglið."),
+    (("Ég hélt þú værir Lilla. Hún fór að sækja vatn. Það var á þriðjudaginn.", "Á ég að svipast um eftir henni?"), "Nei. Hún gerir þetta stundum. Hún kemur aftur með vatn og segir ekkert, og við spyrjum ekki."),
+];
+
 pub fn line(who: Who, node: u32, q: Quest, m: Machine, bag: &Bag) -> (&'static str, Vec<(&'static str, Act)>) {
     use Act::*;
     match (who, node) {
@@ -152,6 +166,11 @@ pub fn line(who: Who, node: u32, q: Quest, m: Machine, bag: &Bag) -> (&'static s
             vec![("Ég skal leita.", Seek), ("Kannski seinna.", Bye)],
         ),
         (Who::Isleifur, _) => ("Þá varst þú aldrei undir Landakoti, og við hittumst aldrei. Ég biðst afsökunar á því, fyrir fram.", vec![("Eitt enn.", Go(0))]),
+        (Who::Settler(n), 0) => {
+            let (hello, ask) = SETTLERS[n as usize / 3 % SETTLERS.len()].0;
+            (hello, vec![(ask, Go(1)), ("Bless.", Bye)])
+        }
+        (Who::Settler(n), _) => (SETTLERS[n as usize / 3 % SETTLERS.len()].1, vec![("Farðu varlega.", Bye)]),
         (Who::Una, _) => (
             "Ljós, undir vatninu, á leið fyrir nesið. Stundvís eins og ferja. Og eina nóttina stoppuðu allir draugarnir í Hlíðunum og sneru að flugvellinum í klukkutíma. Eins og þeir væru að hlusta á predikun.",
             vec![("Ég læt þig í friði.", Bye)],
@@ -214,7 +233,7 @@ mod tests {
     use super::*;
     #[test]
     fn every_dialogue_can_end() {
-        for who in [Who::Sigrun, Who::Bjarki, Who::Una, Who::Stella, Who::Gunnar, Who::Ragna, Who::Otto, Who::Disa, Who::Kari, Who::Isleifur] {
+        for who in [Who::Sigrun, Who::Bjarki, Who::Una, Who::Stella, Who::Gunnar, Who::Ragna, Who::Otto, Who::Disa, Who::Kari, Who::Isleifur].into_iter().chain((0..30).map(Who::Settler)) {
             for (q, m) in [(Quest::FindHill, Machine::Unmet), (Quest::GetController, Machine::Seeking), (Quest::Done, Machine::Gone)] {
                 let (mut seen, mut todo, mut ends) = (vec![], vec![0], false);
                 while let Some(n) = todo.pop() {

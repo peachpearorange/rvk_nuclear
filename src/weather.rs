@@ -3,7 +3,7 @@ use crate::Game;
 use crate::city::Rng;
 use crate::player::Mode;
 use crate::prelude::*;
-use crate::sound::Sound;
+use crate::sound::{GUSTS, Sound};
 
 /// Same layout as in world.wgsl.
 #[repr(C)]
@@ -63,11 +63,11 @@ impl Sky {
     fn news(self) -> &'static str {
         match self {
             Overcast => "",
-            Clear => "The clouds are breaking up.",
-            Fog => "Fog is rolling in off the bay.",
-            Rain => "It starts to rain.",
-            Snow => "It starts to snow.",
-            RadStorm => "RADIATION STORM. Get under a roof.",
+            Clear => "Það er að létta til.",
+            Fog => "Þoka læðist inn af flóanum.",
+            Rain => "Það fer að rigna.",
+            Snow => "Það fer að snjóa.",
+            RadStorm => "GEISLASTORMUR. Komdu þér undir þak.",
         }
     }
 }
@@ -82,12 +82,14 @@ pub struct Weather {
     /// Until the next lightning, and until its thunder arrives.
     bolt: f32,
     thunder: f32,
+    /// Until the next squall is heard.
+    gust: f32,
     rng: Rng,
 }
 impl Weather {
     pub fn new() -> Weather {
         let seed = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(1, |d| d.as_millis() as u64);
-        Weather { sky: Overcast, air: Overcast.air(), from: Overcast.air(), since: 99.0, left: 70.0, bolt: 5.0, thunder: -1.0, rng: Rng::new(seed) }
+        Weather { sky: Overcast, air: Overcast.air(), from: Overcast.air(), since: 99.0, left: 70.0, bolt: 5.0, thunder: -1.0, gust: 0.0, rng: Rng::new(seed) }
     }
     /// At once, for tests.
     pub fn force(&mut self, s: Sky) {
@@ -167,6 +169,13 @@ pub fn change(g: &mut Game) {
     }
     let inside = solids.ceiling(pl.pos.xz(), pl.pos.y + 1.5) < pl.pos.y + 12.0;
     let k = if inside { 0.35 } else { 1.0 };
-    snd.set(Sound::Wind, (0.1 + 0.045 * wind.length()) * k);
+    snd.set(Sound::Wind, (0.1 + 0.045 * wind.length().min(3.5)) * k);
+    // Squalls, never the same twice: any of several, at any speed, whenever they like.
+    w.gust -= dt * wind.length() / 7.0;
+    if w.gust < 0.0 {
+        w.gust = w.rng.range(0.8, 7.0);
+        let (which, loud, speed) = ((w.rng.u() % GUSTS as u64) as u8, w.rng.range(0.25, 0.8), w.rng.range(0.65, 1.35));
+        snd.play_at(Sound::Gust(which), loud * (wind.length() / 7.0).min(1.0) * k, speed);
+    }
     snd.set(Sound::Rain, w.air.rain * 0.3 * k);
 }

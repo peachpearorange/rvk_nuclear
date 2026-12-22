@@ -240,8 +240,8 @@ pub fn build(city: &City, _blast: &Blast, out: &mut Built) {
 
     // ---- the ring: a room on the ground facing the wall, and one above facing the bowl
     let homes = [
-        (40.0, 7.0, "KAFFI", "HERBERGI"), (80.0, 6.4, "VERK", "HOME"), (120.0, 7.4, "", "BED 2 CANS"), (160.0, 6.0, "METAL IN", ""),
-        (200.0, 6.6, "", "NO SHOUTING"), (240.0, 7.2, "SKOLI", ""), (280.0, 6.2, "", "ELDHUS"), (320.0, 7.0, "VAKT", "RAGNA"),
+        (40.0, 7.0, "KAFFI", "HERBERGI"), (80.0, 6.4, "VERKSTÆÐI", "HEIMA"), (120.0, 7.4, "", "RÚM 2 DÓSIR"), (160.0, 6.0, "MÁLMUR", ""),
+        (200.0, 6.6, "", "EKKI ÖSKRA"), (240.0, 7.2, "SKÓLI", ""), (280.0, 6.2, "", "ELDHÚS"), (320.0, 7.0, "VAKT", "RAGNA"),
     ];
     for (i, (deg, w, low, high)) in homes.into_iter().enumerate() {
         let d = 5.0;
@@ -297,7 +297,7 @@ pub fn build(city: &City, _blast: &Blast, out: &mut Built) {
     }
 
     // ---- down in the bowl
-    for (i, (deg, words)) in [(62.0, "PRAY HERE"), (128.0, "SOUP"), (232.0, ""), (298.0, "BATH 1 CAN")].into_iter().enumerate() {
+    for (i, (deg, words)) in [(62.0, "BIÐJIÐ HÉR"), (128.0, "SÚPA"), (232.0, ""), (298.0, "BAÐ 1 DÓS")].into_iter().enumerate() {
         k.at = t.at(deg, 10.4);
         k.at.yaw += std::f32::consts::PI;
         k.at.level = Some(t.y - DEEP + 1.0);
@@ -371,7 +371,7 @@ fn bomb(k: &mut Kit) {
         y.block(k.out.g(Mat::Metal), [0.0, 0.98, -2.45], [0.75, 0.025, 0.24], green * 0.7);
     }
     let q = x.q;
-    write(k.out.g(Mat::Paint), &mut k.r, "NO 2", x.at(0.82, 0.12, 0.45), -(q * Vec3::Z), q * Vec3::Y, 0.36, 3.0, Vec3::splat(0.5));
+    write(k.out.g(Mat::Paint), &mut k.r, "NR 2", x.at(0.82, 0.12, 0.45), -(q * Vec3::Z), q * Vec3::Y, 0.36, 3.0, Vec3::splat(0.5));
     k.out.shapes.push(Shape::Box { at: g.xz(), half: Vec2::new(0.75, 1.6), rot: yaw_rot(k.at.yaw + 0.7), y0: g.y - 1.0, y1: g.y + 2.2 });
     for i in 0..26 {
         let a = i as f32 * 0.52 + 0.2;
@@ -382,7 +382,7 @@ fn bomb(k: &mut Kit) {
         k.prop("plastic_chair", x, z, t, PropKind::Scenery, Vec2::ZERO, 0.0);
     }
     k.bar(Mat::Planks, [2.6, 0.0, 4.2], [2.6, 1.5, 4.2], 0.05, Vec3::splat(0.4));
-    k.scrap(2.6, 4.3, 2.7, 1.5, 0.0, Some("DO NOT KICK"));
+    k.scrap(2.6, 4.3, 2.7, 1.5, 0.0, Some("EKKI SPARKA"));
 }
 
 /// What is in a room depends on whose it is.

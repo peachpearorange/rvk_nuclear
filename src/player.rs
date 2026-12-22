@@ -377,7 +377,7 @@ pub fn health(g: &mut Game) {
             pl.pos = pl.safe;
             pl.rads = pl.rads.min(300.0);
             pl.hp = pl.max_hp() * 0.6;
-            log.say("You come round somewhere familiar.");
+            log.say("Þú rankar við þér á kunnuglegum stað.");
         }
         return;
     }
@@ -416,37 +416,37 @@ pub fn target(g: &mut Game) {
         };
         if p.pos.distance_squared(pl.pos) < 14.0 && test(c, r, 2.9) {
             target.prompt = match p.kind {
-                PropKind::Item(i) => format!("E) TAKE\n{}", i.def().name),
-                PropKind::Note(n) => format!("E) READ\n{}", NOTES[n].title),
-                PropKind::Bench => "E) USE\nWorkbench".into(),
-                PropKind::Bed => format!("E) SLEEP AND SAVE\n{}", if p.model == "bed" { "Bed" } else { "Mattress" }),
-                _ => format!("E) SEARCH\n{}{}", container_name(p.model), if boxes.get(&p.id).is_some_and(|b| b.0.is_empty()) { " [Empty]" } else { "" }),
+                PropKind::Item(i) => format!("E) TAKA\n{}", i.def().name),
+                PropKind::Note(n) => format!("E) LESA\n{}", NOTES[n].title),
+                PropKind::Bench => "E) NOTA\nVinnubekkur".into(),
+                PropKind::Bed => format!("E) SOFA OG VISTA\n{}", if p.model == "bed" { "Rúm" } else { "Dýna" }),
+                _ => format!("E) LEITA\n{}{}", container_name(p.model), if boxes.get(&p.id).is_some_and(|b| b.0.is_empty()) { " [Tómt]" } else { "" }),
             };
             target.what = Some(Hovered::Prop(p.clone()));
         }
     }
     for n in npcs.iter() {
         if n.hp <= 0.0 && test(n.pos + Vec3::Y * 0.3, 0.8, 3.0) {
-            target.prompt = format!("E) SEARCH\n{}{}", n.kind.name(), if boxes.get(&n.id).is_some_and(|b| b.0.is_empty()) { " [Empty]" } else { "" });
+            target.prompt = format!("E) LEITA\n{}{}", n.kind.name(), if boxes.get(&n.id).is_some_and(|b| b.0.is_empty()) { " [Tómt]" } else { "" });
             target.what = Some(Hovered::Corpse(n.id, n.kind));
         } else if let Kind::Survivor(w) = n.kind
             && test(n.pos + Vec3::Y * 1.3, 0.6, 3.5)
         {
-            target.prompt = format!("E) TALK\n{}", w.name());
+            target.prompt = format!("E) TALA\n{}", w.name());
             target.what = Some(Hovered::Person(w));
         }
     }
 }
 fn container_name(m: &str) -> &'static str {
     match m {
-        "tool_chest" => "Tool Chest",
-        "military_crate" => "Military Crate",
-        "crate" => "Wooden Crate",
-        "bin" => "Rubbish Bin",
-        "cabinet" => "Cabinet",
-        "desk" => "Desk",
-        "stove" => "Stove",
-        _ => "Container",
+        "tool_chest" => "Verkfærakista",
+        "military_crate" => "Herkassi",
+        "crate" => "Trékassi",
+        "bin" => "Ruslatunna",
+        "cabinet" => "Skápur",
+        "desk" => "Skrifborð",
+        "stove" => "Eldavél",
+        _ => "Hirsla",
     }
 }
 
@@ -454,7 +454,7 @@ pub fn interact(g: &mut Game) {
     if g.mode == Mode::Play && g.input.just_pressed(Key::KeyE) && matches!(&g.target.what, Some(Hovered::Prop(p)) if p.kind == PropKind::Bed) {
         let ok = crate::save::save(g);
         g.pl.blink = BLINK;
-        g.log.say(if ok { "You sleep. Game saved." } else { "You sleep, but the game could not be saved." });
+        g.log.say(if ok { "Þú sefur. Leikurinn er vistaður." } else { "Þú sefur, en ekki tókst að vista leikinn." });
         return;
     }
     let Game { input: keys, pl, mode, target, boxes, chunks, log, snd, .. } = g;
@@ -468,7 +468,7 @@ pub fn interact(g: &mut Game) {
                 pl.bag.add(i, n);
                 chunks.taken.insert(p.id);
                 chunks.props.retain(|q| q.id != p.id);
-                log.say(if n > 1 { format!("{} ({n}) added.", i.def().name) } else { format!("{} added.", i.def().name) });
+                log.say(if n > 1 { format!("Bætt við: {} ({n})", i.def().name) } else { format!("Bætt við: {}", i.def().name) });
                 snd.play(Sound::Pick, 0.4);
             }
             PropKind::Note(n) => *mode = Mode::Note(n),
@@ -541,7 +541,7 @@ pub fn fight(g: &mut Game) {
     }
     if w.ammo.is_some() {
         if loaded == 0 {
-            log.say("Out of ammo.");
+            log.say("Skotin eru búin.");
             return;
         }
         pl.clip.insert(item, loaded - 1);
@@ -586,7 +586,7 @@ pub fn fight(g: &mut Game) {
             }
             fx.wound(n.kind, at, d);
             if n.hp <= 0.0 {
-                log.say(format!("{} killed.", n.kind.name()));
+                log.say(format!("{} liggur í valnum.", n.kind.name()));
             }
         }
         // Gunfire carries.

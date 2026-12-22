@@ -216,11 +216,11 @@ pub fn build(t: &Thing, city: &City, out: &mut Built) {
             }
             let (paper, ink, text) = *r.pick(&[
                 (RED, WHITE, "HEKLA COLA ÍSKALT"),
-                (Vec3::new(0.05, 0.27, 0.27), WHITE, "FLY NORTH TODAY"),
-                (YELLOW, RED, "BRENNA GAS AND FUEL"),
-                (WHITE, BLUE, "LANDAKOT SHELTERS ARE SAFE"),
-                (BLUE, YELLOW, "THE FUTURE IS WARM"),
-                (WHITE * 0.9, RED, "SKYR FOR STRONG CHILDREN"),
+                (Vec3::new(0.05, 0.27, 0.27), WHITE, "FLJÚGÐU NORÐUR Í DAG"),
+                (YELLOW, RED, "BRENNA GAS OG OLÍA"),
+                (WHITE, BLUE, "SKÝLIN Í LANDAKOTI ERU ÖRUGG"),
+                (BLUE, YELLOW, "FRAMTÍÐIN ER HLÝ"),
+                (WHITE * 0.9, RED, "SKYR FYRIR STERK BÖRN"),
             ]);
             let at = |x: f32, y: f32, z: f32| mid + n * (0.055 + z) + u * x * w + Vec3::Y * y * h;
             let mut sheet = |a: f32, b: f32, c: f32, e: f32, z: f32, col: Vec3| {

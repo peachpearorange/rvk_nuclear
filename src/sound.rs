@@ -7,6 +7,8 @@ pub enum Sound {
     Click, Shot, Rifle, Laser, Reload, Swing, Hit, Hurt, Clang, Boom, Thunder, Pick, Beep, Shout, Yap,
     /// One of three, so that a crowd of draugar doesn't chant.
     Growl(u8),
+    /// One of `GUSTS`.
+    Gust(u8),
     // these play over and over
     Wind, Rain, Music,
 }
@@ -109,6 +111,26 @@ fn voice(seed: u64, len: f32, air: f32, rough: f32, mouth: impl Fn(f32) -> (f32,
     });
     level(v, 0.9)
 }
+pub const GUSTS: usize = 6;
+/// One squall. It swells and slackens unevenly, and howls higher the harder it blows.
+fn gust(seed: u64) -> Vec<f32> {
+    let mut r = Rng::new(seed);
+    let len = r.range(3.5, 7.5);
+    let force: Vec<f32> = (0..20).map(|_| r.range(0.15, 1.0)).collect();
+    let hz = r.range(260.0, 620.0);
+    let (mut howl, mut over, mut roar) = (band(hz, r.range(3.0, 7.0)), band(hz * r.range(1.7, 2.6), 5.0), band(130.0, 0.6));
+    let pace = r.range(1.2, 2.4);
+    level(wav(len, |t| {
+        let x = t * pace;
+        let (i, k) = (x as usize, x.fract());
+        let k = k * k * (3.0 - 2.0 * k);
+        let f = (force[i] * (1.0 - k) + force[i + 1] * k) * (t / len * std::f32::consts::PI).sin();
+        let n = r.range(-1.0, 1.0);
+        let bend = 0.7 + 0.7 * f;
+        let grit = if r.f() > 0.9985 { n * 0.35 } else { 0.0 };
+        (howl(n, bend) * 0.8 + over(n, bend) * 0.3 * f + roar(n, 1.0) * 1.6 + n * 0.05 * f + grit) * f
+    }), 0.9)
+}
 fn synth() -> HashMap<Sound, Vec<f32>> {
     let mut r = Rng::new(3);
     let mut n = move || r.range(-1.0, 1.0);
@@ -147,9 +169,12 @@ fn synth() -> HashMap<Sound, Vec<f32>> {
     m.insert(Sound::Clang, wav(0.5, |t| n() * (-t * 140.0).exp() * 0.8 + [(523.0, 15.0), (1370.0, 11.0), (2210.0, 17.0), (3480.0, 24.0)].iter().map(|(f, d)| sin(t, *f) * (-t * d).exp() * 0.24).sum::<f32>()));
     m.insert(Sound::Boom, wav(1.8, |t| (lp(n(), 0.06 + 0.5 * (-t * 14.0).exp()) * 3.2 + sin(t, 52.0 - t * 12.0)) * (-t * 3.2).exp()));
     m.insert(Sound::Thunder, wav(4.0, |t| lp(n(), 0.025) * 6.0 * (t * 9.0).min(1.0) * (-t * 0.9).exp() * (0.6 + 0.4 * sin(t, 1.7) * sin(t, 0.6))));
-    // Steady air with a thin whistle in it. Slow swells would sound like surf.
-    let mut air = band(700.0, 3.0);
-    m.insert(Sound::Wind, seamless(9.0, |t| lp(n(), 0.05) * 1.1 + air(n(), 1.0 + 0.25 * sin(t, 0.31) + 0.12 * sin(t, 0.83)) * 0.12));
+    // Steady air: anything that rose and fell in it would be heard coming round again. Gusts come on top.
+    let mut air = band(700.0, 1.0);
+    m.insert(Sound::Wind, seamless(9.0, |_| lp(n(), 0.05) * 1.1 + air(n(), 1.0) * 0.12));
+    for k in 0..GUSTS as u8 {
+        m.insert(Sound::Gust(k), gust(40 + k as u64));
+    }
     let mut hiss = 0.0;
     m.insert(Sound::Rain, seamless(5.0, |_| {
         let x = n();
@@ -172,6 +197,7 @@ mod out {
     struct Voice {
         data: Arc<Vec<f32>>,
         at: f32,
+        speed: f32,
         vol: f32,
         /// Which one, if it plays over and over.
         repeat: Option<Sound>,
@@ -186,20 +212,23 @@ mod out {
         pub fn new() -> Sounds {
             let voices: Arc<Mutex<Vec<Voice>>> = Default::default();
             let mut s = Sounds { all: synth().into_iter().map(|(k, v)| (k, Arc::new(v))).collect(), _stream: open(voices.clone()), voices };
-            LOOPS.iter().for_each(|(l, vol)| s.start(*l, *vol, true));
+            LOOPS.iter().for_each(|(l, vol)| s.start(*l, *vol, 1.0, true));
             s
         }
         /// Loudness of something that plays over and over.
         pub fn set(&mut self, s: Sound, vol: f32) {
             self.voices.lock().unwrap().iter_mut().filter(|v| v.repeat == Some(s)).for_each(|v| v.vol = vol);
         }
-        fn start(&mut self, s: Sound, vol: f32, repeat: bool) {
+        fn start(&mut self, s: Sound, vol: f32, speed: f32, repeat: bool) {
             if self._stream.is_some() {
-                self.voices.lock().unwrap().push(Voice { data: self.all[&s].clone(), at: 0.0, vol, repeat: repeat.then_some(s) });
+                self.voices.lock().unwrap().push(Voice { data: self.all[&s].clone(), at: 0.0, speed, vol, repeat: repeat.then_some(s) });
             }
         }
         pub fn play(&mut self, s: Sound, vol: f32) {
-            self.start(s, vol, false);
+            self.start(s, vol, 1.0, false);
+        }
+        pub fn play_at(&mut self, s: Sound, vol: f32, speed: f32) {
+            self.start(s, vol, speed, false);
         }
         pub fn wake(&self) {}
     }
@@ -223,7 +252,7 @@ mod out {
                     };
                     let b = v.data.get(i + 1).copied().unwrap_or(a);
                     sum += (a + (b - a) * v.at.fract()) * v.vol;
-                    v.at += step;
+                    v.at += step * v.speed;
                     true
                 });
                 frame.fill(sum.clamp(-1.0, 1.0));
@@ -257,7 +286,7 @@ mod out {
                 (c, all)
             }), HashMap::new());
             for (l, vol) in LOOPS {
-                if let Some(g) = s.start(l, vol, true) {
+                if let Some(g) = s.start(l, vol, 1.0, true) {
                     s.1.insert(l, g);
                 }
             }
@@ -269,11 +298,12 @@ mod out {
                 g.gain().set_value(vol);
             }
         }
-        fn start(&self, s: Sound, vol: f32, repeat: bool) -> Option<GainNode> {
+        fn start(&self, s: Sound, vol: f32, speed: f32, repeat: bool) -> Option<GainNode> {
             let (c, all) = self.0.as_ref()?;
             let (src, gain) = (c.create_buffer_source().ok()?, c.create_gain().ok()?);
             src.set_buffer(all.get(&s));
             src.set_loop(repeat);
+            src.playback_rate().set_value(speed);
             gain.gain().set_value(vol);
             src.connect_with_audio_node(&gain).ok()?;
             gain.connect_with_audio_node(&c.destination()).ok()?;
@@ -281,7 +311,10 @@ mod out {
             Some(gain)
         }
         pub fn play(&mut self, s: Sound, vol: f32) {
-            self.start(s, vol, false);
+            self.start(s, vol, 1.0, false);
+        }
+        pub fn play_at(&mut self, s: Sound, vol: f32, speed: f32) {
+            self.start(s, vol, speed, false);
         }
         /// Browsers keep a page silent until it is clicked.
         pub fn wake(&self) {

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="is">
   <head>
     <meta charset="utf-8"/>
     <title>Reykjavík Nuclear</title>
@@ -11,11 +11,11 @@
     <link data-trunk rel="rust" data-bin="rvk_nuclear"/>
   </head>
   <body>
-    <p id="status">LOADING</p>
+    <p id="status">HLEÐ</p>
     <script>
       // Browsers only go fullscreen in answer to a click.
       addEventListener("click", () => document.fullscreenElement || document.documentElement.requestFullscreen?.());
-      if (!navigator.gpu) document.getElementById("status").textContent = "This game needs WebGPU. Use a current Chrome, Edge, Firefox or Safari.";
+      if (!navigator.gpu) document.getElementById("status").textContent = "Leikurinn þarf WebGPU. Notaðu nýlegan Chrome, Edge, Firefox eða Safari.";
     </script>
   </body>
 </html>

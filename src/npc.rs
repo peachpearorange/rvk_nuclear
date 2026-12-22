@@ -31,15 +31,15 @@ pub enum Who {
 impl Who {
     pub fn name(self) -> &'static str {
         match self {
-            Who::Sigrun => "Sigrún, Warden of the Hill",
-            Who::Bjarki => "Bjarki the Medic",
-            Who::Una => "Una of the Shore",
-            Who::Stella => "Stella, Skipper at Grandi",
-            Who::Gunnar => "Gunnar the Gardener",
-            Who::Ragna => "Ragna, Mayor of Skrot",
-            Who::Otto => "Ottó, Keeper of the Bomb",
-            Who::Disa => "Dísa of the Café",
-            Who::Kari => "Kári at the Gate",
+            Who::Sigrun => "Sigrún, vörður Hæðarinnar",
+            Who::Bjarki => "Bjarki sjúkraliði",
+            Who::Una => "Una á ströndinni",
+            Who::Stella => "Stella, skipstjóri á Granda",
+            Who::Gunnar => "Gunnar garðyrkjumaður",
+            Who::Ragna => "Ragna, bæjarstjóri í Skroti",
+            Who::Otto => "Ottó sprengjuvörður",
+            Who::Disa => "Dísa á kaffihúsinu",
+            Who::Kari => "Kári í hliðinu",
         }
     }
 }
@@ -70,10 +70,10 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Kind::Draugur => "Draugur",
-            Kind::Fox => "Mutant Fox",
-            Kind::Raider => "Raider",
-            Kind::Robot => "Sentry Robot",
-            Kind::Ember => "Ember Cultist",
+            Kind::Fox => "Stökkbreyttur refur",
+            Kind::Raider => "Ræningi",
+            Kind::Robot => "Varðvélmenni",
+            Kind::Ember => "Glóðardýrkandi",
             Kind::Haugbui => "Haugbúi",
             Kind::Survivor(w) => w.name(),
         }

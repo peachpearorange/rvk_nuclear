@@ -23,9 +23,9 @@ pub enum Act {
 impl Quest {
     pub fn objective(self, bag: &Bag) -> &'static str {
         match self {
-            Quest::FindHill => "Find the people in Hallgrímskirkja",
-            Quest::GetController if bag.count(Item::PumpController) > 0 => "Return the pump controller to Sigrún",
-            Quest::GetController => "Find a pump controller in Harpa",
+            Quest::FindHill => "Finndu fólkið í Hallgrímskirkju",
+            Quest::GetController if bag.count(Item::PumpController) > 0 => "Færðu Sigrúnu dælustýringuna",
+            Quest::GetController => "Finndu dælustýringu í Hörpu",
             Quest::Done => "",
         }
     }
@@ -45,78 +45,78 @@ pub fn line(who: Who, node: u32, q: Quest, bag: &Bag) -> (&'static str, Vec<(&'s
     match (who, node) {
         (Who::Sigrun, 0) => match q {
             Quest::FindHill => (
-                "You're not one of Austurvöllur's lot, or you'd have come in shooting. From under Landakot? We thought that shelter was a tomb. Sit. The walls are thick and the dust stays outside, mostly.",
-                vec![("What happened to the city?", Go(1)), ("You look like you need something.", Go(2)), ("Goodbye.", Bye)],
+                "Ekki ertu frá þeim á Austurvelli, þá hefðirðu komið inn skjótandi. Undan Landakoti? Við héldum að það skýli væri gröf. Sestu. Veggirnir eru þykkir og rykið heldur sig úti, að mestu.",
+                vec![("Hvað kom fyrir borgina?", Go(1)), ("Þú lítur út fyrir að vanta eitthvað.", Go(2)), ("Bless.", Bye)],
             ),
-            Quest::GetController if bag.count(Item::PumpController) > 0 => ("Is that what I think it is?", vec![("One pump controller. Barely scorched.", HandOver), ("Not yet.", Bye)]),
-            Quest::GetController => ("Harpa's plant room, down by the harbour. Mind the sentries, they still think it's opening night.", vec![("What happened to the city?", Go(1)), ("I'm on it.", Bye)]),
-            Quest::Done => ("Feel that? The floor's warm. First time in nine winters. You've a bed here as long as there's a here.", vec![("What happened to the city?", Go(1)), ("Goodbye.", Bye)]),
+            Quest::GetController if bag.count(Item::PumpController) > 0 => ("Er þetta það sem ég held að það sé?", vec![("Ein dælustýring. Varla sviðin.", HandOver), ("Ekki strax.", Bye)]),
+            Quest::GetController => ("Vélarrýmið í Hörpu, niðri við höfn. Varaðu þig á varðvélmennunum, þau halda enn að það sé frumsýningarkvöld.", vec![("Hvað kom fyrir borgina?", Go(1)), ("Ég er að vinna í því.", Bye)]),
+            Quest::Done => ("Finnurðu þetta? Gólfið er volgt. Í fyrsta sinn í níu vetur. Þú átt rúm hér svo lengi sem hér er til.", vec![("Hvað kom fyrir borgina?", Go(1)), ("Bless.", Bye)]),
         },
         (Who::Sigrun, 1) => (
-            "One bomb, on the airport. Fifteen kilotons, Bjarki reckons, from the size of the hole. The hill took the worst of it for Laugavegur. Everything south of the pond just... lay down. Then the wind turned east and it rained black on Hlíðar for two days.",
-            vec![("Who would bomb Reykjavík?", Go(3)), ("Back up a bit.", Go(0))],
+            "Ein sprengja, á flugvöllinn. Fimmtán kílótonn, giskar Bjarki á, miðað við stærðina á holunni. Hæðin tók það versta af Laugaveginum. Allt sunnan við Tjörnina bara... lagðist niður. Svo snerist vindurinn og það rigndi svörtu yfir Hlíðarnar í tvo daga.",
+            vec![("Hver myndi sprengja Reykjavík?", Go(3)), ("Aftur að hinu.", Go(0))],
         ),
         (Who::Sigrun, 2) => (
-            "Heat. The borehole under us still runs at ninety degrees, but the pump controller burned out. Harpa has the same model in its plant room. Bring it and I'll give you my father's rifle. I'm too old to shoot straight.",
-            vec![("I'll get it.", Accept), ("Let me think about it.", Bye)],
+            "Hita. Borholan undir okkur er ennþá níutíu gráður, en dælustýringin brann yfir. Í vélarrýminu í Hörpu er alveg eins stýring. Komdu með hana og þú færð riffilinn hans pabba. Ég er orðin of gömul til að hitta neitt.",
+            vec![("Ég næ í hana.", Accept), ("Leyfðu mér að hugsa málið.", Bye)],
         ),
         (Who::Sigrun, _) => (
-            "Nobody. Everybody. The radio said it was a mistake, then the radio said nothing. Funny thing is, the hole has been ticking louder every year. Not quieter. Louder.",
-            vec![("Back up a bit.", Go(0))],
+            "Enginn. Allir. Útvarpið sagði að þetta væru mistök, svo sagði útvarpið ekki neitt. Það skrýtna er að holan tifar hærra með hverju árinu. Ekki lægra. Hærra.",
+            vec![("Aftur að hinu.", Go(0))],
         ),
         (Who::Bjarki, 0) => (
-            "Bjarki. I was a dentist. Now I'm the hospital. What hurts?",
-            vec![("Patch me up.", Heal), ("I'm glowing. (1 RadFlush)", Decontaminate), ("Any advice?", Go(1)), ("Nothing. Goodbye.", Bye)],
+            "Bjarki. Ég var tannlæknir. Nú er ég spítalinn. Hvar er þér illt?",
+            vec![("Tjaslaðu mér saman.", Heal), ("Ég lýsi í myrkri. (1 Geislaskol)", Decontaminate), ("Einhver ráð?", Go(1)), ("Hvergi. Bless.", Bye)],
         ),
         (Who::Bjarki, _) => (
-            "Break down what you find. There's a bench by the wall; a camera's glass and a dead laptop's guts are worth more than either was new. Stay indoors when the clicking starts. And the draugar? They were people. They don't mind the crater. They like it.",
-            vec![("Thanks.", Bye)],
+            "Taktu í sundur það sem þú finnur. Það er vinnubekkur við vegginn. Glerið úr myndavél og innyflin úr ónýtri fartölvu eru meira virði en tækin voru ný. Vertu inni þegar tifið byrjar. Og draugarnir? Þeir voru fólk. Þeim er sama um gíginn. Þeim líður vel þar.",
+            vec![("Takk.", Bye)],
         ),
         (Who::Una, 0) => (
-            "Sit with me. The ship's pointing the right way, you know. Everyone else in this city looks at the hole. Sólfar looks at the sea.",
-            vec![("Aren't you afraid out here?", Go(1)), ("What have you seen?", Go(2)), ("Goodbye.", Bye)],
+            "Sestu hjá mér. Skipið snýr nefnilega rétt. Allir aðrir í þessari borg horfa á holuna. Sólfarið horfir á hafið.",
+            vec![("Ertu ekki hrædd hérna úti?", Go(1)), ("Hvað hefurðu séð?", Go(2)), ("Bless.", Bye)],
         ),
-        (Who::Una, 1) => ("The foxes come at dusk. Big as ponies, some of them, and bald. They never touch me. I used to feed one, before.", vec![("Right.", Go(0))]),
+        (Who::Una, 1) => ("Refirnir koma í rökkrinu. Sumir stórir eins og folöld, og sköllóttir. Þeir snerta mig aldrei. Ég gaf einum að éta, áður fyrr.", vec![("Einmitt.", Go(0))]),
         (Who::Stella, 0) => (
-            "Mind the ropes. If you're from the Tollmen, we've already paid. If you're from the hole, turn round. If you're hungry, sit.",
-            vec![("Who are the Tollmen?", Go(1)), ("What's wrong with the people at the hole?", Go(2)), ("Why live on a boat that can't sail?", Go(3)), ("Fair winds.", Bye)],
+            "Passaðu þig á köðlunum. Ef þú ert frá Tollurunum erum við búin að borga. Ef þú ert frá holunni, snúðu við. Ef þig vantar mat, sestu.",
+            vec![("Hverjir eru Tollararnir?", Go(1)), ("Hvað er að fólkinu við holuna?", Go(2)), ("Af hverju að búa í bát sem getur ekki siglt?", Go(3)), ("Góðan byr.", Bye)],
         ),
-        (Who::Stella, 1) => ("Boys with scrap walls. They hold Austurvöllur and Hlemmur and charge you for walking between. Used to be a neighbourhood watch, if you can believe it. The watching stuck. The neighbourhood didn't.", vec![("Another thing.", Go(0))]),
+        (Who::Stella, 1) => ("Strákar með skrotveggi. Þeir halda Austurvelli og Hlemmi og rukka fyrir að ganga á milli. Þetta var einu sinni nágrannavarsla, hvort sem þú trúir því eða ekki. Varslan entist. Nágrannarnir ekki.", vec![("Eitt enn.", Go(0))]),
         (Who::Stella, 2) => (
-            "The Ember. They say it's warm down there, and it is. They sit by it until they stop minding. The ones who sit longest get big. Haugbúi, my grandmother would have said. Mound-dweller. Don't fight one on foot in the open. Get indoors, they don't fit.",
-            vec![("Another thing.", Go(0))],
+            "Glóðin. Þau segja að það sé hlýtt þarna niðri, og það er það. Þau sitja við hana þangað til þeim er orðið sama. Þau sem sitja lengst verða stór. Haugbúar, hefði amma sagt. Ekki berjast við haugbúa á bersvæði. Farðu inn, þeir komast ekki um dyrnar.",
+            vec![("Eitt enn.", Go(0))],
         ),
-        (Who::Stella, _) => ("She sailed right up here on the wave. Twelve metres of water under a boat that wanted four. Everything I own was aboard, so I never saw a reason to get off.", vec![("Another thing.", Go(0))]),
+        (Who::Stella, _) => ("Hún sigldi beint hingað upp á öldunni. Tólf metra dýpi undir bát sem þurfti fjóra. Allt sem ég á var um borð, svo ég sá aldrei ástæðu til að fara í land.", vec![("Eitt enn.", Go(0))]),
         (Who::Gunnar, 0) => (
-            "Careful, that's a rutabaga. That one as well. Everything you're standing near is a rutabaga.",
-            vec![("How does anything grow here?", Go(1)), ("Is it safe around the hill?", Go(2)), ("I'll watch my step.", Bye)],
+            "Varlega, þetta er rófa. Og þetta líka. Allt sem þú stendur nálægt er rófa.",
+            vec![("Hvernig getur eitthvað vaxið hérna?", Go(1)), ("Er óhætt að vera á ferð hér í kring?", Go(2)), ("Ég skal gá hvar ég stíg.", Bye)],
         ),
-        (Who::Gunnar, 1) => ("We scraped off the top half-metre and threw it over the wall. Took six of us four summers. Now we grow in what the glaciers left. It tastes of stone, but it doesn't tick.", vec![("Another thing.", Go(0))]),
-        (Who::Gunnar, _) => ("Follow the cairns with the orange rags, they mark the way folk have walked without clicking. White paint is ours. Red paint, have cans ready. Green paint, go back.", vec![("Another thing.", Go(0))]),
+        (Who::Gunnar, 1) => ("Við skófum efsta hálfa metrann af og hentum honum yfir vegginn. Vorum sex í fjögur sumur. Nú ræktum við í því sem jöklarnir skildu eftir. Það er steinbragð af þessu, en það tifar ekki.", vec![("Eitt enn.", Go(0))]),
+        (Who::Gunnar, _) => ("Fylgdu vörðunum með appelsínugulu tuskunum, þær merkja leiðir sem fólk hefur gengið án þess að tifa. Hvít málning er okkar. Rauð málning, hafðu dósir tilbúnar. Græn málning, snúðu við.", vec![("Eitt enn.", Go(0))]),
         (Who::Kari, 0) => (
-            "Hands where I can see them. Good. Now wipe your feet, there's a bomb in there and Ragna's just swept round it.",
-            vec![("A bomb?", Go(1)), ("Who do you keep out?", Go(2)), ("Feet wiped.", Bye)],
+            "Hendurnar þar sem ég sé þær. Gott. Þurrkaðu nú af þér, það er sprengja þarna inni og Ragna er nýbúin að sópa í kringum hana.",
+            vec![("Sprengja?", Go(1)), ("Hverjum haldið þið úti?", Go(2)), ("Búið að þurrka.", Bye)],
         ),
-        (Who::Kari, 1) => ("Everyone says one fell on us. Two fell. This one landed in the football pitch and lay there. My father walked up and knocked on it. It's that sort of town.", vec![("Right.", Go(0))]),
-        (Who::Kari, _) => ("Tollmen, mostly. They've forts out past Hlemmur, timber ones. Draugar don't bother us. They come as far as the wall, listen for a bit, and go home.", vec![("Right.", Go(0))]),
+        (Who::Kari, 1) => ("Allir segja að ein hafi fallið á okkur. Þær voru tvær. Þessi lenti á fótboltavellinum og lá þar. Pabbi gekk að henni og bankaði. Þetta er svoleiðis bær.", vec![("Einmitt.", Go(0))]),
+        (Who::Kari, _) => ("Tollurum, aðallega. Þeir eru með virki úr timbri fyrir utan Hlemm. Draugarnir trufla okkur ekki. Þeir koma upp að veggnum, hlusta smástund og fara heim.", vec![("Einmitt.", Go(0))]),
         (Who::Ragna, 0) => (
-            "Welcome to Skrot. Every sheet of it was something else once. The gate was a Boeing. What are you: buying, selling, or lost?",
-            vec![("Why build round a bomb?", Go(1)), ("There are empty camps all over the city.", Go(2)), ("Just looking.", Bye)],
+            "Þetta er Skrot. Hver einasta plata hér var eitthvað annað einu sinni. Hliðið var Boeing. Hvort ertu hér til að kaupa, selja eða spyrja til vegar?",
+            vec![("Af hverju að byggja í kringum sprengju?", Go(1)), ("Það eru tómar búðir út um alla borg.", Go(2)), ("Bara að skoða.", Bye)],
         ),
-        (Who::Ragna, 1) => ("Because nobody robs a town with a bomb in it. The Tollmen came once, forty of them. Ottó stood on the casing with a hammer and asked them to leave. They left.", vec![("Another thing.", Go(0))]),
-        (Who::Ragna, _) => ("That was us, the first ten years. Four families, a fire, a line of washing. Some got sick. Some were late paying. The clever ones came here and brought their roofs with them.", vec![("Another thing.", Go(0))]),
-        (Who::Otto, 0) => ("Shh. Put your hand on it. Go on. Warm, isn't it?", vec![("Is it going to explode?", Go(1)), ("What does NO 2 mean?", Go(2)), ("I'll keep my hands to myself.", Bye)]),
-        (Who::Otto, 1) => ("I was an electrician. I've had the panel off. There is no fuse in it. There's no place for a fuse in it. Somebody dropped this on us with great care, and it isn't a bomb.", vec![("Then what is it?", Go(3))]),
-        (Who::Otto, 2) => ("That there was a number one. You've seen the hole. I often wonder who was counting, and how far they got.", vec![("Hm.", Go(0))]),
-        (Who::Otto, _) => ("It hums. Low, all night. The hole at the airport hums as well. I've stood halfway between with my eyes shut. They're taking turns.", vec![("I should go.", Bye)]),
+        (Who::Ragna, 1) => ("Af því að enginn rænir bæ með sprengju í. Tollararnir komu einu sinni, fjörutíu talsins. Ottó stóð uppi á henni með hamar og bað þá að fara. Þeir fóru.", vec![("Eitt enn.", Go(0))]),
+        (Who::Ragna, _) => ("Það vorum við, fyrstu tíu árin. Fjórar fjölskyldur, eldur, þvottasnúra. Sumir veiktust. Sumir borguðu of seint. Þeir klóku komu hingað og tóku þakið með sér.", vec![("Eitt enn.", Go(0))]),
+        (Who::Otto, 0) => ("Uss. Leggðu höndina á hana. Svona nú. Volg, ekki satt?", vec![("Mun hún springa?", Go(1)), ("Hvað þýðir NR 2?", Go(2)), ("Ég hef hendurnar bara hjá mér.", Bye)]),
+        (Who::Otto, 1) => ("Ég var rafvirki. Ég hef tekið hlífina af. Það er engin kveikja í henni. Það er enginn staður fyrir kveikju í henni. Einhver lét þetta falla á okkur af mikilli vandvirkni, og þetta er ekki sprengja.", vec![("Hvað er þetta þá?", Go(3))]),
+        (Who::Otto, 2) => ("Að það var til númer eitt. Þú hefur séð holuna. Ég hugsa oft um hver var að telja, og hversu langt var talið.", vec![("Hm.", Go(0))]),
+        (Who::Otto, _) => ("Hún raular. Lágt, alla nóttina. Holan á flugvellinum raular líka. Ég hef staðið mitt á milli með lokuð augun. Þær skiptast á.", vec![("Ég ætti að fara.", Bye)]),
         (Who::Disa, 0) => (
-            "Sit anywhere that holds you. It's soup. It was soup yesterday. If you're bleeding, bleed on the lino, it wipes.",
-            vec![("Could you patch me up?", Heal), ("Heard anything lately?", Go(1)), ("Not hungry.", Bye)],
+            "Sestu hvar sem eitthvað heldur þér. Það er súpa. Það var súpa í gær. Ef þér blæðir, láttu blæða á dúkinn, hann má þurrka.",
+            vec![("Geturðu tjaslað mér saman?", Heal), ("Eitthvað að frétta?", Go(1)), ("Ekkert fyrir mig.", Bye)],
         ),
-        (Who::Disa, _) => ("The robots at Harpa have started a new programme. Kári heard it from the shore road. Mahler, he says, and they've left gaps for the audience to cough.", vec![("Good for them.", Bye)]),
+        (Who::Disa, _) => ("Vélmennin í Hörpu eru byrjuð á nýrri dagskrá. Kári heyrði í þeim frá Sæbrautinni. Mahler, segir hann, og þau skilja eftir þagnir svo áheyrendur geti hóstað.", vec![("Gott hjá þeim.", Bye)]),
         (Who::Una, _) => (
-            "Lights, under the water, going round the point. Regular as a ferry. And one night all the draugar in Hlíðar stopped and faced the airport for an hour. Like listening to a sermon.",
-            vec![("I'll leave you to it.", Bye)],
+            "Ljós, undir vatninu, á leið fyrir nesið. Stundvís eins og ferja. Og eina nóttina stoppuðu allir draugarnir í Hlíðunum og sneru að flugvellinum í klukkutíma. Eins og þeir væru að hlusta á predikun.",
+            vec![("Ég læt þig í friði.", Bye)],
         ),
     }
 }
@@ -128,28 +128,28 @@ pub fn choose(act: Act, who: Who, q: &mut Quest, pl: &mut Player, log: &mut Log)
         Act::Bye => {}
         Act::Accept => {
             *q = Quest::GetController;
-            log.say("QUEST STARTED: Hot Water");
+            log.say("NÝTT VERKEFNI: Heitt vatn");
         }
         Act::HandOver => {
             pl.bag.take(Item::PumpController, 1);
             for (i, n) in [(Item::Rifle, 1), (Item::RifleAmmo, 20), (Item::ArmourPlate, 1), (Item::MedKit, 2)] {
                 pl.bag.add(i, n);
-                log.say(format!("{} ({n}) added.", i.def().name));
+                log.say(format!("Bætt við: {} ({n})", i.def().name));
             }
             *q = Quest::Done;
-            log.say("QUEST COMPLETED: Hot Water");
+            log.say("VERKEFNI LOKIÐ: Heitt vatn");
             return Mode::Talk(who, 0);
         }
         Act::Heal => {
             pl.hp = pl.max_hp();
-            log.say("Your wounds are dressed.");
+            log.say("Búið er um sárin.");
         }
         Act::Decontaminate => {
             if pl.bag.take(Item::RadFlush, 1) {
                 pl.rads = 0.0;
-                log.say("Radiation cleared.");
+                log.say("Geislunin er horfin.");
             } else {
-                log.say("You have no RadFlush.");
+                log.say("Þú átt ekkert geislaskol.");
             }
         }
     }

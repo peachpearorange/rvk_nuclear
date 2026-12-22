@@ -109,8 +109,16 @@ pub struct Plan<'a> {
     hi: Vec2,
     gable: bool,
     tint: Vec3,
+    /// The ground floor.
+    base: Vec3,
+    trim: Vec3,
     roof_tint: Vec3,
     skin: Mat,
+    base_skin: Mat,
+    win: Win,
+    dorm: u32,
+    shop: bool,
+    balconies: bool,
 }
 
 /// "#rgb" or "#rrggbb"
@@ -120,15 +128,15 @@ fn hex(c: &str) -> Option<Vec3> {
     let f = |i: usize| u8::from_str_radix(c.get(i * n..(i + 1) * n)?, 16).ok().map(|v| if n == 1 { v as f32 / 15.0 } else { v as f32 / 255.0 });
     Some(Vec3::new(f(0)?, f(1)?, f(2)?))
 }
-fn tint(b: &Building, r: &mut Rng) -> Vec3 {
-    if let Some(c) = b.colour.as_deref().and_then(hex) {
-        return c.powf(2.2).max(Vec3::splat(0.05));
-    }
-    // Reykjavik: brightly painted corrugated iron, pale rendered concrete.
-    const IRON: [[f32; 3]; 9] = [[0.45, 0.07, 0.05], [0.08, 0.22, 0.12], [0.07, 0.16, 0.34], [0.6, 0.42, 0.1], [0.62, 0.62, 0.58], [0.62, 0.62, 0.58], [0.12, 0.13, 0.14], [0.2, 0.36, 0.4], [0.5, 0.45, 0.33]];
-    const CONC: [[f32; 3]; 7] = [[0.62, 0.61, 0.57], [0.6, 0.55, 0.42], [0.45, 0.45, 0.43], [0.55, 0.47, 0.36], [0.42, 0.47, 0.47], [0.6, 0.6, 0.58], [0.5, 0.36, 0.28]];
-    Vec3::from(*if b.mat == "iron" { r.pick(&IRON) } else { r.pick(&CONC) })
+/// As it looks from the street, to what thirty years of salt wind have left of it.
+fn paint(c: &str) -> Vec3 {
+    let c = hex(c).unwrap_or(Vec3::splat(0.6)).powf(2.2).max(Vec3::splat(0.02));
+    c.lerp(Vec3::splat(c.element_sum() / 3.0), 0.12) * 0.8
 }
+// For the buildings nobody looked at: the colours of those that were, about as often.
+const IRON: [&str; 17] = ["#e4e2da", "#dcd9cc", "#cfccc0", "#b5b5b5", "#a9a9a5", "#9ca3a9", "#a32a2c", "#a8322e", "#8c3a28", "#2c4a38", "#3f5a42", "#2b2c2f", "#35608a", "#56687a", "#c08a45", "#d9c27a", "#bcc7b4"];
+const CONCRETE: [&str; 18] = ["#e8e6e0", "#e8e6e0", "#e6e4de", "#dcdad2", "#dcdad2", "#dedbd4", "#dcd0b4", "#dcd0b4", "#cfc3a8", "#b9b9b6", "#b5ada2", "#8d8a80", "#6a645e", "#7fae7c", "#d9b566", "#a9bfd8", "#a8483a", "#5a5f66"];
+const ROOFS: [&str; 9] = ["#4a4d52", "#55585c", "#2a2c2e", "#8a8d90", "#a9adae", "#8a3a30", "#a83a3a", "#5f7a6a", "#6a4438"];
 
 impl<'a> Plan<'a> {
     pub fn new(city: &'a City, blast: &Blast, i: usize) -> Plan<'a> {
@@ -145,6 +153,11 @@ impl<'a> Plan<'a> {
             lo = lo.min(l);
             hi = hi.max(l);
         }
+        let mut l = Rng::new(i as u64 + 0x100c);
+        let wood = b.mat == "iron";
+        let skin = if b.look.boards { Mat::Planks } else if wood { Mat::Iron } else { Mat::Plaster };
+        let burnt = if d.burned { 0.45 } else { 1.0 };
+        let tint = paint(b.colour.as_deref().unwrap_or(if wood { *l.pick(&IRON) } else { *l.pick(&CONCRETE) })) * burnt;
         let mut plan = Plan {
             b,
             seed: i as u64,
@@ -159,10 +172,24 @@ impl<'a> Plan<'a> {
             lo,
             hi,
             gable: b.roof == "gable",
-            // thirty years of salt wind have dulled the paint
-            tint: { let t = tint(b, &mut r); t.lerp(Vec3::splat(t.element_sum() / 3.0), 0.3) } * if d.burned { 0.4 } else { 0.75 },
-            roof_tint: Vec3::from(*r.pick(&[[0.16, 0.09, 0.06], [0.2, 0.12, 0.08], [0.1, 0.1, 0.1], [0.14, 0.14, 0.13], [0.07, 0.1, 0.08], [0.2, 0.07, 0.05]])),
-            skin: if b.mat == "iron" { Mat::Iron } else { Mat::Plaster },
+            tint,
+            base: b.look.base.as_deref().map_or(tint, |c| paint(c) * burnt),
+            trim: paint(b.look.trim.as_deref().unwrap_or(if wood && l.chance(0.2) { *l.pick(&["#2c4038", "#7a2a2a", "#2a3f6a", "#3a3a3a"]) } else { "#f4f4f0" })),
+            roof_tint: paint(b.look.roof.as_deref().unwrap_or(*l.pick(&ROOFS))),
+            skin,
+            base_skin: if b.look.base.is_some() { Mat::Plaster } else { skin },
+            win: b.look.win.unwrap_or(if wood {
+                Win::Cross
+            } else if matches!(&*b.usage, "office" | "hotel" | "medical" | "school") {
+                *l.pick(&[Win::Ribbon, Win::Wide, Win::Cross])
+            } else if b.levels > 3 || b.area > 350.0 {
+                *l.pick(&[Win::Wide, Win::Wide, Win::Cross])
+            } else {
+                *l.pick(&[Win::Cross, Win::Cross, Win::Wide])
+            }),
+            dorm: b.look.dorm.unwrap_or(if b.look.win.is_none() && b.levels > 1 && l.chance(0.35) { 1 + (l.u() % 3) as u32 } else { 0 }),
+            shop: b.look.shop || matches!(&*b.usage, "shop" | "food"),
+            balconies: b.look.bal || b.look.win.is_none() && b.levels > 3 && b.usage == "home" && l.chance(0.6),
         };
         for k in 0..n {
             let (a, c) = (b.poly[k], b.poly[(k + 1) % n]);
@@ -237,6 +264,8 @@ impl<'a> Plan<'a> {
         let y0 = self.y0;
         let c = self.tint * 0.64;
         let blank = [Vec2::splat(0.03); 4];
+        // The shader draws a different window every 32 storeys.
+        let style = |kind: f32, n: f32, s: f32| [Vec2::new(0.0, s + kind * 32.0), Vec2::new(n, s + kind * 32.0), Vec2::new(n, kind * 32.0), Vec2::new(0.0, kind * 32.0)];
         for e in &self.edges {
             let mut i = 0;
             while i < e.n {
@@ -247,15 +276,17 @@ impl<'a> Plan<'a> {
                 let (a, b, top) = (e.at(i), e.at(k), e.tops[i]);
                 let s = (top / STOREY).floor();
                 let wide = e.a.distance(e.b) / e.n as f32 > 1.7;
-                let uv = if wide { [Vec2::new(0.0, s), Vec2::new((k - i) as f32, s), Vec2::new((k - i) as f32, 0.0), Vec2::ZERO] } else { blank };
-                let face = |g: &mut Geo, lo: f32, hi: f32, uv| {
+                let n = (k - i) as f32;
+                let (low, high) = if wide { (style(if self.shop { 5.0 } else { self.win as u32 as f32 }, n, 1.0), style(self.win as u32 as f32, n, s - 1.0)) } else { (blank, blank) };
+                let face = |g: &mut Geo, lo: f32, hi: f32, uv, c: Vec3| {
                     if hi - lo > 0.05 {
                         g.quad([up(a, y0 + lo), up(b, y0 + lo), up(b, y0 + hi), up(a, y0 + hi)], uv, c)
                     }
                 };
-                face(g, self.b.low - y0 - 0.6, 0.0, blank);
-                face(g, 0.0, s * STOREY, uv);
-                face(g, s * STOREY, top, blank);
+                face(g, self.b.low - y0 - 0.6, 0.0, blank, self.foot() * 0.64);
+                face(g, 0.0, s.min(1.0) * STOREY, low, self.base * 0.64);
+                face(g, STOREY, s * STOREY, high, c);
+                face(g, s * STOREY, top, blank, c);
                 if self.gable && top >= self.full {
                     self.gable_end(g, a, b, c, true);
                 }
@@ -263,6 +294,7 @@ impl<'a> Plan<'a> {
             }
         }
         let rc = if self.gable { self.roof_tint * 0.64 } else { Vec3::splat(0.2) };
+        self.dormers(|kind, p| g.fan(p, &[Vec2::splat(0.03); 5][..p.len()], [c, rc, c * 0.1][kind]));
         let size = if self.d.amount < 0.3 { 1000.0 } else { CELL * 2.0 };
         let (i0, i1, j0, j1) = if size > 100.0 { (-1, 1, -1, 1) } else { self.range(size) };
         let top = y0 + self.full;
@@ -282,6 +314,41 @@ impl<'a> Plan<'a> {
                     let y = y0 + self.mound(self.cell_mid(i, j, size));
                     far_poly(g, &q, |_| y, Vec3::splat(0.13));
                 }
+            }
+        }
+    }
+
+    /// What shows of the foundation.
+    fn foot(&self) -> Vec3 {
+        if self.skin == Mat::Plaster { self.base * 0.7 } else { Vec3::splat(0.3) }
+    }
+    /// Little windows with a gable of their own, sticking out of the roof. `f` gets every surface
+    /// and what it is: 0 wall, 1 roof, 2 pane.
+    fn dormers(&self, mut f: impl FnMut(usize, &[Vec3])) {
+        let (half, long, rise) = ((self.hi.y - self.lo.y) / 2.0, self.hi.x - self.lo.x, self.rise());
+        let n = self.dorm.min((long / 2.6) as u32);
+        // Distance behind the eaves, half the width, and how high the front starts and ends.
+        let (t, w, low) = (0.5, 0.85, rise * 0.5 / half);
+        let high = (low + 1.5).min(rise - 0.45);
+        if !self.gable || high - low < 0.9 {
+            return;
+        }
+        let ridge = high + 0.4;
+        for side in [-1.0, 1.0] {
+            for i in 0..n {
+                let x = self.lo.x + long * (i as f32 + 0.5) / n as f32;
+                let at = |dx: f32, d: f32| self.world(Vec2::new(x + dx * side, self.mid_w() + side * (half - d)));
+                if ![at(-w, 0.2), at(w, 0.2), at(0.0, half * 0.8)].iter().all(|p| inside(&self.b.poly, *p) && self.standing(*p) > 0.98) {
+                    continue;
+                }
+                let p = |dx: f32, d: f32, y: f32| up(at(dx, d), self.y0 + self.full + y);
+                let (b, r) = (high / rise * half, ridge / rise * half);
+                f(0, &[p(-w, t, low), p(w, t, low), p(w, t, high), p(0.0, t, ridge), p(-w, t, high)]);
+                f(0, &[p(-w, t, low), p(-w, t, high), p(-w, b, high)]);
+                f(0, &[p(w, t, low), p(w, b, high), p(w, t, high)]);
+                f(1, &[p(-w, t, high), p(0.0, t, ridge), p(0.0, r, ridge), p(-w, b, high)]);
+                f(1, &[p(w, t, high), p(w, b, high), p(0.0, r, ridge), p(0.0, t, ridge)]);
+                f(2, &[p(-0.5, t - 0.03, low + 0.3), p(0.5, t - 0.03, low + 0.3), p(0.5, t - 0.03, high - 0.05), p(-0.5, t - 0.03, high - 0.05)]);
             }
         }
     }
@@ -378,37 +445,58 @@ impl<'a> Plan<'a> {
                 let top = e.tops[i];
                 let door = open.contains(&(ei, i));
                 // foundation
-                self.wall(out, self.skin, a, b, [ia, ib], self.b.low - 0.6 - y0, 0.0, self.tint * 0.7, inner, grey);
+                self.wall(out, Mat::Plaster, a, b, [ia, ib], self.b.low - 0.6 - y0, 0.0, self.foot(), inner, grey);
+                // Down a slope there is a cellar, with windows of its own.
+                let m = a.lerp(b, 0.5);
+                let tall = -(city.ground(m + e.out * 0.4) - y0) - 0.35;
+                if w > 1.7 && tall > 0.6 && Rng::new(self.seed * 919 + ei as u64 * 137 + i as u64).chance(0.85) && city.building_at(m + e.out * 1.5).is_none() {
+                    let (wide, tall) = if self.shop && tall > 1.7 { (w / 2.0 - 0.2, tall.min(2.4) / 2.0) } else { (0.6, tall.min(1.1) / 2.0) };
+                    let (u, n) = (up((b - a) / w, 0.0), up(e.out, 0.0));
+                    let c = up(m, y0 - 0.25 - tall) + n * 0.01;
+                    let p = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| c + u * wide * x + Vec3::Y * tall * y);
+                    out.g(Mat::Gloss).face(p[0], p[1], p[2], p[3], Vec3::splat(0.012));
+                    let g = out.small(Mat::Planks);
+                    let col = self.trim * (0.4 + 0.6 * soot);
+                    (0..4).for_each(|k| g.bar(p[k], p[(k + 1) % 4], 0.04, col));
+                    g.bar(c - Vec3::Y * tall, c + Vec3::Y * tall, 0.025, col);
+                }
                 let mut s = 0;
                 while (s as f32) * STOREY < top - 0.05 {
                     let y = s as f32 * STOREY;
                     let h = (top - y).min(STOREY);
                     let k = Rng::new(self.seed * 911 + ei as u64 * 131 + i as u64 * 17 + s as u64).f();
                     let tall_glass = self.b.mat == "glass";
+                    let (skin, tint) = if s == 0 { (self.base_skin, self.base) } else { (self.skin, self.tint) };
+                    let open = |far: f32| city.building_at(a.lerp(b, 0.5) + e.out * far).is_none();
+                    let front = self.shop && s == 0 && open(2.5);
                     let (ww, sill, head) = if door && s == 0 {
                         (1.2, 0.0, 2.15)
-                    } else if tall_glass {
+                    } else if tall_glass || self.win == Win::Glass {
                         (w - 0.25, 0.1, 2.9)
-                    } else if w < 1.7 || k < 0.14 {
+                    } else if front && w > 1.4 {
+                        (w - 0.4, 0.4, 2.55)
+                    } else if w < 1.7 || k < 0.14 && self.win != Win::Ribbon {
                         (0.0, 0.0, 0.0)
-                    } else if self.b.usage == "shop" && s == 0 || self.b.usage == "food" && s == 0 {
-                        (w - 0.6, 0.5, 2.4)
                     } else {
-                        (1.25, 0.95, 2.3)
+                        match self.win {
+                            Win::Wide => ((w - 0.7).min(1.9), 0.95, 2.35),
+                            Win::Ribbon => (w - 0.16, 0.95, 2.35),
+                            Win::Slim => (0.8, 0.55, 2.6),
+                            _ => (1.25, 0.95, 2.3),
+                        }
                     };
                     // Blown out: the opening swallows the whole panel.
                     let gone = self.d.amount > 0.35 && k > 1.0 - (self.d.amount - 0.3) * 0.35 && !door;
                     if gone && h >= STOREY {
-                        self.wall(out, self.skin, a, b, [ia, ib], y, y + 0.5 + k * 0.3, self.tint, inner, grey);
+                        self.wall(out, skin, a, b, [ia, ib], y, y + 0.5 + k * 0.3, tint, inner, grey);
                     } else if ww == 0.0 || h < head + 0.1 {
                         if !(door && s == 0) {
-                            self.wall(out, self.skin, a, b, [ia, ib], y, y + h, self.tint, inner, grey);
+                            self.wall(out, skin, a, b, [ia, ib], y, y + h, tint, inner, grey);
                             if w > 1.6 && h > 1.4 {
                                 let (u, n) = (up((b - a) / w, 0.0), up(e.out, 0.0));
                                 let mut q = Rng::new(self.seed * 77 + ei as u64 * 131 + i as u64 * 7 + s as u64);
-                                let open = city.building_at(a.lerp(b, 0.5) + e.out * 1.5).is_none();
-                                let words = (s == 0 && open && h > 2.5 && q.chance(0.3)).then_some(who);
-                                details::wall(out, &mut q, up(a, y0 + y), u, n, w, h, self.d.amount, self.skin == Mat::Plaster, words);
+                                let words = (s == 0 && open(1.5) && h > 2.5 && q.chance(0.3)).then_some(who);
+                                details::wall(out, &mut q, up(a, y0 + y), u, n, w, h, self.d.amount, skin == Mat::Plaster, words);
                                 if q.chance(0.12) && h > 2.5 {
                                     // someone counting days
                                     let c = up(b + inn, y0 + y + 1.6) - n * 0.012 - u * 0.4;
@@ -420,14 +508,14 @@ impl<'a> Plan<'a> {
                     } else {
                         let (p, q) = (a.lerp(b, 0.5 - ww / w / 2.0), a.lerp(b, 0.5 + ww / w / 2.0));
                         let q2 = q;
-                        self.wall(out, self.skin, a, p, [ia, inn], y, y + h, self.tint, inner, grey);
-                        self.wall(out, self.skin, q, b, [inn, ib], y, y + h, self.tint, inner, grey);
+                        self.wall(out, skin, a, p, [ia, inn], y, y + h, tint, inner, grey);
+                        self.wall(out, skin, q, b, [inn, ib], y, y + h, tint, inner, grey);
                         if sill > 0.0 {
-                            self.wall(out, self.skin, p, q, [inn; 2], y, y + sill, self.tint, inner, grey);
+                            self.between(out, skin, p, q, [inn; 2], y, y + sill, tint, inner, grey);
                         }
-                        self.wall(out, self.skin, p, q, [inn; 2], y + head, y + h, self.tint, inner, grey);
-                        // cracks run from the corners of openings
-                        if self.skin == Mat::Plaster && !tall_glass && h >= STOREY {
+                        self.between(out, skin, p, q, [inn; 2], y + head, y + h, tint, inner, grey);
+                        // cracks run from the corners of openings; higher up they are too thin to see
+                        if s < 5 && skin == Mat::Plaster && !tall_glass && h >= STOREY {
                             let mut q = Rng::new(self.seed * 79 + ei as u64 * 137 + i as u64 * 11 + s as u64);
                             let (u, n) = (up((b - a) / w, 0.0), up(e.out * 0.012, 0.0));
                             for (c, sx, yy, sy) in [(p, -1.0, head, 1.0), (q2, 1.0, head, 1.0), (p, -1.0, sill, -1.0), (q2, 1.0, sill, -1.0)] {
@@ -437,7 +525,7 @@ impl<'a> Plan<'a> {
                                 }
                             }
                         }
-                        if s == 0 && matches!(&*self.b.usage, "shop" | "food") && h >= STOREY && w > 1.8 && city.building_at(a.lerp(b, 0.5) + e.out * 2.5).is_none() {
+                        if front && h >= STOREY && w > 1.8 {
                             let mut q = Rng::new(self.seed * 83 + ei as u64 * 139 + i as u64 * 11);
                             let (o, u, n) = (up(a, y0 + y), up((b - a) / w, 0.0), up(e.out, 0.0));
                             if !named && w > 2.0 {
@@ -453,22 +541,70 @@ impl<'a> Plan<'a> {
                         let g = out.g(Mat::Concrete);
                         let (l, t) = (y0 + y + sill, y0 + y + head);
                         g.face(up(p + inn, t), up(q + inn, t), up(q, t), up(p, t), grey);
-                        if self.skin == Mat::Iron && !door && !gone {
-                            // White wooden casings, and what is left of the sash.
+                        if !tall_glass && !door && !gone {
+                            // What is left of the window: bars, and on wooden houses a casing round them.
                             let turn = Quat::from_rotation_y(-(b - a).y.atan2((b - a).x));
-                            let white = Vec3::splat(0.85 + 0.1 * k) * (0.4 + 0.6 * soot);
+                            let dark = self.win == Win::Glass || front && self.win != Win::Cross;
+                            let col = if dark && self.b.look.trim.is_none() { Vec3::splat(0.04) } else { self.trim * (0.4 + 0.6 * soot) };
                             let (c, wide, tall) = (p.lerp(q, 0.5) + e.out * 0.03, p.distance(q) / 2.0, (t - l) / 2.0);
                             let u = (q - p).normalize_or_zero();
                             let g = out.small(Mat::Planks);
-                            let mut slat = |x: f32, y: f32, hx: f32, hy: f32, back: f32, hz: f32| g.block(up(c + u * x - e.out * back, l + tall + y), Vec3::new(hx, hy, hz), turn, white);
-                            slat(-wide - 0.05, 0.0, 0.065, tall + 0.1, 0.0, 0.035);
-                            slat(wide + 0.05, 0.0, 0.065, tall + 0.1, 0.0, 0.035);
-                            slat(0.0, tall + 0.07, wide + 0.16, 0.08, -0.01, 0.045);
-                            slat(0.0, -tall - 0.04, wide + 0.14, 0.045, -0.02, 0.07);
-                            if k < 0.75 {
-                                slat(0.0, tall * 0.35, wide, 0.03, 0.1, 0.025);
-                                slat(0.0, if k < 0.5 { 0.0 } else { tall * 0.67 }, 0.028, if k < 0.5 { tall } else { tall * 0.33 }, 0.1, 0.025);
+                            let mut slat = |x: f32, y: f32, hx: f32, hy: f32, back: f32, hz: f32| {
+                                let m = up(c + u * x - e.out * back, l + tall + y);
+                                if back <= 0.0 {
+                                    return g.block(m, Vec3::new(hx, hy, hz), turn, col);
+                                }
+                                // Set back in the wall, only the front of a bar can be made out, and its back on the lower floors.
+                                for s in [1.0, -1.0].into_iter().filter(|f| *f > 0.0 || s < 5) {
+                                    let (x, y, z) = (up(u * hx * s, 0.0), Vec3::Y * hy, up(e.out * hz * s, 0.0));
+                                    g.face(m - x - y + z, m + x - y + z, m + x + y + z, m - x + y + z, col);
+                                }
+                            };
+                            if skin == Mat::Plaster || front {
+                                for s in [-1.0, 1.0] {
+                                    slat(s * (wide - 0.035), 0.0, 0.035, tall, 0.12, 0.03);
+                                    slat(0.0, s * (tall - 0.035), wide, 0.035, 0.12, 0.03);
+                                }
+                            } else {
+                                slat(-wide - 0.05, 0.0, 0.065, tall + 0.1, 0.0, 0.035);
+                                slat(wide + 0.05, 0.0, 0.065, tall + 0.1, 0.0, 0.035);
+                                slat(0.0, tall + 0.07, wide + 0.16, 0.08, -0.01, 0.045);
+                                slat(0.0, -tall - 0.04, wide + 0.14, 0.045, -0.02, 0.07);
                             }
+                            // The bars, unless they are gone: (across, up, half width, half height).
+                            let bars: &[[f32; 4]] = match self.win {
+                                _ if front => &[[0.0, 0.62, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
+                                Win::Cross => &[[0.0, 0.35, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
+                                Win::Wide => &[[-0.4, 0.0, 0.0, 1.0], [-0.7, 0.4, 0.3, 0.0]],
+                                Win::Ribbon => &[[0.0, 0.0, 0.0, 1.0], [0.5, 0.45, 0.5, 0.0]],
+                                Win::Slim => &[[0.0, 0.4, 1.0, 0.0], [0.0, -0.3, 1.0, 0.0]],
+                                Win::Glass => &[[0.0, 0.0, 0.0, 1.0], [0.0, -0.35, 1.0, 0.0], [0.0, 0.35, 1.0, 0.0]],
+                            };
+                            for [x, y, hx, hy] in bars.iter().filter(|_| k < 0.8) {
+                                slat(x * wide, y * tall, (hx * wide).max(0.028), (hy * tall).max(0.028), 0.12, 0.025);
+                            }
+                        }
+                        if self.balconies && s > 0 && !gone && h >= STOREY && (0.45..0.9).contains(&k) && self.d.amount < 0.6 && open(2.5) {
+                            // A slab with a parapet round it.
+                            let (u, y) = ((b - a) / w * 0.12, y0 + y);
+                            let (a, b, o) = (a + u, b - u, e.out * 1.1);
+                            let g = out.g(Mat::Concrete);
+                            g.face(up(a, y), up(a + o, y), up(b + o, y), up(b, y), grey);
+                            g.face(up(b, y - 0.18), up(b + o, y - 0.18), up(a + o, y - 0.18), up(a, y - 0.18), grey);
+                            for (p, q) in [(a, a + o), (a + o, b + o), (b + o, b)] {
+                                let g = out.g(Mat::Concrete);
+                                let n = up((q - p).perp().normalize() * 0.08, 0.0);
+                                let n = if n.dot(up((a + b + o) / 2.0 - p, 0.0)) > 0.0 { n } else { -n };
+                                let (p0, q0, p1, q1) = (up(p, y - 0.18), up(q, y - 0.18), up(p, y + 0.95), up(q, y + 0.95));
+                                g.face(p0, q0, q1, p1, tint);
+                                g.face(q0 + n, p0 + n, p1 + n, q1 + n, tint);
+                                g.face(p1, q1, q1 + n, p1 + n, tint);
+                                let half = Vec3::new(p.distance(q) / 2.0, 0.565, 0.04);
+                                let yaw = -(q - p).y.atan2((q - p).x);
+                                out.shapes.push(Shape::Box { at: (p + q) / 2.0 + n.xz() / 2.0, half: half.xz(), rot: yaw_rot(yaw), y0: y - 0.18, y1: y + 0.95 });
+                            }
+                            let mid = (a + b + o) / 2.0;
+                            out.shapes.push(Shape::Box { at: mid, half: Vec2::new(a.distance(b) / 2.0, 0.55), rot: yaw_rot(-(b - a).y.atan2((b - a).x)), y0: y - 0.18, y1: y });
                         }
                         if tall_glass {
                             // Harpa's steel honeycomb, glass long gone
@@ -496,6 +632,17 @@ impl<'a> Plan<'a> {
                 }
             }
         }
+
+        self.dormers(|kind, p| {
+            let uv: Vec<Vec2> = p.iter().map(|q| Vec2::new(q.x + q.z, -q.y) / 2.0).collect();
+            let (mat, col) = [(self.skin, self.tint), (Mat::Iron, self.roof_tint * soot.max(0.5) * 1.2), (Mat::Gloss, Vec3::splat(0.02))][kind];
+            out.g(mat).fan(p, &uv, col);
+            if kind == 2 {
+                let bar = |g: &mut Geo, a: Vec3, b: Vec3| g.bar(a, b, 0.035, self.trim);
+                (0..4).for_each(|i| bar(out.small(Mat::Planks), p[i], p[(i + 1) % 4]));
+                bar(out.small(Mat::Planks), (p[0] + p[1]) / 2.0, (p[2] + p[3]) / 2.0);
+            }
+        });
 
         // ---- floors, ceilings, rubble and roof
         let floor_mat = if self.b.mat == "iron" { Mat::Planks } else { Mat::Floor };
@@ -577,8 +724,15 @@ impl<'a> Plan<'a> {
                         out.shapes.push(Shape::Tile { p: q.clone(), c: y + self.roof(c) - g.dot(c), g });
                         continue;
                     }
-                    out.g(if roof { Mat::Concrete } else { floor_mat }).poly(&q, |_| y + LIFT, true, Vec3::splat(0.6) * soot);
-                    out.g(Mat::Plaster).poly(&q, |_| y - 0.2, false, inner * 0.8);
+                    // Whole squares in a row are drawn as one.
+                    let plain = |j: i32| whole(i, j) && has(s, i, j) && (roof || !is_stair(i, j));
+                    if !plain(j) || !plain(j - 1) {
+                        let end = if plain(j) { (j..).find(|&j| !plain(j + 1)).unwrap() } else { j };
+                        let far = self.corners(i, end);
+                        let q = if plain(j) { &[k[0], k[1], far[2], far[3]][..] } else { &q };
+                        out.g(if roof { Mat::Concrete } else { floor_mat }).poly(q, |_| y + LIFT, true, Vec3::splat(0.6) * soot);
+                        out.g(Mat::Plaster).poly(q, |_| y - 0.2, false, inner * 0.8);
+                    }
                     out.shapes.push(Shape::Tile { p: q.clone(), c: y, g: Vec2::ZERO });
                     // broken edges
                     for (n, (di, dj)) in [(0, -1), (1, 0), (0, 1), (-1, 0)].into_iter().enumerate() {
@@ -763,14 +917,14 @@ impl<'a> Plan<'a> {
                         let (lo, hi) = (s as f32 * STOREY, (s + 1) as f32 * STOREY - 0.2);
                         let n = d.perp() * 0.05;
                         let col = inner * if self.b.usage == "office" { 1.0 } else { 0.85 };
-                        let mut bit = |a: Vec2, b: Vec2, lo: f32| self.wall(out, Mat::Plaster, a - n, b - n, [n * 2.0; 2], lo, hi, col, col, col);
+                        let mut bit = |a: Vec2, b: Vec2, lo: f32| self.wall(out, Mat::Plaster, a + n, b + n, [n * -2.0; 2], lo, hi, col, col, col);
                         if t == door {
                             bit(a, m - d * 0.55, lo);
                             bit(m + d * 0.55, b, lo);
                             bit(m - d * 0.55, m + d * 0.55, lo + 2.1);
                             let g = out.g(Mat::Concrete);
                             let (a, b, y) = (m - d * 0.55, m + d * 0.55, y0 + lo + 2.1);
-                            g.face(up(a + n, y), up(b + n, y), up(b - n, y), up(a - n, y), col);
+                            g.face(up(a - n, y), up(b - n, y), up(b + n, y), up(a + n, y), col);
                             // casing
                             let turn = Quat::from_rotation_y(-d.y.atan2(d.x));
                             for x in [-0.55, 0.55] {
@@ -855,20 +1009,29 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// Wall slab with collision, `inn` thick at either end. Heights are relative to the ground floor.
+    /// Wall slab with collision, `inn` thick at either end; the side it starts from is on the right of a to b. Heights are relative to the ground floor.
     #[allow(clippy::too_many_arguments)]
     fn wall(&self, out: &mut Built, m: Mat, a: Vec2, b: Vec2, inn: [Vec2; 2], lo: f32, hi: f32, co: Vec3, ci: Vec3, cap: Vec3) {
         if hi - lo < 0.02 || a.distance_squared(b) < 1e-4 {
             return;
         }
         let (l, h) = (self.y0 + lo, self.y0 + hi);
+        let (a2, b2) = (a + inn[0], b + inn[1]);
+        let g = out.g(Mat::Concrete);
+        g.face(up(b, l), up(b2, l), up(b2, h), up(b, h), cap);
+        g.face(up(a2, l), up(a, l), up(a, h), up(a2, h), cap);
+        self.between(out, m, a, b, inn, lo, hi, co, ci, cap);
+    }
+    /// The same with other walls against both ends, so that those can be left out.
+    fn between(&self, out: &mut Built, m: Mat, a: Vec2, b: Vec2, inn: [Vec2; 2], lo: f32, hi: f32, co: Vec3, ci: Vec3, cap: Vec3) {
+        if hi - lo < 0.02 {
+            return;
+        }
+        let (l, h) = (self.y0 + lo, self.y0 + hi);
         out.g(m).face(up(a, l), up(b, l), up(b, h), up(a, h), co);
         let (a2, b2) = (a + inn[0], b + inn[1]);
         out.g(Mat::Plaster).face(up(b2, l), up(a2, l), up(a2, h), up(b2, h), ci);
-        let g = out.g(Mat::Concrete);
-        g.face(up(a, h), up(b, h), up(b2, h), up(a2, h), cap);
-        g.face(up(b, l), up(b2, l), up(b2, h), up(b, h), cap);
-        g.face(up(a2, l), up(a, l), up(a, h), up(a2, h), cap);
+        out.g(Mat::Concrete).face(up(a, h), up(b, h), up(b2, h), up(a2, h), cap);
         out.shapes.push(Shape::Wall { a: a + inn[0] / 2.0, b: b + inn[1] / 2.0, y0: l, y1: h });
     }
 }

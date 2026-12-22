@@ -369,6 +369,83 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
             m.hose(Steel, &[[0.088, 0.02, -0.05], [0.14, 0.03, -0.06], [0.19, 0.012, 0.0], [0.15, 0.03, 0.06], [0.112, 0.02, 0.05]], 0.003, STEEL);
             m.hose(Plastic, &[[0.055, 0.01, 0.02], [0.075, 0.003, 0.05], [0.06, 0.003, 0.09], [0.1, 0.006, 0.07]], 0.0018, BLACK);
         }
+        // What junk is broken down into.
+        "steel_bits" => {
+            for (i, a) in [(0, 0.3), (1, -0.5), (2, 0.1)] {
+                let q = ry(a);
+                let y = 0.008 + i as f32 * 0.014;
+                m.slab(Steel, v3(0.0, y, 0.01 * i as f32), v3(0.1 - 0.01 * i as f32, 0.006, 0.022), 0.001, q, STEEL);
+                m.slab(Steel, v3(0.0, y + 0.012, 0.01 * i as f32) + q * v3(0.0, 0.0, -0.018), v3(0.1 - 0.01 * i as f32, 0.012, 0.004), 0.001, q, STEEL * 0.8);
+            }
+        }
+        "wood_bits" => {
+            for (i, a) in [(0, 0.25), (1, -0.35), (2, 0.05)] {
+                m.slab(Planks, v3(0.0, 0.012 + i as f32 * 0.024, 0.0), v3(0.15 - 0.02 * i as f32, 0.011, 0.028), 0.002, ry(a), v3(0.5, 0.38, 0.24));
+            }
+        }
+        "plastic_bits" => {
+            for (i, c) in [v3(0.5, 0.07, 0.05), v3(0.06, 0.2, 0.4), v3(0.5, 0.48, 0.4), v3(0.5, 0.35, 0.05)].into_iter().enumerate() {
+                let a = i as f32 * 1.7;
+                m.slab(Plastic, v3(a.cos() * 0.035, 0.02 + 0.012 * i as f32, a.sin() * 0.035), v3(0.045, 0.004, 0.03), 0.002, ry(a) * rx(0.35) * rz(0.2 * a), c);
+            }
+        }
+        "glass_bits" => {
+            for i in 0..5 {
+                let a = i as f32 * 1.26;
+                m.slab(Gloss, v3(a.cos() * 0.03, 0.05, a.sin() * 0.03), v3(0.02, 0.048 - 0.005 * i as f32, 0.002), 0.001, ry(-a) * rz(0.3) * rx(0.25), v3(0.2, 0.3, 0.28));
+            }
+        }
+        "copper_coil" => {
+            for i in 0..5 {
+                let r = 0.045 + 0.003 * (i % 2) as f32;
+                m.pipe(Metal, &hoop(v3(0.0, 0.006 + i as f32 * 0.009, 0.0), r), 0.0055, 6, v3(0.45, 0.17, 0.06));
+            }
+        }
+        "chips" => {
+            for (i, (x, z)) in [(-0.03, -0.015), (0.03, -0.02), (0.0, 0.028)].into_iter().enumerate() {
+                let q = ry(0.4 * i as f32);
+                let c = v3(x, 0.009, z);
+                m.slab(Plastic, c, v3(0.022, 0.005, 0.011), 0.001, q, BLACK);
+                for k in 0..6 {
+                    for s in [-1.0, 1.0] {
+                        m.slab(Steel, c + q * v3(-0.0175 + 0.007 * k as f32, -0.004, s * 0.013), v3(0.0014, 0.005, 0.002), 0.0004, q, STEEL);
+                    }
+                }
+            }
+        }
+        "glue" => {
+            m.lathe(Plastic, Vec3::ZERO, Y, &[[0.0, 0.0], [0.024, 0.0], [0.026, 0.004], [0.026, 0.085], [0.02, 0.098], [0.008, 0.104], [0.004, 0.135], [0.0, 0.135]], 18, v3(0.55, 0.52, 0.42));
+            m.lathe(Paint, v3(0.0, 0.02, 0.0), Y, &[[0.0264, 0.0], [0.0264, 0.05]], 18, v3(0.5, 0.35, 0.05));
+        }
+        "rags" => {
+            for i in 0..4 {
+                m.slab(Cloth, v3(0.004 * i as f32, 0.009 + i as f32 * 0.016, 0.0), v3(0.075 - 0.004 * i as f32, 0.009, 0.055), 0.007, ry(0.12 * i as f32 - 0.2), [v3(0.3, 0.27, 0.2), v3(0.14, 0.18, 0.2)][i % 2]);
+            }
+        }
+        "oil_bottle" => {
+            m.b(Plastic, [0.0, 0.06, 0.0], [0.045, 0.06, 0.024], 0.012, v3(0.06, 0.12, 0.07));
+            m.cyl(Plastic, [0.018, 0.118, 0.0], Y, 0.014, 0.028, v3(0.45, 0.07, 0.04));
+            m.b(Paint, [0.0, 0.055, 0.0242], [0.032, 0.03, 0.0006], 0.0003, v3(0.5, 0.4, 0.1));
+        }
+        "screws" => {
+            for i in 0..5 {
+                let a = i as f32 * 1.26 + 0.3;
+                let (o, axis) = (v3(a.cos() * 0.012, 0.006, a.sin() * 0.012), v3(a.cos(), 0.0, a.sin()));
+                m.cyl(Steel, o.into(), axis, 0.0025, 0.03, STEEL);
+                (0..6).for_each(|k| m.cyl(Steel, (o + axis * (0.004 + 0.004 * k as f32)).into(), axis, 0.0036, 0.0016, STEEL));
+                m.cyl(Steel, (o + axis * 0.03).into(), axis, 0.006, 0.004, STEEL);
+            }
+        }
+        "armour_plate" => {
+            for s in [-1.0, 1.0] {
+                m.slab(Metal, v3(s * 0.085, 0.2, 0.0), v3(0.088, 0.19, 0.006), 0.003, ry(s * 0.35), v3(0.16, 0.17, 0.15));
+                m.b(Cloth, [s * 0.11, 0.42, -0.03], [0.022, 0.06, 0.004], 0.002, v3(0.2, 0.17, 0.1));
+                for y in [0.05, 0.2, 0.35] {
+                    m.cyl(Steel, [s * 0.05, y, 0.012], Z, 0.008, 0.012, STEEL);
+                }
+            }
+            m.b(Metal, [0.0, 0.2, 0.034], [0.03, 0.19, 0.004], 0.002, v3(0.3, 0.08, 0.05));
+        }
         "tape" => {
             let w = v3(0.48, 0.45, 0.38);
             m.lathe(Cloth, Vec3::ZERO, Y, &[[0.022, 0.0], [0.04, 0.0], [0.042, 0.002], [0.042, 0.028], [0.04, 0.03], [0.022, 0.03]], 24, w);
@@ -1306,7 +1383,7 @@ mod tests {
     fn creatures_face_outwards() {
         creatures::ALL.into_iter().for_each(check);
     }
-    const OBJECTS: [&str; 76] = ["mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
+    const OBJECTS: [&str; 87] = ["steel_bits", "wood_bits", "plastic_bits", "glass_bits", "copper_coil", "chips", "glue", "rags", "oil_bottle", "screws", "armour_plate", "mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
     #[test]
     fn objects_face_outwards() {
         OBJECTS.into_iter().for_each(check);

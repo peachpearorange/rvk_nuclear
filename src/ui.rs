@@ -227,7 +227,7 @@ pub fn discover(g: &mut Game) {
     for (n, p) in &g.city.places {
         if v(p).distance(g.pl.pos.xz()) < 55.0 && !g.found.contains(n) {
             g.found.insert(n.clone());
-            g.log.say(format!("DISCOVERED: {}", n.to_uppercase()));
+            g.log.say(format!("FUNDIÐ: {}", n.to_uppercase()));
         }
     }
     if g.quest == Quest::GetController && !g.placed {
@@ -248,24 +248,24 @@ fn rows(mode: Mode, tab: usize, pl: &Player, boxes: &HashMap<u64, Bag>, quest: Q
             .map(|(i, n)| {
                 let d = i.def();
                 let info = match d.usage {
-                    Use::Weapon(w) => format!("DMG {:.0}{}", w.damage, if pl.weapon == *i { "  [EQUIPPED]" } else { "" }),
-                    Use::Aid(h, r) if r < 0.0 => format!("{r:.0} RADS{}", if h > 0.0 { format!("  +{h:.0} HP") } else { String::new() }),
-                    Use::Aid(h, r) => format!("+{h:.0} HP{}", if r > 0.0 { format!("  +{r:.0} RADS") } else { String::new() }),
-                    Use::Thrown(d) => format!("DMG {d:.0}  [G] THROW"),
-                    _ if *i == Item::ArmourPlate => "-12% damage taken (up to 3)".into(),
+                    Use::Weapon(w) => format!("SKAÐI {:.0}{}", w.damage, if pl.weapon == *i { "  [Í HENDI]" } else { "" }),
+                    Use::Aid(h, r) if r < 0.0 => format!("{r:.0} RAD{}", if h > 0.0 { format!("  +{h:.0} LÍF") } else { String::new() }),
+                    Use::Aid(h, r) => format!("+{h:.0} LÍF{}", if r > 0.0 { format!("  +{r:.0} RAD") } else { String::new() }),
+                    Use::Thrown(d) => format!("SKAÐI {d:.0}  [G] KASTA"),
+                    _ if *i == Item::ArmourPlate => "-12% skaði á þig (mest 3)".into(),
                     _ => String::new(),
                 };
-                format!("{:<28}{:>5.1}  {info}", count(i, n), d.weight * *n as f32)
+                format!("{:<28}{:>5}  {info}", count(i, n), format!("{:.1}", d.weight * *n as f32).replace('.', ","))
             })
             .collect(),
         Mode::Loot(id) => boxes.get(&id).map(|b| b.0.iter().map(|(i, n)| count(i, n)).collect()).unwrap_or_default(),
-        Mode::Craft => std::iter::once("BREAK DOWN ALL JUNK".to_string())
+        Mode::Craft => std::iter::once("TAKA ALLT DRASL Í SUNDUR".to_string())
             .chain(RECIPES.iter().map(|r| {
                 let ok = r.needs.iter().all(|(i, n)| pl.bag.count(*i) >= *n);
                 format!("{} {:<30}{}", if ok { "+" } else { "-" }, count(&r.makes.0, &r.makes.1), r.needs.iter().map(|(i, n)| format!("{} {}/{n}", i.def().name, pl.bag.count(*i))).collect::<Vec<_>>().join("  "))
             }))
             .collect(),
-        Mode::Start => vec!["CONTINUE".into(), "NEW GAME".into()],
+        Mode::Start => vec!["HALDA ÁFRAM".into(), "NÝR LEIKUR".into()],
         Mode::Talk(w, n) => line(w, n, quest, &pl.bag).1.iter().map(|x| x.0.to_string()).collect(),
         _ => vec![],
     }
@@ -350,7 +350,7 @@ pub fn menus(g: &mut Game) {
                 let lone = pl.weapon == i;
                 if !lone {
                     pl.bag.take(i, n);
-                    log.say(format!("{} discarded.", i.def().name));
+                    log.say(format!("Hent: {}", i.def().name));
                 }
             }
             if ok {
@@ -408,7 +408,7 @@ pub fn menus(g: &mut Game) {
                     pl.bag.take(*i, *n);
                 }
                 pl.bag.add(r.makes.0, r.makes.1);
-                log.say(format!("Made {}.", r.makes.0.def().name));
+                log.say(format!("Búið til: {}", r.makes.0.def().name));
                 snd.play(Sound::Reload, 0.5);
             }
         }
@@ -452,11 +452,11 @@ fn compass(pl: &Player, city: &City, found: &BTreeSet<String>, quest: Option<&st
             put(bearing(city.place(n)), 'o');
         }
     }
-    for (k, c) in ['N', 'E', 'S', 'W'].into_iter().enumerate() {
+    for (k, c) in ['N', 'A', 'S', 'V'].into_iter().enumerate() {
         put(k as f32 * q, c);
     }
     if let Some(n) = quest {
-        put(bearing(city.place(n)), 'V');
+        put(bearing(city.place(n)), '!');
     }
     format!("[{}]", s.into_iter().collect::<String>())
 }
@@ -466,8 +466,71 @@ pub fn draw(g: &mut Game, atlas: &mut Atlas, w: u32, h: u32) -> Vec<UiVert> {
     // Everything grows and shrinks with the window.
     let k = (h as f32 / 760.0).min(w as f32 / 1060.0);
     let mut u = Ui { a: atlas, v: vec![], k, w: w as f32 / k, h: h as f32 / k };
-    if g.mode == Mode::Play { hud(g, &mut u) } else { panel(g, &mut u) }
+    if g.mode == Mode::Play {
+        hud(g, &mut u);
+    } else {
+        g.holo.show(chosen(g).map(|i| i.def().model));
+        panel(g, &mut u);
+    }
     u.v
+}
+
+/// The item the open list points at.
+fn chosen(g: &Game) -> Option<Item> {
+    match g.mode {
+        Mode::Items => g.pl.bag.0.keys().filter(|i| i.section() == g.tab).nth(g.cur).copied(),
+        Mode::Loot(id) => g.boxes.get(&id).and_then(|b| b.0.keys().nth(g.cur).copied()),
+        _ => None,
+    }
+}
+/// An item turning in green light.
+#[derive(Default)]
+pub struct Holo {
+    name: &'static str,
+    /// Corners of triangles: place, from the middle and at most 1 away, and the way it faces.
+    /// First those with one side, then from `open` on those with two.
+    mesh: Vec<(Vec3, Vec3)>,
+    open: usize,
+}
+impl Holo {
+    fn show(&mut self, name: Option<&'static str>) {
+        let name = name.unwrap_or("");
+        if name == self.name {
+            return;
+        }
+        *self = Holo { name, ..default() };
+        if name.is_empty() {
+            return;
+        }
+        for m in crate::models::build(name, 2.2) {
+            self.open = self.mesh.len();
+            self.mesh.extend(m.geo.idx.iter().map(|i| m.geo.v[*i as usize]).map(|v| (Vec3::from(v.pos), Vec3::new(v.nor[0] as f32, v.nor[1] as f32, v.nor[2] as f32) / 127.0)));
+        }
+        let (lo, hi) = self.mesh.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), v| (l.min(v.0), h.max(v.0)));
+        let far = self.mesh.iter().map(|v| v.0.distance((lo + hi) / 2.0)).fold(1e-6, f32::max);
+        self.mesh.iter_mut().for_each(|v| v.0 = (v.0 - (lo + hi) / 2.0) / far);
+    }
+    fn draw(&self, u: &mut Ui, mid: Vec2, r: f32, t: f32) {
+        let q = Quat::from_rotation_x(0.4) * Quat::from_rotation_y(t * 0.8);
+        let light = Vec3::new(-0.4, 0.7, 0.6).normalize();
+        for (i, t) in self.mesh.chunks_exact(3).enumerate() {
+            let p = [0, 1, 2].map(|k| q * t[k].0);
+            if i * 3 < self.open && (p[1] - p[0]).cross(p[2] - p[0]).z < 0.0 {
+                continue;
+            }
+            for k in 0..3 {
+                let n = q * t[k].1;
+                // Clear where it faces you, bright at the rims.
+                let a = 0.1 + 0.35 * n.dot(light).max(0.0) + 0.5 * (1.0 - n.z.abs()).powi(2);
+                let at = mid + Vec2::new(p[k].x, -p[k].y) * r / (1.0 - 0.15 * p[k].z);
+                u.v.push(UiVert { pos: (at * u.k).to_array(), uv: [0.0; 2], col: [GREEN[0], GREEN[1], GREEN[2], (a * 255.0) as u8], kind: 0 });
+            }
+        }
+        // The gaps between the lines it is drawn with.
+        for i in 0..(r * 2.4 / 4.0) as i32 {
+            u.rect(mid.x - r * 1.2, mid.y - r * 1.2 + i as f32 * 4.0, r * 2.4, 1.5, [0, 8, 4, 150]);
+        }
+    }
 }
 
 fn hud(g: &Game, u: &mut Ui) {
@@ -480,8 +543,8 @@ fn hud(g: &Game, u: &mut Ui) {
         u.rect(x, h - 50.0, 250.0, 13.0, DIM);
         u.rect(x + 2.0, h - 48.0, 246.0 * v.clamp(0.0, 100.0) / 100.0, 9.0, GREEN);
     }
-    let rate = if pl.rad_rate > 0.05 { format!("  +{:.1}/s", pl.rad_rate) } else { String::new() };
-    u.text(40.0, h - 78.0, 20.0, 0.0, &format!("HP {:.0}/{:.0}   RADS {:.0}{rate}", pl.hp.max(0.0), pl.max_hp(), pl.rads));
+    let rate = if pl.rad_rate > 0.05 { format!("  +{:.1}/s", pl.rad_rate).replace('.', ",") } else { String::new() };
+    u.text(40.0, h - 78.0, 20.0, 0.0, &format!("LÍF {:.0}/{:.0}   RAD {:.0}{rate}", pl.hp.max(0.0), pl.max_hp(), pl.rads));
     u.text(40.0, h - 104.0, 20.0, 0.0, &compass(pl, &g.city, &g.found, g.quest.marker(&pl.bag)));
     // Enemies nearby, in red along the compass.
     let cell = u.cell(20.0);
@@ -501,13 +564,13 @@ fn hud(g: &Game, u: &mut Ui) {
         }
     }
     let ammo = match pl.weapon.weapon().and_then(|w| w.ammo) {
-        Some(_) if pl.reload > 0.0 => "RELOADING".into(),
+        Some(_) if pl.reload > 0.0 => "HLEÐ BYSSU".into(),
         Some(a) => format!("{} / {}", pl.clip.get(&pl.weapon).copied().unwrap_or(0), pl.bag.count(a)),
         None => String::new(),
     };
     u.text(w - 40.0, h - 84.0, 26.0, 1.0, &ammo);
     if pl.bag.count(Item::Grenade) > 0 {
-        u.text(w - 40.0, h - 110.0, 20.0, 1.0, &format!("GRENADES {}", pl.bag.count(Item::Grenade)));
+        u.text(w - 40.0, h - 110.0, 20.0, 1.0, &format!("HANDSPRENGJUR {}", pl.bag.count(Item::Grenade)));
     }
     let n = (520.0 / u.cell(20.0)) as usize;
     let log = g.log.0.iter().map(|l| wrap(&l.0, n)).collect::<Vec<_>>().join("\n");
@@ -515,7 +578,7 @@ fn hud(g: &Game, u: &mut Ui) {
     u.text(w - 40.0, 32.0, 19.0, 1.0, g.quest.objective(&pl.bag));
     u.text(w / 2.0, h * 0.58, 23.0, 0.5, &g.target.prompt);
     if pl.dead > 0.0 {
-        u.text(w / 2.0, h * 0.42, 40.0, 0.5, "YOU ARE DEAD");
+        u.text(w / 2.0, h * 0.42, 40.0, 0.5, "DAUÐINN SÓTTI ÞIG");
     } else {
         u.rect(w / 2.0 - 2.5, h / 2.0 - 2.5, 5.0, 5.0, GREEN);
     }
@@ -548,10 +611,10 @@ fn panel(g: &Game, u: &mut Ui) {
     }
     let (x, w) = (x + 26.0, w - 52.0);
     let title = match mode {
-        Mode::Items => format!("[ITEMS]  MAP      WEIGHT {:.0}/80   HP {:.0}/{:.0}   RADS {:.0}", pl.bag.weight(), pl.hp, pl.max_hp(), pl.rads),
-        Mode::Map => " ITEMS  [MAP]     YELLOW: you   RED: objective".into(),
-        Mode::Craft => "WORKBENCH".into(),
-        Mode::Loot(_) => "CONTENTS".into(),
+        Mode::Items => format!("[HLUTIR]  KORT      ÞYNGD {:.0}/80   LÍF {:.0}/{:.0}   RAD {:.0}", pl.bag.weight(), pl.hp, pl.max_hp(), pl.rads),
+        Mode::Map => " HLUTIR  [KORT]     GULT: þú   RAUTT: markmið".into(),
+        Mode::Craft => "VINNUBEKKUR".into(),
+        Mode::Loot(_) => "INNIHALD".into(),
         Mode::Talk(w, _) => w.name().to_uppercase(),
         Mode::Note(n) => NOTES[n].title.into(),
         Mode::Start => "REYKJAVÍK NUCLEAR".into(),
@@ -559,13 +622,13 @@ fn panel(g: &Game, u: &mut Ui) {
     };
     u.text(x, y + 14.0, 26.0, 0.0, &title);
     let help = match mode {
-        Mode::Items => "W/S or wheel: select   A/D: section   E: use/equip   X: discard   Q: map   TAB: close",
-        Mode::Map => "Drag or WASD: move   Wheel: zoom   SPACE: find me   Q: items   TAB: close",
-        Mode::Craft => "W/S or wheel: select   E: make   TAB: close",
-        Mode::Loot(_) => "W/S or wheel: select   E: take   R: take all   TAB: close",
-        Mode::Note(_) => "E: put it back",
-        Mode::Talk(..) => "W/S or wheel: select   E: say   TAB: leave",
-        Mode::Start => "W/S or wheel: select   E: start",
+        Mode::Items => "W/S eða hjól: velja   A/D: flokkur   E: nota   X: henda   Q: kort   TAB: loka",
+        Mode::Map => "Draga eða WASD: færa   Hjól: stækka   BIL: finna mig   Q: hlutir   TAB: loka",
+        Mode::Craft => "W/S eða hjól: velja   E: búa til   TAB: loka",
+        Mode::Loot(_) => "W/S eða hjól: velja   E: taka   R: taka allt   TAB: loka",
+        Mode::Note(_) => "E: leggja frá sér",
+        Mode::Talk(..) => "W/S eða hjól: velja   E: segja   TAB: fara",
+        Mode::Start => "W/S eða hjól: velja   E: byrja",
         Mode::Play => "",
     };
     u.text(x, y + h - 32.0, 18.0, 0.0, help);
@@ -574,18 +637,16 @@ fn panel(g: &Game, u: &mut Ui) {
     }
     let top = y + head + 20.0;
     let size = 24.0;
-    // What the chosen item breaks down into, in a column of its own.
-    let chosen = match mode {
-        Mode::Items => pl.bag.0.keys().filter(|i| i.section() == g.tab).nth(g.cur).copied(),
-        Mode::Loot(id) => g.boxes.get(&id).and_then(|b| b.0.keys().nth(g.cur).copied()),
-        _ => None,
-    };
+    // The chosen item, and what it breaks down into, in a column of its own.
     let side = if matches!(mode, Mode::Items | Mode::Loot(_)) { 330.0 } else { 0.0 };
-    if let Some(Use::Junk(parts)) = chosen.map(|i| i.def().usage) {
+    if let Some(i) = chosen(g) {
         let sx = x + w - side + 14.0;
         u.rect(sx - 20.0, y + head, 2.0, h - head - foot, DIM);
-        let t = format!("{}\n\nBREAKS DOWN INTO\n{}", wrap(&chosen.unwrap().def().name.to_uppercase(), (side / u.cell(size)) as usize), parts.iter().map(|(i, n)| format!("  {n} {}", i.def().name)).collect::<Vec<_>>().join("\n"));
-        u.text(sx, top, size, 0.0, &t);
+        g.holo.draw(u, Vec2::new(sx + side / 2.0 - 10.0, top + 140.0), 125.0, g.t);
+        if let Use::Junk(parts) = i.def().usage {
+            let t = format!("VERÐUR AÐ\n{}", parts.iter().map(|(i, n)| format!("  {n} {}", i.def().name)).collect::<Vec<_>>().join("\n"));
+            u.text(sx, top + 300.0, size, 0.0, &t);
+        }
     }
     let show = ((h - head - foot - 30.0) / (size * 1.2)) as usize - if mode == Mode::Items { 2 } else { 0 };
     let n = ((w - side) / u.cell(size)) as usize;
@@ -595,11 +656,11 @@ fn panel(g: &Game, u: &mut Ui) {
     let body = match mode {
         Mode::Items => {
             let tabs = SECTIONS.iter().enumerate().map(|(i, s)| if i == g.tab { format!("[{s}]") } else { format!(" {s} ") }).collect::<Vec<_>>().join("  ");
-            format!("{tabs}\n\n{}", if list.is_empty() { "  Nothing." } else { &list })
+            format!("{tabs}\n\n{}", if list.is_empty() { "  Ekkert." } else { &list })
         }
         Mode::Talk(w, n) => format!("{}\n\n{list}", line(w, n, quest, &pl.bag).0),
         Mode::Note(n) => NOTES[n].body.into(),
-        Mode::Loot(_) if list.is_empty() => "Empty.".into(),
+        Mode::Loot(_) if list.is_empty() => "Tómt.".into(),
         _ => list,
     };
     u.text(x, top, size, 0.0, &wrap(&body, n));

@@ -140,7 +140,9 @@ fn open_sky(world: vec3<f32>, n: vec3<f32>) -> f32 {
     if edge > 1.0 { return 1.0; }
     let uv = q.xy * vec2(0.5, -0.5) + 0.5;
     var s = 0.0;
-    for (var i = 0; i < 12; i++) {
+    // From the rim inwards: where the first four agree, as they mostly do, so would the rest.
+    for (var i = 11; i >= 0; i--) {
+        if i == 7 && (s == 0.0 || s == 4.0) { s *= 3.0; break; }
         let r = sqrt((f32(i) + 0.5) / 12.0) * 0.027; // 3.5 m
         let a = f32(i) * 2.4;
         s += textureSampleCompareLevel(shadow_map, shadow_s, uv + vec2(cos(a), sin(a)) * r, 3, q.z);
@@ -157,10 +159,11 @@ fn shade(world: vec3<f32>, n: vec3<f32>) -> f32 {
     let q = (F.shadow[c] * vec4(world + n * texel * 1.6 + SUN * texel, 1.0)).xyz;
     let uv = q.xy * vec2(0.5, -0.5) + 0.5;
     var s = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            s += textureSampleCompareLevel(shadow_map, shadow_s, uv + vec2(f32(x), f32(y)) / 2048.0, c, q.z);
-        }
+    // Corners first: where they agree, so would the rest.
+    let at = array(vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0), vec2(0.0, 0.0), vec2(0.0, -1.0), vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0));
+    for (var i = 0; i < 9; i++) {
+        if i == 4 && (s == 0.0 || s == 4.0) { s *= 9.0 / 4.0; break; }
+        s += textureSampleCompareLevel(shadow_map, shadow_s, uv + at[i] / 2048.0, c, q.z);
     }
     return mix(s / 9.0, 1.0, smoothstep(F.splits.z * 0.85, F.splits.z, depth));
 }
@@ -239,11 +242,13 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
     } else if i.mat == 8u {
         return finish(i.col, i.world);
     } else if i.mat == 9u { // facade
-        let q = abs(fract(i.uv) - vec2(0.5, 0.455));
+        // Half width, half height and middle of the window, for each kind and then for shops.
+        let k = array(vec3(0.24, 0.225, 0.455), vec3(0.365, 0.233, 0.45), vec3(0.47, 0.233, 0.45), vec3(0.154, 0.34, 0.475), vec3(0.45, 0.467, 0.5), vec3(0.42, 0.358, 0.508))[u32(i.uv.y / 32.0)];
+        let q = abs(fract(i.uv) - vec2(0.5, k.z));
         let e = max(fw, vec2(0.001));
-        let w = clamp((vec2(0.24, 0.225) - q) / e + 0.5, vec2(0.0), vec2(1.0));
+        let w = clamp((k.xy - q) / e + 0.5, vec2(0.0), vec2(1.0));
         // Too far off to tell windows apart: use their average.
-        col *= mix(0.95, 0.1, mix(w.x * w.y, 0.216, smoothstep(0.3, 0.9, max(fw.x, fw.y))));
+        col *= mix(0.95, 0.1, mix(w.x * w.y, 4.0 * k.x * k.y, smoothstep(0.3, 0.9, max(fw.x, fw.y))));
     } else if i.mat == 10u { // water
         let q = i.world.xz;
         n = normalize(vec3(blobs(q * 0.8) - 0.5, 18.0, blobs(q * 0.8 + 40.0) - 0.5) + vec3(blobs(q * 3.1) - 0.5, 0.0, blobs(q * 3.1 + 70.0) - 0.5) * 0.6);

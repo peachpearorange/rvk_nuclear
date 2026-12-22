@@ -1,0 +1,301 @@
+# What buildings really look like, noted by eye while walking the streets on Google Street View.
+# index in city.json (which changes if bake_city.py is run on newer map data), then any of:
+#   #rrggbb wall   iron|plaster|timber skin   cross|wide|ribbon|slim|glass windows
+#   trim=#.. window frames   roof=#.. (pitched) or flat   base=#.. ground floor
+#   lv=N storeys   dorm=N dormers a side   shop big panes at street level   bal balconies
+# --- Bankastræti, Laugavegur
+3109 #eceae4 plaster slim flat lv=3 shop
+3107 #e2dfd4 plaster cross lv=3 shop
+3173 #2a2c30 plaster cross lv=2 shop
+3184 #dcdcd6 plaster cross lv=4 shop roof=#55585c dorm=2
+3185 #dcdcd6 plaster cross lv=4 shop flat bal
+3182 #e6e4de plaster cross lv=3 shop flat
+3149 #3a3d42 iron cross lv=2 shop dorm=2 roof=#1c1e20
+3156 #c8232c plaster wide lv=1 shop flat
+3142 #74342f iron cross lv=2 shop
+3135 #d5d8da plaster wide lv=4 flat shop base=#4a4d50
+3138 #d5d8da plaster wide lv=4 flat shop base=#33363a
+3151 #c08a45 iron cross lv=2 dorm=1
+3152 #c08a45 iron cross lv=2 dorm=1
+3169 #4f1a22 iron cross lv=2 dorm=3 roof=#30292a
+3168 #cfccc5 plaster cross roof=#a8433a
+3083 #b9b2a9 plaster ribbon flat lv=4
+3191 #a9ad97 iron cross lv=3 roof=#3a3d3f
+3187 #b5aa9a plaster wide flat shop base=#4a3a42
+3253 #35353a timber wide lv=5 flat
+1069 #8b8577 iron cross lv=3 shop base=#d9d6cc
+1758 #e6e6e6 plaster wide flat lv=3 shop
+1768 #e5e0cf plaster cross flat lv=3 shop
+4325 #b28f66 iron cross lv=2 dorm=1 roof=#26282a
+4456 #e8e8e6 plaster wide lv=4 flat bal shop
+1771 #b9b9b9 iron cross lv=3 trim=#2a2422 roof=#7a7d80
+4326 #b3b1ab iron cross lv=2 dorm=2 shop base=#26272a roof=#8a8d90
+4330 #b9b5a8 plaster cross lv=3 shop
+4331 #8a7a55 plaster cross lv=2 shop
+4239 #d3d5d8 plaster cross lv=3 flat shop
+4238 #d3d4d6 plaster cross lv=3 flat shop
+4244 #dcdcda plaster cross lv=3 shop
+4278 #a5bfe0 plaster glass lv=3 flat
+3983 #bcc9bd plaster cross lv=3 shop roof=#4a5a58
+4319 #cfccc2 plaster wide flat
+4406 #e9e9e6 plaster wide lv=3 flat
+4235 #e5e3df plaster cross lv=3 shop
+4276 #e3e1dc plaster wide lv=3 flat shop
+4277 #ecebe6 plaster wide lv=3 flat shop
+4279 #c83a2a plaster wide shop
+4198 #8c3a28 iron cross lv=2 roof=#6a3428
+4187 #a9b1c0 iron cross lv=3
+4219 #a8a59c plaster cross
+3895 #dedacb plaster slim lv=5 flat shop
+4275 #9aa3a3 plaster wide lv=4 flat shop bal
+4201 #8c2440 iron cross lv=2 shop
+4197 #b5a996 plaster cross lv=3 shop
+4210 #2a2a2c iron cross shop
+4370 #2b4450 plaster wide lv=4 flat shop bal
+4286 #d9b45e plaster cross lv=3
+4386 #dfe0de plaster cross lv=4
+4300 #b5b5b5 iron cross lv=2 roof=#6a6d70
+4285 #b9b8b4 iron cross lv=2
+4289 #2c4a38 iron cross lv=2
+4282 #7a2c2e iron cross lv=2 roof=#4a4d52
+4288 #1f5fb0 iron wide lv=2 trim=#d98a80
+4299 #b0ada5 plaster wide flat
+4287 #d7dcdf plaster ribbon lv=4 flat
+4412 #a3795a timber wide lv=4 flat bal shop
+4411 #4a4d52 timber wide lv=4 flat bal shop
+3897 #8f8f8c plaster ribbon flat shop
+4063 #b9bcc2 iron cross lv=2 dorm=2 shop roof=#7a7d80
+4070 #5f6a78 plaster wide lv=4 flat shop
+4052 #b0aca5 iron cross lv=2
+4369 #dcdad6 plaster slim lv=3 flat shop
+4262 #dcdad6 plaster cross lv=3 shop
+3992 #55565a plaster wide lv=4 flat bal shop
+4252 #6d6258 plaster ribbon lv=3 flat bal shop
+4250 #c9bfa8 plaster wide lv=3 flat shop
+4270 #c9c2b2 plaster wide lv=3 flat shop
+1973 #c9cbce plaster ribbon lv=5 flat shop
+1970 #b9b69c plaster cross lv=3 roof=#33363a
+1983 #a9a7a3 plaster ribbon lv=4 flat shop
+# --- Skólavörðustígur and round it
+1560 #a3252b iron cross trim=#1c1c1e roof=#1c1c1e lv=2 shop
+1580 #26282b iron cross lv=2 dorm=1 roof=#1c1c1e
+1640 #a02a2a iron cross trim=#33403c roof=#2f3d3a lv=1
+1636 #2b2b2d timber wide shop lv=2
+1642 #d9d7d2 plaster cross
+1574 #8a5f43 iron wide lv=4 flat base=#c9c6c0 shop
+1561 #dedcd8 plaster cross lv=3 shop
+1066 #6a4b2d timber slim lv=4 flat shop
+1012 #5d5048 plaster cross trim=#3a3c40 roof=#4a4d52 lv=2
+1634 #5b6b73 plaster wide lv=4 flat
+1626 #dfddd6 plaster cross lv=4 flat shop
+1631 #c6c1b8 plaster cross lv=3 shop
+1354 #bcc7b4 iron cross lv=2
+1331 #e0d3ac iron cross lv=1 dorm=3 roof=#3f4650
+1786 #c0cbb5 iron cross lv=2
+1326 #a8322e iron cross lv=2
+1363 #2c2e30 iron cross lv=2
+1353 #8f6a55 plaster wide lv=3 dorm=2 roof=#a9adb0
+1330 #d9d6ce plaster cross trim=#8a2e2a lv=1
+1299 #dcdcd8 plaster cross lv=3 roof=#c9cac8
+1287 #e9dfb4 timber cross trim=#8a6a4a lv=2 dorm=1 roof=#7f9a68
+1841 #d6d1c7 plaster cross lv=3 shop
+1182 #e6e4dc plaster cross lv=2 roof=#26282c
+1214 #d9d9d6 plaster cross lv=3 dorm=2
+1173 #ecebe6 plaster wide lv=4 flat bal shop
+1209 #4a2323 iron cross lv=1 shop
+1186 #dedcd8 plaster cross lv=3
+1132 #8d8a7e plaster wide lv=3 flat shop
+1195 #e4e4e6 plaster wide lv=4 flat bal shop
+1177 #cdb78c plaster cross lv=2
+1199 #d5d5d2 plaster cross lv=3
+# --- Austurstræti, Lækjargata
+2900 #8e918e plaster wide lv=4 flat shop
+2901 #c9cac2 plaster cross lv=4 shop dorm=2
+2884 #4a3f3b plaster wide lv=4 flat shop
+2897 #bcb19b plaster cross lv=4 flat
+2629 #a8402f plaster cross lv=3 dorm=3 roof=#6a746e
+2888 #e6e3de plaster slim lv=4 flat shop base=#cfc2ae
+3102 #9aa6ab plaster ribbon lv=6 flat shop
+3100 #d5cfca plaster wide lv=4 flat base=#5a554e
+2876 #33422a timber cross lv=2 shop
+3006 #c9c8c4 plaster cross lv=5 flat shop
+3147 #8f9388 timber cross lv=3 shop dorm=2 roof=#7f8488
+3097 #6a7076 plaster glass lv=4 flat shop
+3098 #cfd8d6 plaster wide trim=#3f9a4a lv=4 flat bal shop
+2880 #d14a35 timber cross lv=2 dorm=3 shop base=#8fc4d0 roof=#44464a
+2879 #8d8f92 timber cross lv=2 dorm=2 shop roof=#44464a
+977 #e9e9e6 timber cross lv=2 dorm=3 roof=#3a3f46
+1735 #cfc2aa plaster cross lv=3 dorm=1 base=#8a8078
+1016 #e3ddc8 iron cross trim=#a8302c lv=1 dorm=3 roof=#3e4956
+1019 #d8cfb8 iron cross trim=#a8302c lv=1
+1017 #dedcd6 plaster cross lv=2
+# --- Hverfisgata, Lindargata
+3088 #eff0f0 plaster slim lv=3 roof=#8a8f92
+3090 #55565a plaster slim lv=5 flat
+3167 #d8cba6 plaster cross lv=2
+3199 #77736e plaster cross lv=3
+3217 #a9aeac iron cross trim=#c8502c lv=1 roof=#a9adae
+3212 #a63234 iron cross lv=2 roof=#55585c
+3132 #eeeeea plaster cross lv=4 flat
+3220 #56687a iron cross lv=1 dorm=1
+3192 #cfcabd plaster cross trim=#3f6a9a lv=1 roof=#a5745a
+3226 #3f5a42 iron cross lv=2 dorm=1 roof=#8a8f90
+3223 #e4e4e2 plaster wide lv=3 flat
+3218 #a83038 timber wide lv=4 flat bal
+3210 #35608a iron cross lv=2
+3133 #b9ada0 plaster cross lv=4 flat
+4622 #dcd6c3 iron cross trim=#2c4038 lv=2
+4624 #b5272b iron cross lv=2 roof=#9a9d9e
+4363 #a12d2e iron cross lv=2 roof=#33363a
+4365 #d2d4d6 plaster cross lv=3 dorm=5 roof=#8a8f92
+4334 #b3a99a plaster wide lv=3 flat shop bal
+4329 #dad6cc plaster slim lv=4 flat shop
+4403 #dad6cc plaster slim lv=4 flat shop
+4304 #a32a2c iron cross lv=2 roof=#7a7f82
+4307 #b3aa95 iron cross lv=1 dorm=2
+4302 #a5342f iron cross lv=2 roof=#38445a
+4398 #eae8e3 plaster wide lv=4 flat bal
+4391 #e4e2dc plaster wide lv=5 flat bal
+4376 #cdbd92 plaster wide lv=4 bal
+4392 #cdbd92 plaster wide lv=5 bal
+4645 #c3b48f plaster wide lv=5 bal
+4350 #b9b58f iron cross lv=3
+4356 #a3a9ae iron cross trim=#8a3a30 lv=2 roof=#7a3a34
+4349 #b4b8bc iron cross lv=2
+4343 #6a2a2c iron cross lv=2
+4342 #d3be85 timber wide lv=3 bal
+4347 #d3be85 timber wide lv=3 bal
+4283 #d6d3c6 plaster wide lv=4 flat shop base=#23406e
+4337 #d9cfb0 iron cross trim=#5a4f42 lv=2 dorm=3 bal roof=#5f8470
+4394 #c8404a plaster glass lv=2 flat
+3890 #e6e6e3 plaster wide lv=3 flat
+4256 #cfc3a5 plaster cross lv=4
+4268 #7c3b3b plaster cross
+4438 #dcdad4 plaster wide lv=5 flat bal shop
+3896 #eceae6 plaster cross trim=#1f4a40 lv=1 roof=#5d6a6a
+4390 #d9d8d5 plaster wide lv=3 flat shop base=#3a3a3e
+4260 #b5781f plaster cross lv=3 dorm=3 base=#4a4a4a
+3900 #b9b9bb plaster wide lv=4 flat
+3903 #a83a34 plaster cross lv=3 dorm=1
+4272 #d8c070 plaster cross lv=3
+# --- Vesturgata, Ránargata, Garðastræti
+3014 #b02f2c iron cross lv=2 roof=#7a7d80
+2768 #e4e4e0 iron cross lv=2
+2729 #f0efec plaster cross trim=#2a62b8 base=#2a62b8 lv=2 dorm=2 roof=#2f7ab8
+2803 #6a635d plaster wide lv=4 flat
+2808 #6a635d plaster wide lv=4 flat
+2801 #4a90bd plaster wide lv=3
+2807 #b0344a plaster cross lv=3
+2794 #8f9090 plaster cross lv=3
+2802 #d8cf9a plaster cross lv=3
+2827 #4a5252 plaster wide lv=4 flat
+2811 #b5adb3 plaster wide lv=4 flat
+2814 #8a7572 plaster cross lv=3
+2812 #e0e2e0 plaster cross lv=3
+2806 #e6e8ea plaster cross base=#4a6580 lv=3
+2791 #eceae6 plaster cross lv=3 dorm=3 roof=#5f7a6a
+2795 #8a93a8 plaster cross base=#a82a30 lv=3
+2798 #cfc6a8 plaster cross lv=3
+2800 #e8e6e0 plaster wide lv=2
+2816 #7fae7c plaster cross lv=3
+2822 #d9b566 plaster cross lv=3
+2832 #5f9468 plaster cross lv=3
+3001 #a9bfd8 plaster cross lv=3
+2787 #dfe2e6 plaster wide base=#5a6478 lv=2 flat
+2925 #e9e8e2 plaster cross lv=2 roof=#50565e
+2926 #e9e8e2 plaster cross lv=2 dorm=3 roof=#3058a0
+2833 #e6e2de plaster cross trim=#6e2a28 lv=3 roof=#8a3a30
+2920 #ecebe8 plaster cross trim=#b02838 lv=3 roof=#7f8a86
+2929 #eceae2 plaster cross trim=#333a36 lv=2 roof=#3f7a5c
+2917 #eff0f0 plaster cross lv=4 flat
+2921 #e0dcc8 iron cross lv=2 roof=#a83a3a
+2951 #2b3430 iron cross lv=2
+2949 #eaeae6 iron cross trim=#2c3a34 lv=1 roof=#c9cbca
+2945 #8f3834 plaster cross lv=3
+4733 #d9dbdb plaster cross lv=3
+2674 #bdb5ab plaster cross lv=3 roof=#b5b3ad
+2707 #d3d6dc plaster wide lv=3 flat
+2715 #ecebea plaster cross trim=#8f9cab lv=3 dorm=1 roof=#5a5648
+2708 #e0ddd6 plaster cross lv=2
+2699 #eef0f3 plaster wide lv=3 flat
+2710 #ebe8e0 plaster cross lv=2 dorm=1 roof=#4a4a4e
+2667 #f0f0ee plaster ribbon lv=3 flat
+2704 #eeeff2 plaster wide trim=#c23a34 lv=2 flat
+2713 #d5d2ca plaster cross lv=2
+# --- Tjarnargata
+1880 #e0d6b4 iron cross trim=#3f5f4c lv=2 roof=#b06a5e
+1870 #a9a6a0 plaster ribbon lv=3 flat
+2957 #7a7773 plaster wide lv=4 flat
+2954 #7a7773 plaster wide lv=4 flat
+2955 #e2e4e8 plaster cross lv=3
+3003 #6a7280 plaster cross lv=3
+1872 #e3e1e1 plaster cross trim=#33363a lv=3 flat
+1885 #3f4a55 plaster cross lv=3
+1877 #e8e2cc iron cross trim=#8a3a2e lv=2 roof=#b56a5a
+1893 #dcdcd4 iron cross trim=#5a2a26 lv=3
+1884 #e9e9e4 iron cross lv=1 roof=#c9cbca
+1871 #eff0f2 plaster cross lv=3 dorm=1 roof=#b03a3a
+1878 #e6e2da iron cross trim=#7a2a2a lv=2 dorm=1 roof=#8a4a40
+# --- Skólavörðuholt, Þingholt
+1014 #a9a198 plaster cross lv=3 flat
+1094 #8f8d86 plaster ribbon lv=1 roof=#5a6650
+682 #77756f plaster wide lv=3
+2355 #6a645e plaster wide lv=3 roof=#6a6d72
+2464 #6a645e plaster wide lv=3 roof=#6a6d72
+2382 #6a645e plaster wide lv=3 roof=#6a6d72
+1054 #e9e6df plaster slim lv=4 flat shop
+1705 #e6dcca plaster slim lv=2 roof=#7a4634
+1665 #d3c3a5 plaster cross lv=3 dorm=1
+1661 #d9c9a8 plaster cross lv=3
+1673 #d9c9a8 plaster cross lv=3
+1649 #d3c3a5 plaster cross lv=3
+1670 #2f8a38 iron cross lv=2 roof=#4a4d50
+1657 #8090a0 plaster cross lv=2
+1688 #dcd6c8 plaster cross lv=3 dorm=2
+1596 #b3243a iron cross lv=2 roof=#33363a
+1583 #25262a iron cross lv=1 roof=#a83030
+1457 #cfc8b6 iron cross trim=#3f5a4a base=#8a8a8c lv=2
+1430 #eef0ee plaster cross trim=#2a2c2e lv=1 roof=#3a4048
+1608 #c58a1c iron cross trim=#1f3a80 lv=2 roof=#8a5a4a
+1454 #8a735e iron cross lv=1 roof=#7a4f46
+1432 #d6ccbb plaster wide lv=3
+1421 #25508a iron cross lv=2
+1495 #b8281f iron wide lv=1 roof=#6a7076
+1484 #b9d59a plaster cross lv=2
+1425 #efefed plaster cross trim=#a03028 base=#5a5a5e lv=3 roof=#2a2c2e
+1443 #dedede plaster cross lv=2
+1478 #b0b4c2 plaster cross lv=2 roof=#5a6068
+1480 #b9bcc8 plaster cross lv=2 roof=#5a6068
+992 #e6e3dd plaster wide trim=#6a1a24 lv=3 flat
+991 #44464c plaster cross lv=3 dorm=2
+989 #c08a5a plaster cross lv=3 dorm=2
+987 #b5503c plaster cross lv=3 dorm=1
+1046 #8f8f95 plaster wide lv=2 roof=#5a6472
+1045 #a3a5a8 plaster cross lv=3 dorm=1
+1047 #cfc3b0 plaster cross lv=3
+# --- squares and landmarks
+2642 #dcc58a timber cross lv=2 dorm=1
+2640 #eceae4 timber cross lv=2 roof=#c23a2a
+3101 #a89e8c plaster wide lv=5 flat shop
+3085 #2c2e34 plaster ribbon lv=4 flat shop
+2988 #5a554e plaster cross lv=2 flat
+2631 #dccf9f plaster slim lv=2 roof=#6a7a72
+2877 #dedbd0 plaster cross lv=5 flat shop
+3084 #eeeeea plaster cross lv=2 roof=#3a3d42
+407 #d8d4c8 plaster wide lv=4 flat
+13 #dcd8cc plaster slim lv=3 roof=#5a6a64
+2168 #dcdcd8 plaster cross lv=5 flat
+2485 #d3d5cf plaster ribbon lv=4 flat
+550 #dcd6c4 plaster ribbon lv=2 flat
+442 #b5bcc4 plaster ribbon lv=2 flat
+4580 #e6e6e4 plaster wide lv=2 flat
+3884 #e6e4de plaster slim lv=2 flat
+# --- Grettisgata, Bergþórugata
+4047 #d8b454 iron cross lv=2 base=#5a6a58
+4077 #c5cbd2 iron cross trim=#3f4c58 lv=2
+4014 #6478c0 plaster cross lv=3
+4008 #dcd9cc plaster cross lv=3
+3883 #8a8a8c plaster cross lv=3 flat
+4015 #3f9a88 plaster cross lv=3
+4011 #d8923a plaster cross lv=4
+4017 #dedcdc plaster cross lv=3 dorm=2

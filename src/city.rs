@@ -4,6 +4,34 @@ use crate::prelude::*;
 use serde::Deserialize;
 use std::collections::HashMap;
 
+/// How the walls are pierced.
+#[derive(Deserialize, Clone, Copy, PartialEq)]
+pub enum Win {
+    /// A white frame with a cross of bars.
+    Cross,
+    Wide,
+    /// One band along the whole floor.
+    Ribbon,
+    Slim,
+    /// Glass from floor to ceiling.
+    Glass,
+}
+/// What was noted about a real building in tools/looks.txt. Colours are "#rrggbb".
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Look {
+    pub win: Option<Win>,
+    pub trim: Option<String>,
+    pub roof: Option<String>,
+    /// The ground floor, if painted differently.
+    pub base: Option<String>,
+    /// Dormers on each side of the roof.
+    pub dorm: Option<u32>,
+    /// Clad in planks, not iron.
+    pub boards: bool,
+    pub shop: bool,
+    pub bal: bool,
+}
 #[derive(Deserialize)]
 pub struct Building {
     pub ring: Vec<Vec2Json>,
@@ -16,6 +44,8 @@ pub struct Building {
     pub low: f32,
     pub name: Option<String>,
     pub colour: Option<String>,
+    #[serde(default)]
+    pub look: Look,
     #[serde(skip)]
     pub poly: Vec<Vec2>,
     #[serde(skip)]

@@ -384,7 +384,7 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                 if (m - gap).abs() < 1.5 || city.building_at(k.at.xz(m, 0.0)).is_some() {
                     continue;
                 }
-                let words = (signs < 1 && pw > 1.6).then(|| if toll { *k.r.pick(&["TOLL AHEAD", "PAY OR BLEED", "3 CANS A HEAD", "OUR STREET", "TURN BACK", "HANDS WHERE WE SEE EM"]) } else { *k.r.pick(&["CLOSED", "SICK INSIDE", "GO AROUND", "NO WATER", "KEEP OUT"]) });
+                let words = (signs < 1 && pw > 1.6).then(|| if toll { *k.r.pick(&["TOLLUR FRAMUNDAN", "BORGIÐ EÐA BLÆÐIÐ", "3 DÓSIR Á MANN", "OKKAR GATA", "SNÚIÐ VIÐ", "HENDUR UPP"]) } else { *k.r.pick(&["LOKAÐ", "VEIKIR INNI", "FARIÐ HRINGINN", "EKKERT VATN", "BANNAÐ INN"]) });
                 signs += words.is_some() as i32;
                 let (z, h, t) = (k.r.range(-0.3, 0.3), k.r.range(1.2, 2.3), k.r.range(-0.2, 0.2));
                 k.scrap(m, z, pw, h, t, words);
@@ -532,10 +532,10 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
         }
         Shack => {
             let words = match s.who {
-                Some(Hill) => "KNOCK FIRST",
-                Some(Tollmen) => "OURS",
-                Some(Shore) => "FISH 4 METAL",
-                _ => *k.r.pick(&["HOME", "NOTHING LEFT", "GO AWAY", "JÓN + RÓSA"]),
+                Some(Hill) => "BANKIÐ FYRST",
+                Some(Tollmen) => "OKKAR",
+                Some(Shore) => "FISKUR FYRIR MÁLM",
+                _ => *k.r.pick(&["HEIMA", "EKKERT EFTIR", "FARIÐ BURT", "JÓN + RÓSA"]),
             };
             shack(k, words, lived_in);
             k.junk(4, 4.2);
@@ -551,12 +551,12 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                 k.at.p = At { p, yaw: own, ..k.at }.xz(a.sin() * 7.2, a.cos() * 7.2);
                 k.at.yaw = own + a + std::f32::consts::PI + k.r.range(-0.3, 0.3);
                 let words = match (end, i) {
-                    (0, 0) => "SICK",
-                    (0, 1) => "DON'T COME IN",
-                    (1, 1) => "WE PAID YOU",
-                    (2, 0) => "GONE TO SKROT",
-                    (2, 2) => "TOOK THE GOAT",
-                    _ => *k.r.pick(&["ANNA", "JÓN + RÓSA", "HOME", "WIPE YOUR FEET"]),
+                    (0, 0) => "VEIK",
+                    (0, 1) => "EKKI KOMA INN",
+                    (1, 1) => "VIÐ BORGUÐUM",
+                    (2, 0) => "FARIN Í SKROT",
+                    (2, 2) => "TÓKUM GEITINA",
+                    _ => *k.r.pick(&["ANNA", "JÓN + RÓSA", "HEIMA", "ÞURRKIÐ AF YKKUR"]),
                 };
                 shack(k, words, false);
             }
@@ -613,7 +613,7 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                 }
                 let (x, z, h) = (a.sin() * 7.6, a.cos() * 7.6, k.r.range(2.2, 3.2));
                 if i % 5 == 2 {
-                    k.scrap(x, z, 1.5, h - 0.4, a, (i % 10 == 2).then_some("OURS"));
+                    k.scrap(x, z, 1.5, h - 0.4, a, (i % 10 == 2).then_some("OKKAR"));
                 } else {
                     let (l, c) = (k.r.range(-0.12, 0.12), k.r.range(0.25, 0.42));
                     k.bar(Mat::Planks, [x, -0.4, z], [x + l, h, z + l], 0.13, Vec3::splat(c));
@@ -1066,11 +1066,11 @@ pub fn clutter(c: IVec2, city: &City, blast: &Blast, cover: &Cover, out: &mut Bu
 /// Words people left on walls.
 pub fn slogan(who: Option<Faction>, r: &mut Rng) -> &'static str {
     r.pick(match who {
-        Some(Tollmen) => &["TOLLMEN'S STREET", "PAY OR BLEED", "OURS", "KRÓNUR NO GOOD HERE", "WE COUNT EVERYONE", "RUN"][..],
-        Some(Ember) => &["THE HOLE SINGS", "WARM BELOW", "LISTEN", "COME DOWN TO THE LIGHT", "IT CHOSE US", "ᛉ ᚦ ᛟ ᛉ"][..],
-        Some(Hill) => &["WARM FLOOR AT THE TOWER", "ALL WELCOME", "CLEAN WATER UP THE HILL", "SOUP AT DUSK", "KNOCK FIRST"][..],
-        Some(Shore) => &["FISH FOR METAL", "TIDE IS SAFE", "NO DRAUGAR PAST HERE", "THE SEA FEEDS US"][..],
-        None => &["DEAD INSIDE", "LOOTED", "MAMMA WE WENT NORTH", "GONE TO AKUREYRI", "NO WATER", "SICK", "HELP", "DON'T OPEN", "WE WAITED 9 DAYS", "TAKK FYRIR ALLT", "JÓN COME HOME", "THEY COME AT NIGHT", "ÞETTA REDDAST"][..],
+        Some(Tollmen) => &["GATA TOLLARANNA", "BORGIÐ EÐA BLÆÐIÐ", "OKKAR", "KRÓNUR GILDA EKKI HÉR", "VIÐ TELJUM ALLA", "HLAUPTU"][..],
+        Some(Ember) => &["HOLAN SYNGUR", "HLÝTT NIÐRI", "HLUSTIÐ", "KOMIÐ NIÐUR Í LJÓSIÐ", "ÞAÐ VALDI OKKUR", "ᛉ ᚦ ᛟ ᛉ"][..],
+        Some(Hill) => &["HLÝTT GÓLF Í TURNINUM", "ALLIR VELKOMNIR", "HREINT VATN Á HÆÐINNI", "SÚPA Í RÖKKRINU", "BANKIÐ FYRST"][..],
+        Some(Shore) => &["FISKUR FYRIR MÁLM", "FJARAN ER ÖRUGG", "ENGIR DRAUGAR HÉR", "HAFIÐ FÆÐIR OKKUR"][..],
+        None => &["LÍK INNI", "BÚIÐ AÐ RÆNA", "MAMMA VIÐ FÓRUM NORÐUR", "FARIN TIL AKUREYRAR", "EKKERT VATN", "VEIK", "HJÁLP", "EKKI OPNA", "VIÐ BIÐUM Í 9 DAGA", "TAKK FYRIR ALLT", "JÓN KOMDU HEIM", "ÞEIR KOMA Á NÓTTUNNI", "ÞETTA REDDAST"][..],
     })
 }
 

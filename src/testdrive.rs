@@ -155,6 +155,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             s.bare = true;
             return Do::Still;
         }
+        "give" => *pl.bag.0.entry(serde_json::from_str(&format!("\"{}\"", a[1])).expect("item")).or_default() += 1,
         "hurt" => {
             pl.hurt(f(1));
             pl.hits.push((pl.pos.xz() + Vec2::new(f(2), f(3)), 1.5));

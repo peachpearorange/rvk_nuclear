@@ -374,7 +374,7 @@ impl Sites {
         out.g(Mat::Planks).poly(&p, |q| c + g.dot(q) - 0.05, false, Vec3::splat(0.25));
         out.shapes.push(Shape::Tile { p: p.to_vec(), c, g });
         let q = x.q;
-        let words = ["GRANDI", "FISH FOR METAL"];
+        let words = ["GRANDI", "FISKUR FYRIR MÁLM"];
         for (i, t) in words.iter().enumerate() {
             let o = x.at(l * 0.15 + 0.03, d * (1.02 - i as f32 * 0.25), 1.0 + i as f32 * 0.6);
             write(out.g(Mat::Paint), &mut Rng::new(5), t, o, -(q * Vec3::Z), Vec3::Y, 0.45 - i as f32 * 0.15, 9.0, Vec3::splat(0.5));

@@ -196,7 +196,7 @@ pub fn step(g: &mut Game) {
                 n.hurt(d);
                 fx.wound(n.kind, n.pos + Vec3::Y, (n.pos - at).normalize_or(Vec3::Y));
                 if n.hp <= 0.0 {
-                    log.say(format!("{} killed.", n.kind.name()));
+                    log.say(format!("{} liggur í valnum.", n.kind.name()));
                 }
             }
             if n.pos.distance(at) < 60.0 {

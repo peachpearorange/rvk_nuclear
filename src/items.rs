@@ -54,50 +54,49 @@ const fn d(name: &'static str, weight: f32, model: &'static str, scale: f32, lif
 impl Item {
     pub fn def(self) -> Def {
         use Use::*;
-        const C: &str = "";
         match self {
-            Steel => d("Steel", 0.1, C, 1.0, 0.0, Component),
-            Wood => d("Wood", 0.1, C, 1.0, 0.0, Component),
-            Plastic => d("Plastic", 0.1, C, 1.0, 0.0, Component),
-            Glass => d("Glass", 0.1, C, 1.0, 0.0, Component),
-            Copper => d("Copper", 0.1, C, 1.0, 0.0, Component),
-            Circuitry => d("Circuitry", 0.1, C, 1.0, 0.0, Component),
-            Adhesive => d("Adhesive", 0.1, C, 1.0, 0.0, Component),
-            Cloth => d("Cloth", 0.1, C, 1.0, 0.0, Component),
-            Oil => d("Oil", 0.1, C, 1.0, 0.0, Component),
-            Screws => d("Screws", 0.1, C, 1.0, 0.0, Component),
-            TinCan => d("Tin Can", 0.2, "can", 1.0, 0.0, Junk(&[(Steel, 2)])),
-            AlarmClock => d("Alarm Clock", 0.5, "alarm_clock", 1.0, 0.0, Junk(&[(Copper, 1), (Glass, 1), (Screws, 1)])),
-            Boombox => d("Boombox", 3.0, "boombox", 0.7, 0.0, Junk(&[(Plastic, 3), (Circuitry, 1), (Copper, 2)])),
-            PlasticJug => d("Plastic Jug", 0.3, "plastic_jug", 1.0, 0.0, Junk(&[(Plastic, 2)])),
-            CircuitBoard => d("Military Circuit Board", 1.0, "circuit_board", 0.7, 0.0, Junk(&[(Circuitry, 3), (Copper, 2)])),
-            Wrench => d("Wrench", 1.0, "wrench", 1.2, 0.01, Junk(&[(Steel, 3), (Screws, 1)])),
-            Laptop => d("Dead Laptop", 2.0, "laptop", 0.6, 0.0, Junk(&[(Circuitry, 2), (Plastic, 2), (Glass, 1), (Screws, 2)])),
-            Camera => d("Tourist's Camera", 1.0, "camera", 1.0, 0.0, Junk(&[(Glass, 2), (Circuitry, 1), (Screws, 1)])),
-            LightBulb => d("Light Bulb", 0.1, "bulb", 1.3, 0.0, Junk(&[(Glass, 1), (Copper, 1)])),
-            CassettePlayer => d("Cassette Player", 0.6, "cassette_player", 1.2, 0.0, Junk(&[(Plastic, 1), (Copper, 1), (Screws, 1)])),
-            Tape => d("Medical Tape", 0.1, "tape", 2.0, 0.0, Junk(&[(Adhesive, 2), (Cloth, 1)])),
-            Drill => d("Power Drill", 1.5, "drill", 1.2, 0.0, Junk(&[(Steel, 2), (Screws, 2), (Copper, 1)])),
-            Jerrycan => d("Jerrycan", 3.0, "jerrycan", 0.9, 0.0, Junk(&[(Steel, 3), (Oil, 3)])),
-            Lubricant => d("Spray Lubricant", 0.4, "spray_can", 1.3, 0.0, Junk(&[(Oil, 2), (Steel, 1)])),
-            BrassPot => d("Brass Pot", 1.5, "brass_pot", 0.8, 0.0, Junk(&[(Copper, 3)])),
-            Gamepad => d("Gamepad", 0.4, "gamepad", 0.5, 0.0, Junk(&[(Plastic, 2), (Circuitry, 1)])),
-            Thermos => d("Glued-Up Thermos", 0.6, "thermos", 1.0, 0.0, Junk(&[(Steel, 1), (Adhesive, 2), (Glass, 1)])),
-            Microwave => d("Microwave", 6.0, "microwave", 0.5, 0.0, Junk(&[(Steel, 4), (Circuitry, 1), (Glass, 1), (Copper, 1)])),
-            PropaneTank => d("Propane Tank", 5.0, "propane_tank", 0.8, 0.0, Junk(&[(Steel, 4), (Oil, 1)])),
-            RubberDuck => d("Rubber Duck", 0.2, "rubber_duck", 0.6, 0.0, Junk(&[(Plastic, 1), (Cloth, 1)])),
-            Rations => d("Emergency Rations", 0.5, "rations", 1.0, 0.0, Aid(25.0, 6.0)),
-            CannedFish => d("Canned Fish", 0.3, "fish_can", 1.6, 0.0, Aid(15.0, 12.0)),
-            MedKit => d("Med Kit", 1.0, "med_kit", 0.7, 0.0, Aid(60.0, 0.0)),
-            RadFlush => d("RadFlush", 0.2, "radflush", 1.0, 0.0, Aid(0.0, -300.0)),
-            PistolAmmo => d("9mm Rounds", 0.01, "ammo_box", 0.8, 0.0, Ammo),
-            RifleAmmo => d("7.62 Rounds", 0.02, "ammo_box", 1.0, 0.0, Ammo),
-            Crowbar => d("Crowbar", 3.0, "crowbar", 1.0, 0.02, Weapon(self::Weapon { damage: 22.0, range: 2.4, delay: 0.55, ammo: None, clip: 0, spread: 0.0 })),
-            Pistol => d("9mm Service Pistol", 2.0, "pistol", 1.0, 0.017, Weapon(self::Weapon { damage: 24.0, range: 90.0, delay: 0.24, ammo: Some(PistolAmmo), clip: 12, spread: 0.014 })),
-            Rifle => d("Hunting Rifle", 6.0, "rifle", 1.0, 0.024, Weapon(self::Weapon { damage: 75.0, range: 300.0, delay: 1.3, ammo: Some(RifleAmmo), clip: 5, spread: 0.002 })),
-            Grenade => d("Frag Grenade", 0.5, "grenade", 1.0, 0.03, Thrown(crate::effects::BLAST_DAMAGE)),
-            ArmourPlate => d("Scrap Armour Plate", 4.0, C, 1.0, 0.0, Component),
-            PumpController => d("Geothermal Pump Controller", 2.0, "pump_controller", 1.0, 0.0, Quest),
+            Steel => d("Stál", 0.1, "steel_bits", 1.0, 0.0, Component),
+            Wood => d("Viður", 0.1, "wood_bits", 1.0, 0.0, Component),
+            Plastic => d("Plast", 0.1, "plastic_bits", 1.0, 0.0, Component),
+            Glass => d("Gler", 0.1, "glass_bits", 1.0, 0.0, Component),
+            Copper => d("Kopar", 0.1, "copper_coil", 1.0, 0.0, Component),
+            Circuitry => d("Rafrásir", 0.1, "chips", 1.0, 0.0, Component),
+            Adhesive => d("Lím", 0.1, "glue", 1.0, 0.0, Component),
+            Cloth => d("Tau", 0.1, "rags", 1.0, 0.0, Component),
+            Oil => d("Olía", 0.1, "oil_bottle", 1.0, 0.0, Component),
+            Screws => d("Skrúfur", 0.1, "screws", 1.0, 0.0, Component),
+            TinCan => d("Niðursuðudós", 0.2, "can", 1.0, 0.0, Junk(&[(Steel, 2)])),
+            AlarmClock => d("Vekjaraklukka", 0.5, "alarm_clock", 1.0, 0.0, Junk(&[(Copper, 1), (Glass, 1), (Screws, 1)])),
+            Boombox => d("Ferðatæki", 3.0, "boombox", 0.7, 0.0, Junk(&[(Plastic, 3), (Circuitry, 1), (Copper, 2)])),
+            PlasticJug => d("Plastbrúsi", 0.3, "plastic_jug", 1.0, 0.0, Junk(&[(Plastic, 2)])),
+            CircuitBoard => d("Rásaspjald hersins", 1.0, "circuit_board", 0.7, 0.0, Junk(&[(Circuitry, 3), (Copper, 2)])),
+            Wrench => d("Skrúflykill", 1.0, "wrench", 1.2, 0.01, Junk(&[(Steel, 3), (Screws, 1)])),
+            Laptop => d("Ónýt fartölva", 2.0, "laptop", 0.6, 0.0, Junk(&[(Circuitry, 2), (Plastic, 2), (Glass, 1), (Screws, 2)])),
+            Camera => d("Myndavél ferðamanns", 1.0, "camera", 1.0, 0.0, Junk(&[(Glass, 2), (Circuitry, 1), (Screws, 1)])),
+            LightBulb => d("Ljósapera", 0.1, "bulb", 1.3, 0.0, Junk(&[(Glass, 1), (Copper, 1)])),
+            CassettePlayer => d("Kassettutæki", 0.6, "cassette_player", 1.2, 0.0, Junk(&[(Plastic, 1), (Copper, 1), (Screws, 1)])),
+            Tape => d("Heftiplástur", 0.1, "tape", 2.0, 0.0, Junk(&[(Adhesive, 2), (Cloth, 1)])),
+            Drill => d("Borvél", 1.5, "drill", 1.2, 0.0, Junk(&[(Steel, 2), (Screws, 2), (Copper, 1)])),
+            Jerrycan => d("Bensínbrúsi", 3.0, "jerrycan", 0.9, 0.0, Junk(&[(Steel, 3), (Oil, 3)])),
+            Lubricant => d("Smurúði", 0.4, "spray_can", 1.3, 0.0, Junk(&[(Oil, 2), (Steel, 1)])),
+            BrassPot => d("Messingpottur", 1.5, "brass_pot", 0.8, 0.0, Junk(&[(Copper, 3)])),
+            Gamepad => d("Leikjastýring", 0.4, "gamepad", 0.5, 0.0, Junk(&[(Plastic, 2), (Circuitry, 1)])),
+            Thermos => d("Límdur hitabrúsi", 0.6, "thermos", 1.0, 0.0, Junk(&[(Steel, 1), (Adhesive, 2), (Glass, 1)])),
+            Microwave => d("Örbylgjuofn", 6.0, "microwave", 0.5, 0.0, Junk(&[(Steel, 4), (Circuitry, 1), (Glass, 1), (Copper, 1)])),
+            PropaneTank => d("Gaskútur", 5.0, "propane_tank", 0.8, 0.0, Junk(&[(Steel, 4), (Oil, 1)])),
+            RubberDuck => d("Gúmmíönd", 0.2, "rubber_duck", 0.6, 0.0, Junk(&[(Plastic, 1), (Cloth, 1)])),
+            Rations => d("Neyðarskammtur", 0.5, "rations", 1.0, 0.0, Aid(25.0, 6.0)),
+            CannedFish => d("Fiskur í dós", 0.3, "fish_can", 1.6, 0.0, Aid(15.0, 12.0)),
+            MedKit => d("Sjúkrakassi", 1.0, "med_kit", 0.7, 0.0, Aid(60.0, 0.0)),
+            RadFlush => d("Geislaskol", 0.2, "radflush", 1.0, 0.0, Aid(0.0, -300.0)),
+            PistolAmmo => d("9 mm skot", 0.01, "ammo_box", 0.8, 0.0, Ammo),
+            RifleAmmo => d("7,62 skot", 0.02, "ammo_box", 1.0, 0.0, Ammo),
+            Crowbar => d("Kúbein", 3.0, "crowbar", 1.0, 0.02, Weapon(self::Weapon { damage: 22.0, range: 2.4, delay: 0.55, ammo: None, clip: 0, spread: 0.0 })),
+            Pistol => d("9 mm skammbyssa", 2.0, "pistol", 1.0, 0.017, Weapon(self::Weapon { damage: 24.0, range: 90.0, delay: 0.24, ammo: Some(PistolAmmo), clip: 12, spread: 0.014 })),
+            Rifle => d("Veiðiriffill", 6.0, "rifle", 1.0, 0.024, Weapon(self::Weapon { damage: 75.0, range: 300.0, delay: 1.3, ammo: Some(RifleAmmo), clip: 5, spread: 0.002 })),
+            Grenade => d("Handsprengja", 0.5, "grenade", 1.0, 0.03, Thrown(crate::effects::BLAST_DAMAGE)),
+            ArmourPlate => d("Brynplata úr skroti", 4.0, "armour_plate", 1.0, 0.0, Component),
+            PumpController => d("Dælustýring", 2.0, "pump_controller", 1.0, 0.0, Quest),
         }
     }
     pub fn weapon(self) -> Option<Weapon> {
@@ -106,7 +105,7 @@ impl Item {
 }
 
 /// The sections of the inventory.
-pub const SECTIONS: [&str; 4] = ["WEAPONS", "CONSUMABLES", "GEAR", "MISC"];
+pub const SECTIONS: [&str; 4] = ["VOPN", "NEYSLUVÖRUR", "BÚNAÐUR", "ÝMISLEGT"];
 impl Item {
     pub fn section(self) -> usize {
         match self.def().usage {
@@ -215,6 +214,13 @@ mod tests {
         b.add(MedKit, 1);
         let got = b.scrap();
         assert_eq!((got.count(Steel), b.count(Steel), b.count(TinCan), b.count(MedKit)), (6, 6, 0, 1));
+    }
+    #[test]
+    fn everything_has_a_model() {
+        let made = RECIPES.iter().flat_map(|r| r.needs.iter().map(|n| n.0).chain([r.makes.0]));
+        for i in ["medical", "food", "bar", "workshop", "police", "office", "school", "hotel", "shop", ""].iter().flat_map(|u| table(u).to_vec()).chain(made).chain([Crowbar, PumpController]) {
+            assert!(crate::models::build(i.def().model, 2.2).iter().any(|m| !m.geo.is_empty()), "{i:?}");
+        }
     }
     #[test]
     fn every_recipe_component_comes_from_some_junk_or_container() {

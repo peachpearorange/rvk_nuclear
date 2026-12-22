@@ -3,7 +3,7 @@
 A first-person scavenging game in the ruins of Reykjavík, in the spirit of Fallout 3 and 4. Rust, wgpu and winit.
 
 One 15 kiloton bomb hit the city airport thirty-one years ago. You crawl out of a shelter under Landakot.
-Someone lights a fire in Hallgrímskirkja every night.
+Someone lights a fire in Hallgrímskirkja every night. All text in the game is in Icelandic.
 
 Play in a browser with WebGPU: https://peachpearorange.github.io/rvk_nuclear/
 
@@ -50,6 +50,8 @@ Also draugar, foxes and sentry robots. Cairns with orange rags mark safe paths.
    compared with the strength of each building's material; then fires that spread downwind, a crater and a fallout plume.
 3. `src/buildings.rs` turns each building and its damage into walls, floors, stairs, rubble, furniture and loot. Every
    building can be entered. Far ones are drawn simplified, and detail streams in around you.
+   Some 290 of them have colours, windows, dormers and shop fronts noted by eye from Street View (`tools/looks.txt`, put into
+   the city by `tools/looks.py`); the rest get likely ones.
 
 4. `src/details.rs` decides who has lived where since, and leaves about 8,900 small scenes behind: camps, toll barricades,
    gardens, graves, shrines, wrecks, dead settlements, raider forts. `src/town.rs` builds Skrot, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read.

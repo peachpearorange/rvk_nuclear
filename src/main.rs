@@ -73,6 +73,7 @@ pub struct Game {
     pub hold: f32,
     pub target: player::Target,
     pub map: ui::MapView,
+    pub holo: ui::Holo,
     pub log: player::Log,
     pub fx: effects::Effects,
     pub sky: weather::Weather,
@@ -102,12 +103,12 @@ impl Game {
         let pl = Player::new(&city);
         let pop = npc::populate(&city, &blast, &cover, &church, &sites, &scenes, pl.pos.xz());
         let mut log = player::Log::default();
-        log.say("Thirty-one years under Landakot. The air scrubbers are dead. Time to go.");
-        log.say("Someone lights a fire in Hallgrímskirkja every night. Follow the tower.");
+        log.say("Þrjátíu og eitt ár undir Landakoti. Lofthreinsunin er ónýt. Tími til að fara.");
+        log.say("Einhver kveikir eld í Hallgrímskirkju á hverju kvöldi. Fylgdu turninum.");
         let save = save::last();
         Game {
             input: default(), city, blast, cover, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), boxes: default(), found: default(),
-            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, tab: 0, hold: 0.0, target: default(), map: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
+            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, tab: 0, hold: 0.0, target: default(), map: default(), holo: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
             lamp_on: false, placed: false, ready: false, busy: false, tick: 0.0, t: 0.0, dt: 0.0,
         }
     }

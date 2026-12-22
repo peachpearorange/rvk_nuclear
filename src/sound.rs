@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Sound {
-    Click, Shot, Rifle, Laser, Reload, Swing, Hit, Hurt, Clang, Boom, Thunder, Pick, Beep, Shout, Yap, Warp,
+    Click, Shot, Rifle, Laser, Reload, Swing, Hit, Hurt, Clang, Boom, Thunder, Pick, Beep, Shout, Yap, Warp, Hiss, Radio,
     /// One of three, so that a crowd of draugar doesn't chant.
     Growl(u8),
     /// One of `GUSTS`.
@@ -15,7 +15,8 @@ pub enum Sound {
 
 const RATE: f32 = 22050.0;
 /// Always playing, and how loud at first.
-const LOOPS: [(Sound, f32); 3] = [(Sound::Wind, 0.2), (Sound::Rain, 0.0), (Sound::Music, 0.22)];
+const LOOPS: [(Sound, f32); 3] = [(Sound::Wind, 0.2), (Sound::Rain, 0.0), (Sound::Music, MUSIC)];
+pub const MUSIC: f32 = 0.22;
 fn wav(len: f32, mut f: impl FnMut(f32) -> f32) -> Vec<f32> {
     (0..(len * RATE) as u32).map(|i| f(i as f32 / RATE).clamp(-1.0, 1.0)).collect()
 }
@@ -152,6 +153,14 @@ fn synth() -> HashMap<Sound, Vec<f32>> {
     m.insert(Sound::Hurt, level(hurt, 0.9));
     m.insert(Sound::Shout, voice(6, 0.4, 0.05, 0.15, |x| (165.0 + 60.0 * (x * 3.1).sin(), [480.0 - 130.0 * x, 1750.0 + 350.0 * x, 2700.0]), |x| (x * 9.0).min(1.0) * (1.0 - x).sqrt()));
     m.insert(Sound::Yap, voice(7, 0.17, 0.2, 0.3, |x| (620.0 - 260.0 * x, [900.0, 1700.0, 3200.0]), |x| (x * 12.0).min(1.0) * (1.0 - x)));
+    // Dry legs and a dry throat: clicks that come faster over a hiss.
+    let (mut air, mut tick, mut at) = (band(3600.0, 1.5), band(2300.0, 6.0), 0.0f32);
+    m.insert(Sound::Hiss, level(wav(0.8, |t| {
+        at += (26.0 + 50.0 * t) / RATE;
+        let click = if at >= 1.0 { 1.0 } else { 0.0 };
+        at -= click;
+        (air(n(), 1.0) * 0.5 + tick(click * 14.0, 1.0)) * (t * 12.0).min(1.0) * ((0.8 - t) * 4.0).min(1.0)
+    }), 0.8));
     for k in 0..3 {
         // A dead throat: slow, uneven pulses, a lot of air, the jaw opening and closing.
         let (deep, gape, len) = ([62.0, 48.0, 74.0][k], [1.0, 0.7, 1.3][k], [1.3, 1.7, 1.0][k]);
@@ -194,6 +203,7 @@ fn synth() -> HashMap<Sound, Vec<f32>> {
         hiss += y * 0.25;
         y * 0.16 + if n() > 0.996 { n() * 0.5 } else { 0.0 }
     }));
+    m.insert(Sound::Radio, level(crate::music::radio(RATE), 0.9));
     m.insert(Sound::Music, crate::music::compose(RATE));
     m
 }
@@ -230,6 +240,11 @@ mod out {
         /// Loudness of something that plays over and over.
         pub fn set(&mut self, s: Sound, vol: f32) {
             self.voices.lock().unwrap().iter_mut().filter(|v| v.repeat == Some(s)).for_each(|v| v.vol = vol);
+        }
+        /// Start one that plays over and over, from the top. `set` makes it heard.
+        pub fn begin(&mut self, s: Sound) {
+            self.voices.lock().unwrap().retain(|v| v.repeat != Some(s));
+            self.start(s, 0.0, 1.0, true);
         }
         fn start(&mut self, s: Sound, vol: f32, speed: f32, repeat: bool) {
             if self._stream.is_some() {
@@ -308,6 +323,13 @@ mod out {
         pub fn set(&mut self, s: Sound, vol: f32) {
             if let Some(g) = self.1.get(&s) {
                 g.gain().set_value(vol);
+            }
+        }
+        /// Start one that plays over and over, from the top. `set` makes it heard.
+        pub fn begin(&mut self, s: Sound) {
+            self.set(s, 0.0);
+            if let Some(g) = self.start(s, 0.0, 1.0, true) {
+                self.1.insert(s, g);
             }
         }
         fn start(&self, s: Sound, vol: f32, speed: f32, repeat: bool) -> Option<GainNode> {

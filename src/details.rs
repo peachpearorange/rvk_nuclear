@@ -126,6 +126,11 @@ pub struct Kept {
     half: Vec2,
 }
 impl Kept {
+    /// The street where the opening is filmed.
+    pub fn stage(church: &crate::landmarks::Church) -> Kept {
+        let (p, yaw) = crate::intro::stage(church);
+        Kept { p: p - church.axis * 5.0, yaw, half: Vec2::new(4.0, 15.0) }
+    }
     pub fn covers(&self, p: Vec2, by: f32) -> bool {
         let (s, c) = self.yaw.sin_cos();
         let d = p - self.p;

@@ -15,7 +15,7 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 |---|---|
 | WASD, mouse, Space, Shift | move, look, jump, sprint |
 | Space while walking into something | climb it, or over it (up to about 2 m) |
-| E | take, talk, use workbench, sleep in a bed or on a mattress (saves the game) |
+| E | take, talk, read a computer, use workbench, sleep in a bed or on a mattress (saves the game) |
 | Left / right mouse, R | attack, aim, reload (hold R to put the weapon away or take it out) |
 | Looking into a container or at a body | wheel to select, E to take, R to take everything |
 | 1 2 3 | crowbar, pistol, rifle |
@@ -25,6 +25,8 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 | In lists | W/S or wheel to select (hold to keep going), A/D for the sections of the inventory |
 | On the map | drag or WASD to move, wheel to zoom, Space to find yourself |
 | Esc | close a menu, release the mouse |
+
+A new game opens with a short film (`src/intro.rs`). Space, E, Enter or Esc skips it.
 
 Dying takes you back to where you last slept. The game keeps one save, in `~/.rvk_nuclear.json` or the browser's storage.
 
@@ -44,7 +46,7 @@ The clicking gets faster where it is worse: the crater, and downwind to the east
 
 - **Settlers**: small groups with no colours, on rooftops, in broken houses, in shacks and walled streets. Friendly. Raiders live the same way, and shoot.
 
-Also draugar, foxes and sentry robots. Cairns with orange rags mark safe paths.
+Also draugar, foxes and sentry robots. In some houses draugar, mutated spiders or mutated beetles lie dormant until you walk in on them. They do not exist until you are within 30 m, and then cost one distance check a frame. Cairns with orange rags mark safe paths.
 
 ## How the city is made
 
@@ -62,11 +64,11 @@ Also draugar, foxes and sentry robots. Cairns with orange rags mark safe paths.
    gardens, graves, shrines, wrecks, settlements, raider forts. Some settlements and all forts are streets
    shut at both ends with trash walls between houses that still stand, and barricades reach from house to house.
    `src/settle.rs` builds the settlements in, on and against houses: ramps up to a flat roof or a broken floor, patched floors
-   and roofs, shacks, trash walls where the house is open, planks to the next roof, and two-storey rows of shacks. `src/town.rs` builds Skrot, `src/timemachine.rs` the time machine, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read.
+   and roofs, shacks, trash walls where the house is open, planks to the next roof, and two-storey rows of shacks. `src/town.rs` builds Skrot, `src/timemachine.rs` the time machine, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read, `src/computers.rs` what is on the computers and floppy disks.
 
 ## How it is drawn
 
-- `src/gfx.rs` and `src/shaders/`: the renderer. Three shadow maps, fog, a few point lights, one vertex format.
+- `src/gfx.rs` and `src/shaders/`: the renderer. Three shadow maps, fog, a few point lights, one vertex format. `src/relief.rs` works out from each texture where its hollows are, for small shadows in the surface; `crevice.wgsl` darkens corners and creases at half resolution.
 - `src/creatures.rs`: people and creatures. Bodies are blobs of clay melted together and meshed (`src/sculpt.rs`), then moved by
   two-bone limbs and stepping cycles written in code.
 - `src/weather.rs`: overcast, clear, fog, rain, snow and radiation storms, one drifting into the next.
@@ -77,7 +79,7 @@ Also draugar, foxes and sentry robots. Cairns with orange rags mark safe paths.
 `tools/fetch_assets.py` rebuilds the textures. None of the tools are needed to play.
 
 `cargo test` checks the blast curve, that doors and stairs are walkable, that no hill comes up
-through a floor, that scenes are dense, clear of walls and cheap enough to draw, that nearly everyone in the settlements can be reached on foot, and crafting, and that every model can be built. `src/testdrive.rs` plays the game
+through a floor, that scenes are dense, clear of walls and cheap enough to draw, that nearly everyone in the settlements can be reached on foot, that computers and sleepers are where they should be, that the bus in the opening can be walked through, and crafting, and that every model can be built. `src/testdrive.rs` plays the game
 from a script in `RVK_TEST`.
 
 Every push builds the web version and puts it on GitHub Pages (`.github/workflows/pages.yml`). To try it locally: `trunk serve --release`.

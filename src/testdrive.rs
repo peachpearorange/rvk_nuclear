@@ -34,7 +34,7 @@ impl Script {
 
 /// Runs before each frame, in place of a keyboard and mouse.
 pub fn run(s: &mut Script, g: &mut Game) -> Do {
-    let Game { input: keys, pl, chunks, city, solids, quest, machine, scenes, sites, mode, target, npcs, t: now, .. } = g;
+    let Game { input: keys, pl, chunks, city, solids, quest, machine, scenes, sites, blast, cover, mode, target, npcs, t: now, .. } = g;
     for k in s.held.drain(..) {
         keys.set(k, false);
     }
@@ -97,6 +97,24 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             info!("TEST front {} at {:.0}, house {}", a[1], n.p, n.on);
             s.wait = 3;
         }
+        "intro" => crate::intro::begin(g),
+        "inside" => {
+            // inside THING METRES: stand by the nearest computer, disk or sleeper (Spider, Beetle, Draugur) in a house.
+            let mut near: Vec<usize> = (0..city.buildings.len()).collect();
+            near.sort_by(|a, b| city.buildings[*a].centre.distance(pl.pos.xz()).total_cmp(&city.buildings[*b].centre.distance(pl.pos.xz())));
+            let found = near.into_iter().find_map(|i| {
+                let mut b = crate::buildings::Built::default();
+                crate::buildings::Plan::new(city, blast, i).near(city, blast, cover, &mut b);
+                let prop = b.props.iter().find(|p| format!("{:?}", p.kind).starts_with(a[1])).map(|p| (p.pos, Vec2::new(p.yaw.sin(), p.yaw.cos()), p.pos));
+                prop.or(b.sleepers.iter().find(|s| format!("{:?}", s.kind).starts_with(a[1])).map(|s| (s.at, Vec2::from_angle(f(3)), s.at))).map(|x| (i, x))
+            });
+            let (i, (p, d, to)) = found.expect("thing");
+            pl.pos = p + up2(d * f(2), 0.05);
+            pl.pos.y = p.y - if a[1] == "Computer" || a[1] == "Disk" { 0.75 } else { -0.05 };
+            aim(pl, to + Vec3::Y * 0.15);
+            info!("TEST inside {} at {p:.1}, {:?} {}", a[1], city.buildings[i].name, city.buildings[i].usage);
+            s.wait = 3;
+        }
         "weather" => g.sky.force(crate::weather::ALL.into_iter().find(|s| format!("{s:?}") == a[1]).expect("weather")),
         "fly" => {
             s.fly = Some(f(1));
@@ -124,7 +142,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
                         let at = n.pos + Quat::from_rotation_y(n.yaw) * Vec3::Z * f(2);
                         pl.pos = Vec3::new(at.x, solids.floor(city, at.xz(), at.y + 1.0) + 0.1, at.z);
                     }
-                    aim(pl, n.pos + Vec3::Y * if n.hp > 0.0 { 1.2 } else { 0.3 });
+                    aim(pl, n.pos + Vec3::Y * if n.hp > 0.0 { (n.kind.stats().height * 0.7).min(1.2) } else { 0.3 });
                     info!("TEST face {:?} hp {} at {:.1} m", n.kind, n.hp, n.pos.distance(pl.pos));
                 }
                 None => info!("TEST face: no {}", a[1]),
@@ -153,10 +171,10 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
                 let p = p.with_y(city.ground(p.xz()));
                 let part: Vec<&str> = name.split(':').collect();
                 let g = |i: usize| part.get(i).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
-                let kinds = [Kind::Draugur, Kind::Fox, Kind::Raider, Kind::Robot, Kind::Ember, Kind::Haugbui, Kind::Survivor(Who::Sigrun), Kind::Survivor(Who::Bjarki), Kind::Survivor(Who::Una), Kind::Survivor(Who::Stella), Kind::Survivor(Who::Gunnar), Kind::Survivor(Who::Ragna), Kind::Survivor(Who::Otto), Kind::Survivor(Who::Disa), Kind::Survivor(Who::Kari), Kind::Survivor(Who::Isleifur)];
+                let kinds = [Kind::Draugur, Kind::Fox, Kind::Raider, Kind::Robot, Kind::Ember, Kind::Haugbui, Kind::Spider, Kind::Beetle, Kind::Survivor(Who::Sigrun), Kind::Survivor(Who::Bjarki), Kind::Survivor(Who::Una), Kind::Survivor(Who::Stella), Kind::Survivor(Who::Gunnar), Kind::Survivor(Who::Ragna), Kind::Survivor(Who::Otto), Kind::Survivor(Who::Disa), Kind::Survivor(Who::Kari), Kind::Survivor(Who::Isleifur)];
                 let yaw = (-f.x).atan2(-f.z);
                 if let Some(k) = kinds.into_iter().find(|k| format!("{k:?}").contains(part[0])) {
-                    let act = [Act::Idle, Act::Walk, Act::Run, Act::Attack, Act::Die].into_iter().find(|x| part.get(1).is_some_and(|p| format!("{x:?}") == *p)).unwrap_or(Act::Idle);
+                    let act = [Act::Idle, Act::Walk, Act::Run, Act::Attack, Act::Die, Act::Sleep].into_iter().find(|x| part.get(1).is_some_and(|p| format!("{x:?}") == *p)).unwrap_or(Act::Idle);
                     npcs.push(Npc::posed(k, p, yaw + g(3).to_radians(), act, g(2)));
                 } else {
                     let at = p + Vec3::Y * g(2);

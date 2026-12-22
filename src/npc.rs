@@ -62,6 +62,8 @@ pub enum Kind {
     Ember,
     /// Mound-dweller: what the crater makes of those who stay longest.
     Haugbui,
+    Spider,
+    Beetle,
     Survivor(Who),
 }
 pub struct Stats {
@@ -73,7 +75,7 @@ pub struct Stats {
     shoots: f32,
     delay: f32,
     radius: f32,
-    height: f32,
+    pub height: f32,
 }
 impl Kind {
     pub fn name(self) -> &'static str {
@@ -84,6 +86,8 @@ impl Kind {
             Kind::Robot => "Varðvélmenni",
             Kind::Ember => "Glóðardýrkandi",
             Kind::Haugbui => "Haugbúi",
+            Kind::Spider => "Stökkbreytt könguló",
+            Kind::Beetle => "Stökkbreyttur járnsmiður",
             Kind::Survivor(w) => w.name(),
         }
     }
@@ -96,6 +100,8 @@ impl Kind {
             Kind::Robot => s(170.0, 11.0, 2.0, 32.0, 26.0, 1.5, 0.5, 1.9),
             Kind::Ember => s(65.0, 9.0, 4.3, 30.0, 0.0, 0.9, 0.35, 1.8),
             Kind::Haugbui => s(320.0, 26.0, 3.5, 30.0, 0.0, 1.8, 0.6, 2.9),
+            Kind::Spider => s(45.0, 10.0, 5.2, 20.0, 0.0, 1.1, 0.45, 0.85),
+            Kind::Beetle => s(55.0, 9.0, 3.8, 18.0, 0.0, 1.2, 0.4, 0.6),
             Kind::Survivor(_) => s(100.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.35, 1.8),
         }
     }
@@ -125,6 +131,8 @@ impl Kind {
                 b.add(Item::RadFlush, 2);
                 b.add(Item::RifleAmmo, 8);
             }
+            Kind::Spider => b.add(Item::Adhesive, 1 + (r.u() % 2) as u32),
+            Kind::Beetle => b.add(Item::Plastic, 1 + (r.u() % 2) as u32),
             Kind::Fox => b.add(Item::Cloth, 1 + (r.u() % 2) as u32),
             _ => {
                 b = loot_bag("home", r);
@@ -142,9 +150,14 @@ impl Kind {
         if disc < 0.0 || a < 1e-6 {
             return None;
         }
-        let t = ((-b - disc.sqrt()) / a).max(0.0);
+        let mut t = ((-b - disc.sqrt()) / a).max(0.0);
+        // From above: in through the top.
+        let top = feet.y + s.height + fat * 0.9;
+        if d.y < 0.0 && o.y + d.y * t > top {
+            t = (top - o.y) / d.y;
+        }
         let y = o.y + d.y * t - feet.y;
-        ((-b + disc.sqrt()) > 0.0 && y > -fat && y < s.height + fat).then_some((t, y > s.height * 0.82))
+        ((-b + disc.sqrt()) > a * t && y > -fat && y < s.height + fat).then_some((t, y > s.height * 0.82))
     }
 }
 
@@ -199,7 +212,10 @@ pub enum Act {
     Run,
     Attack,
     Die,
+    /// Dormant, until someone walks in.
+    Sleep,
 }
+#[derive(Clone, Copy)]
 pub struct Spawn {
     pub id: u64,
     pub kind: Kind,
@@ -207,13 +223,14 @@ pub struct Spawn {
 }
 #[derive(Default)]
 pub struct Population {
+    pub start: Vec2,
     pub spawns: Vec<Spawn>,
     pub live: HashSet<u64>,
     pub dead: HashSet<u64>,
 }
 
 pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites: &Sites, scenes: &[Placed], start: Vec2) -> Population {
-    let mut pop = Population::default();
+    let mut pop = Population { start, ..default() };
     let mut r = Rng::new(2093);
     let mut id = 1u64 << 42;
     let mut add = |pop: &mut Population, kind: Kind, at: Vec3| {
@@ -338,12 +355,12 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
 
 /// Bring in whoever lives near the player, and forget those left behind.
 pub fn spawn(g: &mut Game) {
-    let Game { pop, pl, chunks, city, solids, npcs, .. } = g;
+    let Game { pop, pl, chunks, city, solids, npcs, mode, .. } = g;
     if !chunks.settled {
         return;
     }
     npcs.retain(|n| {
-        let near = n.pos.distance(pl.pos) < 115.0;
+        let near = n.pos.distance(pl.pos) < if n.act == Act::Sleep { WAKEFUL + 5.0 } else { 115.0 };
         if !near {
             pop.live.remove(&n.id);
             if n.hp <= 0.0 {
@@ -361,7 +378,20 @@ pub fn spawn(g: &mut Game) {
         let y = solids.floor(city, p, s.at.y + 1.0);
         npcs.push(Npc { id: s.id, hp: st.hp, home: p, wander: p, ..Npc::posed(s.kind, up(p, y), s.id as f32, Act::Idle, s.id as f32 % 7.0) });
     }
+    // Those asleep indoors belong to the block they are in, and are nobody at all until you are almost there.
+    for s in chunks.sleepers() {
+        if s.at.distance(pl.pos) > WAKEFUL || pop.dead.contains(&s.id) || pop.live.contains(&s.id) || *mode == Mode::Intro {
+            continue;
+        }
+        pop.live.insert(s.id);
+        let st = s.kind.stats();
+        let p = solids.push_out(s.at.xz(), s.at.y, st.height, st.radius, 0.5);
+        npcs.push(Npc { id: s.id, hp: st.hp, home: p, wander: p, ..Npc::posed(s.kind, up(p, solids.floor(city, p, s.at.y + 0.5)), s.id as f32 * 1.7, Act::Sleep, 0.0) });
+    }
 }
+/// How near the dormant have to be to exist, and to wake.
+const WAKEFUL: f32 = 30.0;
+const STIRS: f32 = 6.5;
 
 pub fn think(g: &mut Game) {
     let dt = g.dt;
@@ -372,9 +402,22 @@ pub fn think(g: &mut Game) {
         return;
     }
     let eye = pl.eye();
-    let others: Vec<(u64, Vec2)> = npcs.iter().filter(|n| n.hp > 0.0).map(|n| (n.id, n.pos.xz())).collect();
+    let inside = solids.ceiling(pl.pos.xz(), pl.pos.y + 1.5) < pl.pos.y + 12.0;
+    let others: Vec<(u64, Vec2)> = npcs.iter().filter(|n| n.hp > 0.0 && n.act != Act::Sleep).map(|n| (n.id, n.pos.xz())).collect();
     for n in npcs.iter_mut() {
+        if n.act == Act::Sleep && n.hp > 0.0 {
+            // Costs next to nothing: one distance, and a look only when that is short.
+            let near = inside && pl.dead == 0.0 && n.pos.distance_squared(pl.pos) < STIRS * STIRS && (n.pos.y - pl.pos.y).abs() < 1.5;
+            if !(n.alert > 0.0 || near && solids.sees(city, n.pos + Vec3::Y * 0.4, eye)) {
+                continue;
+            }
+            // `alert` stays as it is, so that it calls out when it sees you.
+            n.act(Act::Idle);
+        }
         n.clock += dt;
+        if *mode == Mode::Intro || n.was.0 == Act::Sleep && n.hp > 0.0 && n.act == Act::Idle && n.clock < creatures::WAKING {
+            continue;
+        }
         let st = n.kind.stats();
         let to = pl.pos - n.pos;
         let flat = to.xz().length();
@@ -403,6 +446,7 @@ pub fn think(g: &mut Game) {
                     Kind::Robot => Sound::Beep,
                     Kind::Draugur | Kind::Haugbui => Sound::Growl((fastrand(now + n.id as f32) * 3.0) as u8 % 3),
                     Kind::Fox => Sound::Yap,
+                    Kind::Spider | Kind::Beetle => Sound::Hiss,
                     _ => Sound::Shout,
                 };
                 snd.play(call, (1.0 - flat / 40.0).max(0.1) * 0.6);

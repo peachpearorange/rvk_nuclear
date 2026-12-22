@@ -112,7 +112,7 @@ impl Item {
 }
 
 /// The sections of the inventory.
-pub const SECTIONS: [&str; 4] = ["VOPN", "NEYSLUVÖRUR", "BÚNAÐUR", "ÝMISLEGT"];
+pub const SECTIONS: [&str; 5] = ["VOPN", "NEYSLUVÖRUR", "BÚNAÐUR", "ÝMISLEGT", "DISKLINGAR"];
 impl Item {
     pub fn section(self) -> usize {
         match self.def().usage {

@@ -9,6 +9,7 @@ use crate::details::{self, Placed};
 use crate::geo::*;
 use crate::items::*;
 use crate::landmarks::*;
+use crate::npc::{Kind, Spawn};
 use crate::Game;
 use crate::gfx::{Gfx, Light, Pixels, png};
 use crate::prelude::*;
@@ -36,6 +37,7 @@ struct ChunkInfo {
     far: Option<usize>,
     near: Option<(usize, Vec<Light>)>,
     props: Vec<Prop>,
+    sleepers: Vec<Spawn>,
 }
 #[derive(Default)]
 pub struct Chunks {
@@ -172,7 +174,8 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
         }
     }
     // Cars and trees from the walled streets went into the walls and the fires.
-    let kept = details::kept(&scenes);
+    let mut kept = details::kept(&scenes);
+    kept.push(details::Kept::stage(church));
     for c in chunks.map.values_mut() {
         c.outdoor.retain(|o| {
             let p = match o {
@@ -279,7 +282,7 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     gfx.add_static([&g, &none, &none, &none], false, false);
 
     // Landmarks are few and must show on the skyline, so they are always at full detail.
-    for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b), &|b: &mut Built| glass_hill(city, b), &|b: &mut Built| crate::timemachine::build(city, sites.machine, b)] {
+    for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b), &|b: &mut Built| glass_hill(city, b), &|b: &mut Built| crate::timemachine::build(city, sites.machine, b), &|b: &mut Built| crate::intro::build(city, church, b)] {
         let mut b = Built::default();
         build(&mut b);
         gfx.add_static([&b.geo[0], &b.geo[1], &b.small[0], &b.small[1]], false, true);
@@ -473,7 +476,7 @@ fn dist_to_chunk(p: Vec2, c: IVec2) -> f32 {
 
 /// Swap distant shells for full ruins as the player approaches, and back.
 pub fn stream(g: &mut Game, gfx: &mut Gfx) {
-    let Game { city, blast, cover, solids, chunks, pl, dt, .. } = g;
+    let Game { city, blast, cover, solids, chunks, pl, dt, pop, .. } = g;
     let p = pl.pos.xz();
     let mut next: Option<(f32, IVec2)> = None;
     for (&c, info) in chunks.map.iter_mut() {
@@ -482,6 +485,7 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
             if let Some((s, _)) = info.near.take() {
                 gfx.remove_static(s);
                 solids.remove_chunk(chunk_id(c));
+                info.sleepers.clear();
                 info.props.retain(|p| p.id >> 40 == 1); // landmark props are permanent
                 if let Some(f) = info.far {
                     gfx.show_static(f, true);
@@ -510,6 +514,8 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
         solids.harden(city, chunk_id(c), b.geo.iter());
         let s = gfx.add_static([&b.geo[0], &b.geo[1], &b.small[0], &b.small[1]], false, true);
         info.near = Some((s, b.lights.into_iter().map(lamp).collect()));
+        // Not among people, nor where you start.
+        info.sleepers = b.sleepers.into_iter().filter(|s| s.at.xz().distance(pop.start) > 60.0 && !pop.spawns.iter().any(|o| matches!(o.kind, Kind::Survivor(_)) && o.at.distance(s.at) < 30.0)).collect();
         info.props.extend(b.props);
         if let Some(f) = info.far {
             gfx.show_static(f, false);
@@ -524,6 +530,9 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
 }
 
 impl Chunks {
+    pub fn sleepers(&self) -> impl Iterator<Item = &Spawn> {
+        self.map.values().flat_map(|i| &i.sleepers)
+    }
     pub fn lights(&self) -> impl Iterator<Item = &Light> {
         self.lights.iter().chain(self.map.values().filter_map(|i| i.near.as_ref()).flat_map(|n| &n.1))
     }

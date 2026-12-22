@@ -144,6 +144,8 @@ struct Pipes {
     shadow_world: RenderPipeline,
     shadow_model: RenderPipeline,
     ui: RenderPipeline,
+    gather: RenderPipeline,
+    lay: RenderPipeline,
 }
 pub struct Pixels {
     pub w: u32,
@@ -159,6 +161,10 @@ pub struct Gfx {
     samples: u32,
     colour: TextureView,
     depth: TextureView,
+    /// Darkness in the crevices at half size, what it is made from, and how it is laid on.
+    crevice: (TextureView, [BindGroup; 2]),
+    crevice_layouts: [BindGroupLayout; 2],
+    view: Buffer,
     /// Stand-in for the window when there is none.
     offscreen: Option<Texture>,
     pipes: Pipes,
@@ -208,8 +214,9 @@ impl Gfx {
             }
             [t!("plaster", "plaster"), t!("iron", "iron"), t!("concrete", "concrete"), t!("planks", "planks"), t!("floor", "floor"), t!("rust", "rust"), t!("rubble", "rubble"), t!("road", "rubble"), t!("asphalt", "rubble"), t!("ground", "rubble")]
         };
-        let cols: Vec<Pixels> = TEX.iter().map(|t| jpeg(t.0)).collect();
+        let mut cols: Vec<Pixels> = TEX.iter().map(|t| jpeg(t.0)).collect();
         let nors: Vec<Pixels> = TEX[..7].iter().map(|t| jpeg(t.1)).collect();
+        cols.iter_mut().enumerate().for_each(|(i, c)| crate::relief::sink(c, nors.get(i)));
         let cols = texture(&device, &queue, &cols, TextureFormat::Rgba8UnormSrgb, true);
         let nors = texture(&device, &queue, &nors, TextureFormat::Rgba8Unorm, true);
         let mask = texture(&device, &queue, std::slice::from_ref(mask), TextureFormat::Rgba8Unorm, false);
@@ -311,8 +318,29 @@ impl Gfx {
                 cache: None,
             })
         };
+        // Darkness in the crevices: gathered from depth, then laid over the picture.
+        let deep = entry(1, fs, BindingType::Texture { sample_type: TextureSampleType::Depth, view_dimension: d2, multisampled: true });
+        let crevice_layouts = [layout(&[entry(0, fs, uniform(false)), deep]), layout(&[entry(0, fs, uniform(false)), deep, entry(2, fs, tex(d2, TextureSampleType::Float { filterable: false }))])];
+        let crevice_shader = device.create_shader_module(ShaderModuleDescriptor { label: Some("crevice"), source: ShaderSource::Wgsl(include_str!("shaders/crevice.wgsl").into()) });
+        let times = BlendComponent { src_factor: BlendFactor::Dst, dst_factor: BlendFactor::Zero, operation: BlendOperation::Add };
+        let whole = |f: &str, l: &BindGroupLayout, format, blend| {
+            device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some(f),
+                layout: Some(&pl(&[l])),
+                vertex: VertexState { module: &crevice_shader, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(FragmentState { module: &crevice_shader, entry_point: Some(f), compilation_options: Default::default(), targets: &[Some(ColorTargetState { format, blend, write_mask: ColorWrites::ALL })] }),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let view = buf(16, BufferUsages::UNIFORM);
         let (w1, m1) = (std::slice::from_ref(&vert), [vert.clone(), bone]);
         let pipes = Pipes {
+            gather: whole("gather", &crevice_layouts[0], TextureFormat::Rg16Float, None),
+            lay: whole("lay", &crevice_layouts[1], format, Some(BlendState { color: times, alpha: times })),
             world: make("vs_world", "fs_world", w1, true, true),
             world_open: make("vs_world", "fs_world", w1, false, true),
             ground: make("vs_world", "fs_ground", w1, true, true),
@@ -338,7 +366,8 @@ impl Gfx {
         let ui_verts = buf(4096 * size_of::<UiVert>() as u64, BufferUsages::VERTEX);
         let sprites = buf(512 * size_of::<Sprite>() as u64, BufferUsages::VERTEX);
         let (colour, depth) = targets(&device, &config, samples);
-        let mut g = Gfx { device, queue, surface, config, samples, colour, depth, offscreen: None, pipes, frame, frame_bind, insts, insts_bind, insts_layout, shadow_layers, cascades, cascade_bind, empty_bind, ui_bind, ui_size, font, ui_verts, sprites, sun_at: [None; 3], roof_at: None, statics: vec![], models: vec![] };
+        let crevice = crevices(&device, &config, &crevice_layouts, &view, &depth);
+        let mut g = Gfx { device, queue, surface, config, samples, colour, depth, crevice, crevice_layouts, view, offscreen: None, pipes, frame, frame_bind, insts, insts_bind, insts_layout, shadow_layers, cascades, cascade_bind, empty_bind, ui_bind, ui_size, font, ui_verts, sprites, sun_at: [None; 3], roof_at: None, statics: vec![], models: vec![] };
         g.resize(w, h);
         g
     }
@@ -350,6 +379,7 @@ impl Gfx {
             None => self.offscreen = Some(self.device.create_texture(&TextureDescriptor { label: None, size: Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format: self.config.format, usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC, view_formats: &[] })),
         }
         (self.colour, self.depth) = targets(&self.device, &self.config, self.samples);
+        self.crevice = crevices(&self.device, &self.config, &self.crevice_layouts, &self.view, &self.depth);
     }
 
     fn buffers(&self, parts: [&Geo; 4]) -> Buffers {
@@ -467,6 +497,8 @@ impl Gfx {
         let roof_old = self.roof_at.replace(above) == Some(above);
         let data = FrameData { roof, air: s.air, clip, unclip: far_dir, shadow, splits: Vec3::from(SPLITS).extend(s.lights.len().min(MAX_LIGHTS) as f32), eye: s.eye.extend(0.0), ahead: ahead.extend(0.0), half: s.half.extend(0.0).extend(0.0), lights };
         self.queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&data));
+        let tan = (s.fov / 2.0).tan();
+        self.queue.write_buffer(&self.view, 0, bytemuck::cast_slice(&[tan * aspect, tan, w as f32, h as f32]));
         let mut c = [0u8; 4 * 256];
         for (i, m) in shadow.iter().chain([&roof]).enumerate() {
             c[i * 256..i * 256 + 64].copy_from_slice(bytemuck::bytes_of(m));
@@ -573,7 +605,7 @@ impl Gfx {
         {
             let mut p = enc.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[Some(RenderPassColorAttachment { view: &self.colour, depth_slice: None, resolve_target: Some(&target), ops: Operations { load: LoadOp::Clear(Color::BLACK), store: StoreOp::Discard } })],
-                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment { view: &self.depth, depth_ops: Some(Operations { load: LoadOp::Clear(0.0), store: StoreOp::Discard }), stencil_ops: None }),
+                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment { view: &self.depth, depth_ops: Some(Operations { load: LoadOp::Clear(0.0), store: StoreOp::Store }), stencil_ops: None }),
                 ..Default::default()
             });
             p.set_bind_group(0, &self.frame_bind, &[]);
@@ -617,6 +649,12 @@ impl Gfx {
             p.set_pipeline(&self.pipes.sprite);
             p.set_vertex_buffer(0, self.sprites.slice(..));
             p.draw(0..6, 0..s.sprites.len() as u32);
+        }
+        for (view, load, pipe, bind) in [(&self.crevice.0, LoadOp::Clear(Color::WHITE), &self.pipes.gather, &self.crevice.1[0]), (&target, LoadOp::Load, &self.pipes.lay, &self.crevice.1[1])] {
+            let mut p = enc.begin_render_pass(&RenderPassDescriptor { color_attachments: &[Some(RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: Operations { load, store: StoreOp::Store } })], ..Default::default() });
+            p.set_pipeline(pipe);
+            p.set_bind_group(0, bind, &[]);
+            p.draw(0..3, 0..1);
         }
         {
             let mut p = enc.begin_render_pass(&RenderPassDescriptor { color_attachments: &[Some(RenderPassColorAttachment { view: &target, depth_slice: None, resolve_target: None, ops: Operations { load: LoadOp::Load, store: StoreOp::Store } })], ..Default::default() });
@@ -671,8 +709,15 @@ fn boxed(planes: &[Vec4], c: &Cell) -> bool {
 }
 
 fn targets(device: &Device, c: &SurfaceConfiguration, samples: u32) -> (TextureView, TextureView) {
-    let t = |format| device.create_texture(&TextureDescriptor { label: None, size: Extent3d { width: c.width, height: c.height, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: samples, dimension: TextureDimension::D2, format, usage: TextureUsages::RENDER_ATTACHMENT, view_formats: &[] }).create_view(&Default::default());
-    (t(c.format), t(DEPTH))
+    let t = |format, usage| device.create_texture(&TextureDescriptor { label: None, size: Extent3d { width: c.width, height: c.height, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: samples, dimension: TextureDimension::D2, format, usage, view_formats: &[] }).create_view(&Default::default());
+    (t(c.format, TextureUsages::RENDER_ATTACHMENT), t(DEPTH, TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING))
+}
+fn crevices(device: &Device, c: &SurfaceConfiguration, layouts: &[BindGroupLayout; 2], view: &Buffer, depth: &TextureView) -> (TextureView, [BindGroup; 2]) {
+    let size = Extent3d { width: c.width.div_ceil(2), height: c.height.div_ceil(2), depth_or_array_layers: 1 };
+    let t = device.create_texture(&TextureDescriptor { label: None, size, mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format: TextureFormat::Rg16Float, usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING, view_formats: &[] }).create_view(&Default::default());
+    let all = [BindGroupEntry { binding: 0, resource: view.as_entire_binding() }, BindGroupEntry { binding: 1, resource: BindingResource::TextureView(depth) }, BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&t) }];
+    let bind = [0, 1].map(|i| device.create_bind_group(&BindGroupDescriptor { label: None, layout: &layouts[i], entries: &all[..2 + i] }));
+    (t, bind)
 }
 
 fn jpeg(b: &[u8]) -> Pixels {

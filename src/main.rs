@@ -3,6 +3,7 @@ mod prelude;
 mod blast;
 mod buildings;
 mod city;
+mod computers;
 mod creatures;
 mod details;
 mod effects;
@@ -10,6 +11,7 @@ mod geo;
 mod gfx;
 mod handheld;
 mod input;
+mod intro;
 mod items;
 mod kit;
 mod landmarks;
@@ -19,6 +21,7 @@ mod notes;
 mod npc;
 mod player;
 mod quest;
+mod relief;
 mod save;
 mod sculpt;
 mod settle;
@@ -64,6 +67,7 @@ pub struct Game {
     pub quest: quest::Quest,
     pub machine: quest::Machine,
     pub rig: timemachine::Rig,
+    pub film: intro::Film,
     /// What has been searched, and what is left in it.
     pub boxes: HashMap<u64, items::Bag>,
     /// Named places the player has reached.
@@ -102,6 +106,11 @@ pub struct Game {
     pub t: f32,
     pub dt: f32,
 }
+/// The first thing you are told.
+pub fn greet(log: &mut player::Log) {
+    log.say("Þrjátíu og eitt ár undir Landakoti. Lofthreinsunin er ónýt. Tími til að fara.");
+    log.say("Einhver kveikir eld í Hallgrímskirkju á hverju kvöldi. Fylgdu turninum.");
+}
 impl Game {
     fn new() -> Game {
         let (city, blast, mut cover) = world::make();
@@ -109,14 +118,14 @@ impl Game {
         let sites = landmarks::Sites::find(&city, &blast);
         let (chunks, scenes) = world::lay_out(&city, &blast, &cover, &church, &sites);
         cover.kept = details::kept(&scenes);
+        cover.kept.push(details::Kept::stage(&church));
         let pl = Player::new(&city);
         let pop = npc::populate(&city, &blast, &cover, &church, &sites, &scenes, pl.pos.xz());
         let mut log = player::Log::default();
-        log.say("Þrjátíu og eitt ár undir Landakoti. Lofthreinsunin er ónýt. Tími til að fara.");
-        log.say("Einhver kveikir eld í Hallgrímskirkju á hverju kvöldi. Fylgdu turninum.");
+        greet(&mut log);
         let save = save::last();
         Game {
-            input: default(), city, blast, cover, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), machine: default(), rig: default(), boxes: default(), found: default(),
+            input: default(), city, blast, cover, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), machine: default(), rig: default(), film: default(), boxes: default(), found: default(),
             mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, looting: None, tab: 0, hold: 0.0, target: default(), map: default(), holo: default(), pad: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
             lamp_on: false, placed: false, ready: false, busy: false, tick: 0.0, t: 0.0, dt: 0.0,
         }
@@ -132,6 +141,7 @@ impl Game {
         player::target(self);
         player::interact(self);
         self.pad.step(&self.input, self.mode, self.dt);
+        intro::step(self);
         ui::menus(self);
         ui::discover(self);
         npc::spawn(self);
@@ -145,7 +155,11 @@ impl Game {
         let (w, h) = gfx.size();
         let mut s = Scene { half: Vec2::from(self.city.half), air: self.sky.air, ..default() };
         let mut model = |n: &'static str, far: bool| models.get(gfx, n, far);
-        player::camera(self, &mut s, &mut model, w as f32 / h as f32, bare);
+        if self.mode == Mode::Intro {
+            intro::camera(self, &mut s, &mut model);
+        } else {
+            player::camera(self, &mut s, &mut model, w as f32 / h as f32, bare);
+        }
         npc::show(self, &mut s, &mut model);
         timemachine::show(self, &mut s, &mut model);
         effects::show(self, &mut s, model("grenade", false));
@@ -313,10 +327,13 @@ fn scripted(mut g: Game, script: &str) {
 fn main() {
     #[cfg(target_arch = "wasm32")]
     console_error_panic_hook::set_once();
-    let game = Game::new();
+    let mut game = Game::new();
     #[cfg(not(target_arch = "wasm32"))]
     if let Ok(s) = std::env::var("RVK_TEST") {
         return scripted(game, &s);
+    }
+    if game.save.is_none() {
+        intro::begin(&mut game);
     }
     let app = App { game, models: default(), atlas: Atlas::new(), window: None, gfx: default(), started: false, free: false, last: Instant::now() };
     let el = EventLoop::new().unwrap();

@@ -118,3 +118,53 @@ pub fn compose(rate: f32) -> Vec<f32> {
     out.iter_mut().for_each(|v| *v *= 0.9 / top);
     out
 }
+
+/// What the old radio plays: a slow song of our own in the manner of the nineteen-forties, for a crooning clarinet
+/// over soft chords and a walking bass, heard through a small loudspeaker and a lot of dust.
+pub fn radio(rate: f32) -> Vec<f32> {
+    const BEAT: f32 = 0.82;
+    // Chords as semitones above D, four beats each; the last pair repeats.
+    const CHORDS: [[f32; 4]; 16] = [
+        [0.0, 4.0, 7.0, 9.0], [-3.0, 4.0, 7.0, 13.0], [2.0, 5.0, 9.0, 12.0], [-5.0, 5.0, 9.0, 11.0], [0.0, 4.0, 7.0, 11.0], [0.0, 4.0, 7.0, 10.0], [5.0, 9.0, 12.0, 16.0], [5.0, 8.0, 12.0, 14.0],
+        [0.0, 4.0, 7.0, 9.0], [-3.0, 4.0, 7.0, 13.0], [2.0, 6.0, 9.0, 12.0], [-5.0, 5.0, 9.0, 14.0], [0.0, 4.0, 7.0, 11.0], [5.0, 8.0, 12.0, 14.0], [2.0, 5.0, 9.0, 11.0], [0.0, 4.0, 7.0, 9.0],
+    ];
+    const TUNE: &[(f32, f32)] = &[
+        (99.0, 1.0), (16.0, 1.0), (14.0, 0.5), (12.0, 1.5), (13.0, 2.5), (9.0, 1.5), (99.0, 1.0), (14.0, 1.0), (12.0, 0.5), (9.0, 1.5), (11.0, 4.0),
+        (99.0, 1.0), (19.0, 1.0), (18.0, 0.5), (16.0, 1.5), (16.0, 2.5), (12.0, 1.5), (17.0, 3.0), (16.0, 1.0), (14.0, 4.0),
+        (99.0, 1.0), (16.0, 1.0), (14.0, 0.5), (12.0, 1.5), (13.0, 2.5), (9.0, 1.5), (99.0, 1.0), (18.0, 1.0), (16.0, 0.5), (14.0, 1.5), (17.0, 4.0),
+        (16.0, 2.0), (12.0, 2.0), (14.0, 2.0), (8.0, 2.0), (9.0, 1.5), (11.0, 0.5), (14.0, 2.0), (12.0, 4.0),
+    ];
+    let mut r = Rng::new(1941);
+    let len = CHORDS.len() as f32 * 4.0 * BEAT + 3.0;
+    let mut t = Tape { rate, dry: vec![0.0; (len * rate) as usize] };
+    for (i, c) in CHORDS.iter().enumerate() {
+        let at = i as f32 * 4.0 * BEAT;
+        for (k, s) in c.iter().enumerate() {
+            t.voice(at + 0.02 * k as f32, 3.6 * BEAT, *s, 0.035, k as f32 * 2.0 + i as f32);
+        }
+        for beat in 0..4 {
+            t.pluck(at + beat as f32 * BEAT, [c[0], c[1], c[2], c[1]][beat] - 24.0, 0.55, &mut r);
+            if beat % 2 == 1 {
+                c.iter().for_each(|s| t.pluck(at + beat as f32 * BEAT + r.range(0.0, 0.012), *s, 0.09, &mut r));
+            }
+        }
+    }
+    let mut b = 0.0;
+    for &(semi, beats) in TUNE {
+        if semi < 99.0 {
+            t.voice(b * BEAT, beats * BEAT * 0.8, semi, 0.13, b);
+        }
+        b += beats;
+    }
+    // The loudspeaker has neither bass nor treble; the record crackles.
+    let (mut low, mut high, mut pop) = (0.0f32, 0.0f32, 0.0f32);
+    t.dry.iter().map(|x| {
+        high += (x - high) * 0.42;
+        low += (high - low) * 0.075;
+        if r.chance(0.0006) {
+            pop = r.range(-0.22, 0.22);
+        }
+        pop *= 0.7;
+        ((high - low) * 2.6).tanh() * 0.8 + pop + r.range(-0.012, 0.012)
+    }).collect()
+}

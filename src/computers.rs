@@ -1,0 +1,105 @@
+//! What is still on the screens, and on the disks: what went on in these places before, and in the last days.
+use crate::city::{Building, Rng};
+
+pub struct Page {
+    /// Use of the building, or the name of one in particular. Empty fits anywhere.
+    place: &'static str,
+    pub title: &'static str,
+    pub body: &'static str,
+}
+const fn p(place: &'static str, title: &'static str, body: &'static str) -> Page {
+    Page { place, title, body }
+}
+/// Saved games know pages and disks by number, so new ones go at the end.
+pub const PAGES: &[Page] = &[
+    p("home", "HEIMILISBÓKHALD", "Rafmagn .......... greitt\nHiti ............. greitt\nSkóladót ......... 4.200\nDósamatur ........ 61.000\nDósamatur ........ 88.000\nDósamatur ........ 140.000\n\nAths.: Hún heldur að ég sé að missa vitið. Hún má halda það, ef hún borðar."),
+    p("home", "BRÉF, EKKI SENT", "Elsku mamma.\n\nVið fórum ekki í bústaðinn. Vegurinn er fullur og krakkarnir sofna best heima. Það er svo stillt veður. Allir nágrannarnir eru úti í garði að horfa í suður.\n\nÉg hringi þegar línurnar"),
+    p("home", "VEÐURDAGBÓK ÁHUGAMANNS", "Dagur 1. Hiti 4 stig. Skýjað. Ský af rangri tegund.\nDagur 2. Hiti -3. Svört úrkoma, 11 mm.\nDagur 3. Hiti -9. Mælirinn á svölunum tifar og hann á ekki að geta tifað.\nDagur 9. Hiti -22. Það er júlí."),
+    p("office", "FUNDARGERÐ NR. 212", "1. Kaffivélin á þriðju hæð er enn biluð.\n2. Almannavarnir biðja um lista yfir kjallara. Enginn bauð sig fram.\n3. Önnur mál: Má fara fyrr heim á föstudag ef flauturnar fara?\n\nSamþykkt með öllum greiddum atkvæðum."),
+    p("office", "TÖLVUPÓSTUR: INNHÓLF (1)", "Til: Allra starfsmanna\nEfni: Æfingin í dag\n\nÞetta er EKKI æfingin í dag. Æfingin er á fimmtudag. Farið niður. Ekki taka lyftuna. Ekki bíða eftir yfirmanni ykkar, ég er farin.\n\nKv., mannauðsdeild"),
+    p("office", "SKJALAVARSLA: STAÐA", "Afritun hafin ......... 08:55\nAfritað á disklinga ... 4 af 5.112\nAfritun stöðvuð ....... 09:31\n\nÞað sem er ekki á disklingi er ekki til. Takið disklingana með ykkur. Einhver verður að muna að við gerðum þetta allt saman mjög skipulega."),
+    p("school", "MÆTINGASKRÁ 7. BEKKJAR", "Mánudagur ....... 24 af 25\nÞriðjudagur ..... 19 af 25\nMiðvikudagur .... 8 af 25\nFimmtudagur ..... 25 af 25\n\nÞau komu öll á fimmtudaginn. Kjallarinn hér er betri en heima hjá þeim og það vissu foreldrarnir. Við lásum framhaldssöguna til enda og byrjuðum svo aftur."),
+    p("school", "RITGERÐ: BORGIN MÍN", "Borgin mín er lítil og það er alltaf rok. Þegar ég verð stór ætla ég að eiga heima í turninum á Hallgrímskirkju og passa klukkurnar.\n\nEinkunn: 9. Falleg ritgerð. Mundu eftir ypsiloni."),
+    p("school", "TILRAUN 6: ÓNÝTT SÝNI", "Köngulærnar í búri 3 átu fóðrið, svo búrið, svo köngulærnar í búri 4.\n\nÞær vaxa í myrkri og þær liggja hreyfingarlausar vikum saman. Þær vakna við fótatak.\n\nEkki ganga um gólf. Ekki ganga um gólf."),
+    p("police", "DAGBÓK VARÐSTJÓRA", "13:10 Ölvaður maður segir að himinninn sé „vitlaus á litinn“. Ekið heim.\n13:40 Annar maður, sama kvörtun. Allsgáður.\n14:05 Ég fór út og gáði.\n14:06 Opnaði vopnaskápinn og lét lyklana á borðið. Hver sem les þetta: gjörðu svo vel."),
+    p("police", "HANDTÖKUSKÝRSLA, SÍÐASTA", "Sakborningur braust inn í apótek og stal öllu joðinu.\n\nHann stóð svo á Lækjartorgi og gaf það börnum.\n\nMálinu er lokið. Ég skrifa undir þetta sjálfur."),
+    p("medical", "LEGUDEILD: SKRÁ", "Rúm 1: brunasár. Rúm 2: brunasár. Rúm 3: hefur ekki sofið í átta daga og er ekki þreyttur.\n\nRúm 3: hárlaus, enginn púls, biður um vatn.\nRúm 3: fluttur í kjallarann.\nRúm 3: Við erum hætt að fara niður í kjallarann."),
+    p("medical", "LYFJABIRGÐIR", "Joð ............. 0\nMorfín .......... 0\nSáraumbúðir ..... 12\nPlástrar m. risaeðlum ... 4.000\n\nVið notuðum risaeðlurnar. Allir báðu um græna."),
+    p("church", "SÓKNARSKRÁ", "Skírnir ......... 2\nGiftingar ....... 31, allar í gær\nJarðarfarir ..... sjá aðra skrá\n\nFólk sem hefur ekki komið hingað í þrjátíu ár spyr hvort það megi sitja. Ég segi að stólarnir hafi verið til þess."),
+    p("hotel", "MÓTTAKA: SKILABOÐ TIL GESTA", "Kæru gestir. Öllu flugi hefur verið aflýst. Morgunmatur er til kl. 10.\n\nKæru gestir. Morgunmatur er það sem þið finnið.\n\nHerbergi 304 er laust. Enginn á að opna herbergi 302. Það sem er þar inni sefur og það má sofa áfram."),
+    p("hotel", "UMSAGNIR", "* * * * *  Frábært útsýni!\n* * * *    Góð staðsetning, þunnir veggir.\n* * *      Bað um vakningu kl. 9. Fékk hana.\n*          Enginn í móttökunni. Engin móttaka."),
+    p("shop", "SÖLUSKÝRSLA DAGSINS", "Rafhlöður ....... uppselt\nKerti ........... uppselt\nVatn ............ uppselt\nSólgleraugu ..... uppselt (?)\n\nKl. 11 hætti ég að rukka. Kl. 12 komu sumir aftur og borguðu samt."),
+    p("shop", "PÖNTUNARKERFI", "Pöntun 8871: STAÐFEST\nAfhending: á morgun\n\nPöntun 8871: SEINKAR\nAfhending: á morgun\n\nPöntun 8871: SEINKAR\nAfhending: á morgun\n\n(11.323 eins færslur)"),
+    p("food", "MATSEÐILL VIKUNNAR", "Mán: plokkfiskur\nÞri: kjötsúpa\nMið: súpa\nFim: heitt vatn\nFös: Lok lok og læs.\n\nBúrið er á bak við frystinn. Lyklinum henti ég, því fólk var farið að horfa á lykilinn."),
+    p("bar", "BARREIKNINGUR, BORÐ 6", "4 bjórar\n4 bjórar\n4 bjórar\n1 vatnsglas\n4 landar, í boði hússins\n4 landar, í boði hússins\n\nÞeir sungu þegar glugginn fór. Þeir voru ekki góðir, en þeir kunnu öll erindin."),
+    p("workshop", "VERKBEIÐNIR", "#41 Bremsur. Lokið.\n#42 Púst. Lokið.\n#43 Viðskiptavinur vill blýplötur í allar hurðir. Lokið.\n#44 Sama. Lokið.\n#45 Sama. Blýið er búið.\n#46 Viðskiptavinur vill bara fylla á tankinn og komast norður. Ekkert rukkað."),
+    p("workshop", "VÉLMENNI 7: VILLUBOÐ", "SKYNJARI: engin umferð um hlið.\nSKYNJARI: engin umferð um hlið.\nSPURNING TIL STJÓRNANDA: Á að halda vörð áfram?\nEKKERT SVAR.\nTÚLKAÐ SEM: já."),
+    p("", "KERFI RÆST ÚR DVALA", "Síðasta innskráning: fyrir 11.314 dögum.\n\nVelkomin aftur!\n\nÞú átt 1 nýja uppfærslu."),
+    // Places everybody knew.
+    p("Alþingishúsið", "ÞINGFUNDUR, SÍÐASTA RÆÐA", "Forseti (hringir bjöllu): Ég bið um hljóð í salnum.\n\nForseti: Ég bið um hljóð úti.\n\nForseti: Gert verður hlé á þessum fundi. Fundinum er ekki slitið. Ég vil að það sé bókað að honum var aldrei slitið."),
+    p("Seðlabanki Íslands", "GULLFORÐI: STAÐA", "Gull í hvelfingu ........ 0 kg\nNiðursuðudósir ......... 9 tonn\n\nSkiptin fóru fram í nótt og þóttu hagstæð. Dósin er nú gjaldmiðill. Gengi hennar er ein dós."),
+    p("Þjóðleikhúsið", "SÝNINGARSTJÓRI: KVÖLDSKÝRSLA", "Salur: 11 manns.\nLeikið var til enda. Í þriðja þætti fór rafmagnið og áhorfendur héldu á kertum.\n\nKlappað í níu mínútur. Enginn vildi vera sá sem hætti fyrst, því þá þurfti að fara út."),
+    p("Menntaskólinn í Reykjavík", "STÚDENTSPRÓF Í SÖGU", "1. Nefnið þrjár orsakir stríðsins. (20%)\n2. Nefnið eina góða. (80%)\n\nPrófinu lauk kl. 11:02. Enginn skilaði spurningu 2. Allir fengu tíu."),
+    p("Hegningarhúsið", "FANGASKRÁ", "Klefi 1: laus\nKlefi 2: laus\nKlefi 3: laus\nKlefi 4: vill ekki fara. Segir að veggirnir séu þykkir. Hann hefur rétt fyrir sér. Við fluttum inn í klefa 1 til 3."),
+    p("Þjóðminjasafn Íslands", "SAFNKOSTUR: VIÐBÓT", "Nr. 88.401: Farsími. Tilgangur óviss.\nNr. 88.402: Bíllykill. Tilgangur óviss.\nNr. 88.403: Miði í bíó, ónotaður.\n\nVið skráum þetta núna, meðan einhver man til hvers þetta var."),
+    p("Þjóðskjalasafnið", "LEITARVÉL SKJALASAFNS", "LEITARORÐ: hvernig byrjaði þetta\nNIÐURSTÖÐUR: 0\n\nLEITARORÐ: hver byrjaði\nNIÐURSTÖÐUR: 0\n\nLEITARORÐ: undirbúningur\nNIÐURSTÖÐUR: 41.206 skjöl, öll frá því í fyrra"),
+    p("Háskólabíó", "SÝNINGARTÍMAR", "Salur 1: 17:00, 20:00\nSalur 2: 20:00, 22:30\n\nSalur 1 er gluggalaus og fullur af fólki. Við sýnum sömu gamanmyndina áttunda daginn í röð. Þau hlæja enn, á réttum stöðum."),
+    p("Loftskeytastöð", "HLUSTUN: SÍÐASTA NÓTT", "02:14 Eftirlitsstöð A svarar ekki.\n02:15 Eftirlitsstöð B svarar ekki.\n02:16 Óþekkt stöð telur niður. Rödd barns.\n02:17 Hún byrjar aftur á tíu.\n\nHún telur enn. Ég tek hana upp og sendi hana ekki áfram."),
+];
+pub const DISKS: &[Page] = &[
+    p("home", "BARNAMYNDIR 1-40", "MYND01  afmæli\nMYND02  afmæli, kakan dottin\nMYND17  fyrsti skóladagur\nMYND40  tekin út um gluggann. Himinninn er hvítur. Yfirlýst, segir forritið. Reyna aftur?"),
+    p("home", "UPPSKRIFTIR ÖMMU", "FLATKÖKUR: rúgmjöl, heitt vatn, salt. Brenna örlítið.\n\nEf það er ekki til rúgmjöl: fífurót.\nEf það er ekki til vatn: snjór, en bara neðan úr skaflinum.\n\nHún skrifaði þetta árið 1961. Hún vissi eitthvað."),
+    p("office", "TRÚNAÐARMÁL: KJALLARAR", "Skýli undir Landakoti: rými fyrir 60. Loftsía dugir í 30 ár.\nSkýli undir Arnarhóli: ekki klárað.\nSkýli undir Tjörn: lekur.\n\nHlutfall íbúa sem kemst fyrir: 0,04%. Mælt er með að þessi tala fari ekki lengra en á þennan diskling."),
+    p("office", "BAKTRYGGING", "Skilmálar, 14. gr.: Tjón af völdum kjarnorku er undanskilið.\n\n(neðst, handskrifað inn í skjalið) Ég samdi 14. grein. Mér þykir það leitt."),
+    p("school", "RANNSÓKN: BJÖLLUR OG GEISLUN", "Carabus, járnsmiður. Þolir 200 sinnum meira en maður.\n\n6. vika: 4 cm. 12. vika: 19 cm. Þær sofa undir gólffjölum og éta hvað sem hreyfist fyrir ofan þær.\n\nVeikleiki: enginn. Nei, þær eru ekki fljótar. Hlaupið."),
+    p("school", "LEIKRIT 5. BEKKJAR", "Persónur: SÓLIN, TVEIR HRAFNAR, SPRENGJAN (Matthías).\n\nSPRENGJAN: Ég er komin!\nHRAFN 1: Það bað enginn um þig.\nSPRENGJAN: Ó. (fer)\n\nTJALDIÐ"),
+    p("police", "UPPTAKA ÚR SÍMAVERI", "- Neyðarlínan.\n- Hæ. Það er ekkert að. Mig langaði bara að heyra hvort einhver svaraði.\n- Ég er hér.\n- Hvað ertu þarna lengi?\n- Þangað til enginn hringir."),
+    p("medical", "SJÚKDÓMSLÝSING: DRAUGUR", "1. stig: hiti, hárlos.\n2. stig: ró.\n3. stig: hjartað stöðvast. Sjúklingur kvartar ekki yfir því.\n4. stig: liggur kyrr, stundum árum saman, þar til einhver kemur inn.\n\nVið köllum þetta ekki svefn. Þau vita af þér."),
+    p("church", "ORGELNÓTUR, SKRÁ 3", "Forspil að messu sem var ekki haldin.\n\nLeikið hægt. Leikið fyrir tóma kirkju ef þarf. Kirkjan er ekki tóm meðan leikið er."),
+    p("hotel", "GESTABÓK, AFRIT", "„Við komum til að sjá norðurljósin. Þau voru rauð og þau fóru ekki.“\n\n„Takk fyrir teppin.“\n\n„Fjölskyldan í 210 fór fótgangandi í átt að Kjalarnesi. Ef einhver spyr eftir okkur, þá erum við þar.“"),
+    p("shop", "PLÖTULISTI", "Fjórar plötur í láni, aldrei skilað.\nLánþegi: skýlið undir Landakoti.\n\nSekt til þessa: 31 ár x 365 dagar x 50 krónur."),
+    p("bar", "TEXTI VIÐ LAG SEM VANTAR", "Þótt ljósin slokkni eitt og eitt\nog enginn sé að telja,\nþá sit ég hér og segi neitt\nog syng það sem þú velur."),
+    p("workshop", "TEIKNING: BRYNJA, 3. ÚTGÁFA", "Þyngd: 210 kg. Lyftir sér sjálf ef rafhlaðan heldur.\nVörn: allt sem við áttum til að skjóta á hana.\n\nTvær smíðaðar. Önnur fór út um hliðið sama dag og við vitum ekki hver er í henni."),
+    p("", "ÓMERKTUR DISKLINGUR", "10 PRENTA \"ER EINHVER ÞARNA\"\n20 BÍÐA\n30 FARA Í 10\n\nKeyrt 9.803.117 sinnum."),
+    p("", "STILLINGAR. EKKI EYÐA!", "Einhver eyddi þeim."),
+];
+
+/// Something that belongs in this building: its own page if it has one, unless `again`.
+fn pick(all: &[Page], b: &Building, again: bool, r: &mut Rng) -> usize {
+    let fits = |f: &dyn Fn(&str) -> bool| (0..all.len()).filter(|&i| f(all[i].place)).collect::<Vec<_>>();
+    let own = fits(&|p| b.name.as_deref() == Some(p));
+    if !own.is_empty() && !again {
+        return own[0];
+    }
+    let usual = fits(&|p| p == b.usage);
+    let any = fits(&|p| p.is_empty());
+    let odd = usual.is_empty() || r.chance(0.12);
+    *r.pick(if odd { &any } else { &usual })
+}
+pub fn page(b: &Building, again: bool, r: &mut Rng) -> usize {
+    pick(PAGES, b, again, r)
+}
+/// Disks travel: one in four came from somewhere else.
+pub fn disk(b: &Building, r: &mut Rng) -> usize {
+    if r.chance(0.25) { (r.u() % DISKS.len() as u64) as usize } else { pick(DISKS, b, true, r) }
+}
+/// Is there something on this building in particular?
+pub fn known(b: &Building) -> bool {
+    PAGES.iter().any(|p| !p.place.is_empty() && b.name.as_deref() == Some(p.place))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::city::City;
+    #[test]
+    fn every_page_has_a_place() {
+        let city = City::load();
+        for p in PAGES.iter().chain(DISKS) {
+            assert!(p.place.is_empty() || city.buildings.iter().any(|b| b.usage == p.place || b.name.as_deref() == Some(p.place)), "{}", p.place);
+            // It must all fit on the screen.
+            let lines: usize = p.body.split('\n').map(|l| 1 + l.chars().count() / 62).sum();
+            assert!(lines <= 16, "{}: {lines} lines", p.title);
+        }
+    }
+}

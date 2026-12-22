@@ -6,6 +6,7 @@ use crate::gfx::Pixels;
 use crate::handheld::{Handheld, SCREEN};
 use crate::input::{Input, Key};
 use crate::items::*;
+use crate::computers::{DISKS, PAGES};
 use crate::notes::NOTES;
 use crate::npc::{Kind, Who};
 use crate::player::*;
@@ -231,6 +232,9 @@ impl MapView {
 
 /// Notice named places, and put the quest item out once someone has asked for it.
 pub fn discover(g: &mut Game) {
+    if g.mode == Mode::Intro {
+        return;
+    }
     for (n, p) in &g.city.places {
         if v(p).distance(g.pl.pos.xz()) < 55.0 && !g.found.contains(n) {
             g.found.insert(n.clone());
@@ -243,12 +247,15 @@ pub fn discover(g: &mut Game) {
     }
 }
 
+/// The section of the inventory after those for items.
+const DISKS_TAB: usize = SECTIONS.len() - 1;
 fn count(i: &Item, n: &u32) -> String {
     if *n > 1 { format!("{} ({n})", i.def().name) } else { i.def().name.to_string() }
 }
 /// Rows of the open list.
 fn rows(mode: Mode, tab: usize, pl: &Player, talk: (Quest, Machine)) -> Vec<String> {
     match mode {
+        Mode::Items if tab == DISKS_TAB => pl.disks.iter().map(|d| DISKS[*d].title.to_string()).collect(),
         Mode::Items => pl
             .bag
             .0
@@ -282,17 +289,20 @@ fn rows(mode: Mode, tab: usize, pl: &Player, talk: (Quest, Machine)) -> Vec<Stri
 
 /// Keys and clicks for whichever menu is open.
 pub fn menus(g: &mut Game) {
+    if g.mode == Mode::Intro {
+        return;
+    }
     if g.mode == Mode::Start && (g.input.just_pressed(Key::KeyE) || g.input.just_pressed(Key::Enter)) {
         match g.save.take() {
             Some(s) if g.cur == 0 => {
                 g.save = Some(s.clone());
                 crate::save::load(g, s);
             }
-            _ => g.mode = Mode::Play,
+            _ => crate::intro::begin(g),
         }
         return;
     }
-    let Game { input: keys, mode, cur, tab, hold, pl, quest, machine, rig, log, snd, last_mode: last, map, city, dt, .. } = g;
+    let Game { input: keys, mode, cur, tab, hold, pl, quest, machine, rig, log, snd, chunks, last_mode: last, map, city, dt, .. } = g;
     if *mode != Mode::Start && keys.just_pressed(Key::Tab) || keys.just_pressed(Key::Escape) && !matches!(*mode, Mode::Play | Mode::Start) {
         *mode = if *mode == Mode::Play && pl.dead == 0.0 { Mode::Items } else { Mode::Play };
         *cur = 0;
@@ -321,9 +331,9 @@ pub fn menus(g: &mut Game) {
         return;
     }
     if *mode == Mode::Items {
-        let step = [(Key::KeyD, 1), (Key::ArrowRight, 1), (Key::KeyA, 3), (Key::ArrowLeft, 3)].iter().filter(|(k, _)| keys.just_pressed(*k)).map(|k| k.1).sum::<usize>();
+        let step = [(Key::KeyD, 1), (Key::ArrowRight, 1), (Key::KeyA, SECTIONS.len() - 1), (Key::ArrowLeft, SECTIONS.len() - 1)].iter().filter(|(k, _)| keys.just_pressed(*k)).map(|k| k.1).sum::<usize>();
         if step > 0 {
-            *tab = (*tab + step) % 4;
+            *tab = (*tab + step) % SECTIONS.len();
             *cur = 0;
         }
     }
@@ -352,6 +362,13 @@ pub fn menus(g: &mut Game) {
     *cur = (*cur).min(n.saturating_sub(1));
     let ok = keys.just_pressed(Key::KeyE) || keys.just_pressed(Key::Enter);
     match *mode {
+        Mode::Items if *tab == DISKS_TAB => {
+            if ok && let Some(d) = pl.disks.iter().nth(*cur) {
+                *mode = Mode::Disk(*d);
+                *last = *mode;
+                snd.play(Sound::Beep, 0.3);
+            }
+        }
         Mode::Items => {
             let Some(i) = pl.bag.0.keys().filter(|i| i.section() == *tab).nth(*cur).copied() else { return };
             if keys.just_pressed(Key::KeyX) && !matches!(i.def().usage, Use::Quest) {
@@ -389,7 +406,19 @@ pub fn menus(g: &mut Game) {
                 }
             }
         }
-        Mode::Note(_) if ok => {
+        Mode::Computer(n, Some((d, id))) if ok => {
+            pl.disks.insert(d);
+            chunks.taken.insert(id);
+            log.say(format!("Disklingur: {}", DISKS[d].title));
+            snd.play(Sound::Pick, 0.4);
+            *mode = Mode::Computer(n, None);
+            *last = *mode;
+        }
+        Mode::Disk(_) if ok => {
+            *mode = Mode::Items;
+            *last = Mode::Items;
+        }
+        Mode::Note(_) | Mode::Computer(..) if ok => {
             *mode = Mode::Play;
             *last = Mode::Play;
         }
@@ -472,6 +501,15 @@ pub fn draw(g: &mut Game, atlas: &mut Atlas, w: u32, h: u32, fov: f32) -> Vec<Ui
             talk(g, &mut u, w, n);
         }
         Mode::Items | Mode::Map => {}
+        Mode::Intro => {
+            let (dark, words) = crate::intro::curtain(g.film.t);
+            let (w, h) = (u.w, u.h);
+            u.rect(0.0, 0.0, w, h, [0, 0, 0, (dark * 255.0) as u8]);
+            u.text(w / 2.0, h * 0.44, 24.0, 0.5, words);
+            if g.film.t < 6.0 {
+                u.text(w - 40.0, h - 50.0, 18.0, 1.0, "BIL: sleppa");
+            }
+        }
         m => panel(g, &mut u, m),
     }
     let mut all = u.v;
@@ -572,7 +610,7 @@ fn hud(g: &Game, u: &mut Ui) {
     u.text(40.0, h - 104.0, 20.0, 0.0, &compass(pl, &g.city, &g.found, &goals));
     // Enemies nearby, in red along the compass.
     let cell = u.cell(20.0);
-    for n in g.npcs.iter().filter(|n| n.hp > 0.0 && !matches!(n.kind, Kind::Survivor(_)) && n.pos.distance(pl.pos) < 50.0) {
+    for n in g.npcs.iter().filter(|n| n.hp > 0.0 && n.act != crate::npc::Act::Sleep && !matches!(n.kind, Kind::Survivor(_)) && n.pos.distance(pl.pos) < 50.0) {
         let d = off(pl, n.pos.xz()) / 1.7;
         if d.abs() < 1.0 {
             u.rect(40.0 + cell * (17.5 + d * 16.5) - 3.5, h - 97.0, 7.0, 7.0, RED);
@@ -702,8 +740,10 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
         Mode::Map => " HLUTIR  [KORT]     GULT: þú   RAUTT: markmið".into(),
         Mode::Craft => "VINNUBEKKUR".into(),
         Mode::Note(n) => NOTES[n].title.into(),
+        Mode::Computer(n, _) => format!("TÖLVA: {}", PAGES[n].title),
+        Mode::Disk(n) => format!("DISKLINGUR: {}", DISKS[n].title),
         Mode::Start => "REYKJAVÍK NUCLEAR".into(),
-        Mode::Play | Mode::Talk(..) => String::new(),
+        Mode::Play | Mode::Talk(..) | Mode::Intro => String::new(),
     };
     u.text(x, y + 14.0, 26.0, 0.0, &title);
     let help = match mode {
@@ -711,8 +751,11 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
         Mode::Map => "Draga eða WASD: færa   Hjól: stækka   BIL: finna mig   Q: hlutir   TAB: loka",
         Mode::Craft => "W/S eða hjól: velja   E: búa til   TAB: loka",
         Mode::Note(_) => "E: leggja frá sér",
+        Mode::Computer(_, Some(_)) => "E: taka disklinginn   TAB: loka",
+        Mode::Computer(..) => "E: loka",
+        Mode::Disk(_) => "E: til baka   TAB: loka",
         Mode::Start => "W/S eða hjól: velja   E: byrja",
-        Mode::Play | Mode::Talk(..) => "",
+        Mode::Play | Mode::Talk(..) | Mode::Intro => "",
     };
     u.text(x, y + h - 32.0, 18.0, 0.0, help);
     if mode == Mode::Map {
@@ -742,6 +785,8 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
             format!("{tabs}\n\n{}", if list.is_empty() { "  Ekkert." } else { &list })
         }
         Mode::Note(n) => NOTES[n].body.into(),
+        Mode::Computer(n, d) => PAGES[n].body.to_string() + &d.map_or(String::new(), |d| format!("\n\n> DISKLINGUR Í DRIFINU: {}", DISKS[d.0].title)),
+        Mode::Disk(n) => DISKS[n].body.into(),
         _ => list,
     };
     u.text(x, top, size, 0.0, &wrap(&body, n));

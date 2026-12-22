@@ -7,11 +7,12 @@ use crate::geo::*;
 use crate::gfx::{Light, Scene};
 use crate::input::Key;
 use crate::items::*;
+use crate::computers::DISKS;
 use crate::notes::NOTES;
 use crate::npc::*;
 use crate::prelude::*;
 use crate::sound::*;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 pub const EYE: f32 = 1.65;
 pub const HEIGHT: f32 = 1.75;
@@ -32,6 +33,8 @@ pub struct Player {
     /// Out of breath: no sprinting until Shift is let go.
     pub spent: bool,
     pub bag: Bag,
+    /// Floppy disks, by number.
+    pub disks: BTreeSet<usize>,
     pub weapon: Item,
     /// Has the armour on.
     pub worn: bool,
@@ -116,7 +119,7 @@ impl Player {
         bag.add(i, n);
     }
         Player {
-            pos, vy: 0.0, grounded: true, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag,
+            pos, vy: 0.0, grounded: true, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(),
             weapon: Item::Pistol, worn: false, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
         }
     }
@@ -132,13 +135,17 @@ pub enum Mode {
     Craft,
     Talk(Who, u32),
     Note(usize),
+    /// A page on a screen, and the disk still in the drive: which, and its id.
+    Computer(usize, Option<(usize, u64)>),
+    Disk(usize),
+    Intro,
     /// Continue or start again, when there is a saved game.
     Start,
 }
 impl Mode {
     /// Does the world go on? Only full-screen menus and the console stop it.
     pub fn live(self) -> bool {
-        matches!(self, Mode::Play | Mode::Talk(..))
+        matches!(self, Mode::Play | Mode::Talk(..) | Mode::Intro)
     }
 }
 /// Health a second from food.
@@ -226,7 +233,7 @@ pub fn walk(g: &mut Game) {
     let Game { pl, city, solids, chunks, mode, input: keys, ready, .. } = g;
     // Wait for the ground to exist before falling onto it.
     *ready |= chunks.settled;
-    if pl.dead > 0.0 || !*ready {
+    if pl.dead > 0.0 || !*ready || *mode == Mode::Intro {
         return;
     }
     if let Some(c) = &mut pl.climb {
@@ -350,7 +357,7 @@ pub fn radiation(g: &mut Game) {
         }
     }
     pl.rad_rate = r;
-    if pl.dead > 0.0 || !mode.live() {
+    if pl.dead > 0.0 || !mode.live() || *mode == Mode::Intro {
         return;
     }
     pl.rads = (pl.rads + r * dt).min(1000.0);
@@ -440,7 +447,8 @@ pub fn target(g: &mut Game) {
     };
     for p in &chunks.props {
         let (c, r) = match p.kind {
-            PropKind::Item(_) | PropKind::Note(_) => (p.pos + Vec3::Y * 0.1, 0.3),
+            PropKind::Item(_) | PropKind::Note(_) | PropKind::Disk(_) => (p.pos + Vec3::Y * 0.1, 0.3),
+            PropKind::Computer(..) => (p.pos + Vec3::Y * 0.2, 0.35),
             PropKind::Container | PropKind::Bench | PropKind::Bed => (p.pos + Vec3::Y * 0.4, 0.65),
             _ => continue,
         };
@@ -448,6 +456,8 @@ pub fn target(g: &mut Game) {
             target.prompt = match p.kind {
                 PropKind::Item(i) => format!("E) TAKA\n{}", i.def().name),
                 PropKind::Note(n) => format!("E) LESA\n{}", NOTES[n].title),
+                PropKind::Computer(..) => "E) LESA\nTölva".into(),
+                PropKind::Disk(n) => format!("E) TAKA\nDisklingur: {}", DISKS[n].title),
                 PropKind::Bench => "E) NOTA\nVinnubekkur".into(),
                 PropKind::Bed => format!("E) SOFA OG VISTA\n{}", if p.model == "bed" { "Rúm" } else { "Dýna" }),
                 _ => container_name(p.model).into(),
@@ -531,6 +541,17 @@ pub fn interact(g: &mut Game) {
                 snd.play(Sound::Pick, 0.4);
             }
             PropKind::Note(n) => *mode = Mode::Note(n),
+            PropKind::Computer(n, disk) => {
+                *mode = Mode::Computer(n, disk.map(|d| (d, p.id + 1)).filter(|d| !chunks.taken.contains(&d.1)));
+                snd.play(Sound::Beep, 0.3);
+            }
+            PropKind::Disk(n) => {
+                pl.disks.insert(n);
+                chunks.taken.insert(p.id);
+                chunks.props.retain(|q| q.id != p.id);
+                log.say(format!("Disklingur: {}", DISKS[n].title));
+                snd.play(Sound::Pick, 0.4);
+            }
             PropKind::Bench => *mode = Mode::Craft,
             _ => {}
         },
@@ -636,7 +657,7 @@ pub fn fight(g: &mut Game) {
     let mut reach = solids.ray(city, o, d, w.range).unwrap_or(w.range);
     let mut hit = None;
     for n in npcs.iter() {
-        if n.hp > 0.0 && let Some((t, head)) = n.kind.ray(n.pos, o, d, if w.ammo.is_none() { 0.35 } else { 0.0 }) && t < reach {
+        if n.hp > 0.0 && let Some((t, head)) = n.kind.ray(n.pos, o, d, if w.ammo.is_none() { 0.35 } else { 0.0 }) && t < reach && (n.act != Act::Sleep || (o + d * t).y < n.pos.y + 0.7) {
             reach = t;
             hit = Some((n.id, head));
         }
@@ -669,7 +690,7 @@ pub fn fight(g: &mut Game) {
             }
         }
         // Gunfire carries.
-        if w.ammo.is_some() && n.pos.distance(pl.pos) < 45.0 {
+        if w.ammo.is_some() && n.pos.distance(pl.pos) < if n.act == Act::Sleep { 12.0 } else { 45.0 } {
             n.alert = n.alert.max(8.0);
         }
     }

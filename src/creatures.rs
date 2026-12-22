@@ -146,9 +146,17 @@ fn ease(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Seconds from asleep to standing.
+pub const WAKING: f32 = 0.8;
 /// Name of the model, and where its bones are now.
 pub fn pose(kind: Kind, act: Act, clock: f32, was: (Act, f32), speed: f32, out: &mut Vec<Mat4>) -> &'static str {
-    let t = ease(clock / 0.18);
+    // Getting up takes longer than anything else.
+    let t = ease(clock / if was.0 == Act::Sleep { WAKING } else { 0.18 });
+    if let Kind::Spider | Kind::Beetle = kind {
+        let (b, name) = if kind == Kind::Spider { (&SPIDER, "spider") } else { (&BEETLE, "beetle") };
+        bug_pose(b, act, clock, was, t, speed, out);
+        return name;
+    }
     if kind == Kind::Fox {
         fox_pose(act, clock, was, t, speed, out);
         return "fox";
@@ -171,9 +179,13 @@ pub fn pose(kind: Kind, act: Act, clock: f32, was: (Act, f32), speed: f32, out: 
         Kind::Survivor(Who::Settler(n)) => (&MAN, ["settler_a", "settler_b", "settler_c", "settler_d"][n as usize % 4]),
         _ => (&MAN, "kari"),
     };
+    // Asleep is lying as if dead.
+    let lying = |a: Act, t: f32| if a == Act::Sleep { (Act::Die, 9.0) } else { (a, t) };
+    let (act, clock) = lying(act, clock);
     let mut p = biped(f, kind, act, clock, speed);
     if t < 1.0 {
-        p = biped(f, kind, was.0, was.1 + clock, speed).mix(p, t);
+        let (a, b) = lying(was.0, was.1 + clock);
+        p = biped(f, kind, a, b, speed).mix(p, t);
     }
     stand(f, &p, out);
     name
@@ -212,7 +224,7 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
         aim: Quat::IDENTITY,
     };
     match act {
-        Act::Idle | Act::Attack => {}
+        Act::Idle | Act::Attack | Act::Sleep => {}
         Act::Walk | Act::Run => {
             let run = act == Act::Run;
             let v = if run { speed } else { 1.3 };
@@ -1571,7 +1583,7 @@ fn fox_move(act: Act, t: f32, speed: f32) -> Four {
                 p.paw[i] = l[2].lerp(v3(-0.5, if low { 0.05 } else { 0.14 }, l[2].z * 1.15 + if low { 0.1 } else { 0.0 }), b);
             }
         }
-        Act::Idle => {}
+        Act::Idle | Act::Sleep => {}
     }
     p
 }
@@ -1715,6 +1727,365 @@ fn fox(detail: f32) -> [Rigged; 2] {
     [m, open]
 }
 
+// ------------------------------------------------------------------------------- power armour
+
+const SUIT: Frame = Frame { hips: v3(0.0, 1.06, 0.0), chest: v3(0.0, 1.24, 0.0), neck: v3(0.0, 1.74, 0.02), shoulder: v3(0.31, 1.6, 0.0), elbow: v3(0.5, 1.31, -0.02), wrist: v3(0.66, 1.05, 0.01), hip: v3(0.15, 1.02, 0.0), knee: v3(0.17, 0.57, 0.02), ankle: v3(0.18, 0.13, -0.01) };
+
+/// Standing guard with a laser rifle across the chest, the head turned `look` to the left.
+pub fn knight_pose(t: f32, look: f32, out: &mut Vec<Mat4>) -> &'static str {
+    let f = &SUIT;
+    let breath = (t * 1.5).sin();
+    let mut p = Pose {
+        hips: v3((t * 0.5).sin() * 0.01, -0.02, 0.0),
+        turn: Quat::IDENTITY,
+        chest: rx(0.03 + breath * 0.008) * ry(look * 0.15),
+        head: ry(look * 0.85) * rx(0.05),
+        hand: [Vec3::ZERO; 2],
+        elbow: [v3(0.8, -1.0, -0.2), v3(-0.9, -0.8, -0.5)],
+        palm: [Quat::IDENTITY; 2],
+        foot: [0, 1].map(|i| side(f.ankle + v3(0.05, 0.0, if i == 0 { 0.08 } else { -0.06 }), i)),
+        toe: [0.0; 2],
+        held: v3(-0.12, 1.2 + breath * 0.004, 0.37),
+        aim: ry(0.95) * rx(0.38),
+    };
+    p.hand = [p.held + p.aim * v3(0.0, -0.09, 0.3), p.held + p.aim * v3(0.0, -0.12, -0.1)];
+    stand(f, &p, out);
+    "knight"
+}
+
+fn knight(detail: f32) -> [Rigged; 2] {
+    let (mut m, open) = (Rigged { detail, ..default() }, Rigged::default());
+    let f = &SUIT;
+    let (plate, dark, steel) = (v3(0.115, 0.125, 0.11), v3(0.045, 0.045, 0.048), Vec3::splat(0.2));
+    let q = Quat::IDENTITY;
+    let bolts = |m: &mut Rigged, p: &[Vec3], n: Vec3| p.iter().for_each(|p| m.lathe(Mat::Steel, *p, n, &[[0.013, 0.0], [0.011, 0.007], [0.0, 0.01]], 6, steel * 1.3));
+    // Breastplate and belly: thick shells one above the other.
+    let mut c = Clay::new(plate);
+    c.k = 0.02;
+    c.bone = CHEST;
+    c.slab([0.0, 1.49, 0.02], [0.275, 0.17, 0.195], 0.1, q);
+    c.slab([0.0, 1.52, 0.17], [0.2, 0.11, 0.06], 0.045, rx(-0.18)).k(0.012);
+    c.slab([0.0, 1.29, 0.015], [0.2, 0.075, 0.15], 0.06, q).k(0.008);
+    c.slab([0.0, 1.66, 0.0], [0.2, 0.06, 0.16], 0.05, q);
+    c.slab([0.0, 1.5, 0.235], [0.007, 0.1, 0.03], 0.004, rx(-0.18)).cut().k(0.004);
+    c.mesh(&mut m, 0.0125, Mat::Metal, &|p, c| c * (0.8 + 0.4 * noise3(p * 7.0)));
+    for x in [-1.0, 1.0] {
+        bolts(&mut m, &[v3(x * 0.16, 1.6, 0.206), v3(x * 0.16, 1.44, 0.235)], v3(0.0, 0.1, 1.0));
+        // Hoses from the pack over the shoulders to the helmet.
+        m.pipe(Mat::Plastic, &curve(&[v3(x * 0.13, 1.55, -0.3), v3(x * 0.17, 1.77, -0.22), v3(x * 0.16, 1.79, -0.04), v3(x * 0.13, 1.71, 0.1)], 5), 0.022, 8, dark);
+    }
+    m.lathe(Mat::Steel, v3(0.0, 1.69, 0.01), Vec3::Y, &[[0.17, 0.0], [0.175, 0.03], [0.155, 0.055], [0.12, 0.06]], 24, steel);
+    m.slab(Mat::Metal, v3(0.0, 1.47, -0.27), v3(0.2, 0.19, 0.085), 0.03, q, plate * 0.7);
+    for x in [-0.1, 0.1] {
+        m.lathe(Mat::Steel, v3(x, 1.3, -0.385), Vec3::Y, &[[0.0, 0.0], [0.055, 0.0], [0.062, 0.02], [0.062, 0.28], [0.045, 0.33], [0.0, 0.34]], 16, steel);
+    }
+    m.lathe(Mat::Plastic, v3(0.0, 1.12, 0.0), Vec3::Y, &(0..=8).map(|i| [0.165 - 0.012 * (i % 2) as f32, i as f32 * 0.018]).collect::<Vec<_>>(), 20, dark);
+    m.bind(CHEST);
+    // Helmet: a pot with two round lenses, a snout and a lamp.
+    let mut c = Clay::new(plate);
+    c.k = 0.015;
+    c.bone = HEAD;
+    c.ball([0.0, 1.89, 0.0], [0.135, 0.15, 0.155]);
+    c.slab([0.0, 1.83, 0.02], [0.125, 0.075, 0.135], 0.05, q);
+    c.slab([0.0, 1.945, 0.11], [0.12, 0.018, 0.055], 0.012, rx(0.2)).k(0.008);
+    c.cap([0.0, 1.82, 0.13], [0.0, 1.8, 0.185], 0.05, 0.045).k(0.012);
+    for x in [-1.0, 1.0] {
+        c.ball([x * 0.055, 1.895, 0.155], [0.037, 0.034, 0.035]).cut().k(0.005);
+        c.slab([x * 0.133, 1.875, 0.0], [0.018, 0.045, 0.045], 0.014, q).k(0.006);
+    }
+    c.slab([0.0, 1.99, -0.02], [0.012, 0.055, 0.12], 0.008, q).k(0.008);
+    c.mesh(&mut m, 0.0075, Mat::Metal, &|p, c| c * (0.8 + 0.4 * noise3(p * 11.0)));
+    for x in [-1.0, 1.0] {
+        m.lathe(Mat::Steel, v3(x * 0.055, 1.895, 0.122), v3(x * 0.2, 0.0, 1.0), &[[0.036, 0.0], [0.038, 0.02], [0.031, 0.022], [0.03, 0.012]], 18, dark * 1.6);
+        m.lathe(Mat::Glow, v3(x * 0.055, 1.895, 0.122), v3(x * 0.2, 0.0, 1.0), &[[0.031, 0.012], [0.017, 0.017], [0.0, 0.019]], 16, v3(0.5, 0.26, 0.05));
+        m.lathe(Mat::Plastic, v3(x * 0.03, 1.785, 0.17), v3(x * 0.9, -0.35, 0.75), &[[0.0, 0.0], [0.032, 0.0], [0.034, 0.045], [0.026, 0.055], [0.0, 0.055]], 14, dark);
+    }
+    for i in 0..4 {
+        m.slab(Mat::Paint, v3(0.0, 1.835 - i as f32 * 0.014, 0.2235 - i as f32 * 0.002), v3(0.026, 0.003, 0.002), 0.001, q, dark * 0.3);
+    }
+    m.lathe(Mat::Steel, v3(0.115, 1.975, 0.03), Vec3::Z, &[[0.0, 0.0], [0.026, 0.0], [0.032, 0.05], [0.032, 0.075], [0.027, 0.077]], 14, dark * 1.8);
+    m.lathe(Mat::Gloss, v3(0.115, 1.975, 0.03), Vec3::Z, &[[0.028, 0.068], [0.0, 0.074]], 14, Vec3::splat(0.3));
+    m.bind(HEAD);
+    // Hips: belt, and plates hanging from it.
+    m.slab(Mat::Metal, v3(0.0, 1.04, 0.0), v3(0.2, 0.075, 0.15), 0.04, q, plate * 0.75);
+    m.slab(Mat::Metal, v3(0.0, 0.95, 0.12), v3(0.085, 0.095, 0.035), 0.02, rx(0.08), plate);
+    m.slab(Mat::Leather, v3(0.0, 1.105, 0.0), v3(0.208, 0.022, 0.16), 0.01, q, v3(0.1, 0.055, 0.03));
+    m.bind(HIPS);
+    let along = |a: Vec3, b: Vec3| arc(Vec3::Y, a - b);
+    for i in 0..2 {
+        let r = |v: Vec3| side(v, i);
+        let (s, e, w) = (r(f.shoulder), r(f.elbow), r(f.wrist));
+        let b = i as u8;
+        // Shoulder guards are what you notice first.
+        let mut c = Clay::new(plate);
+        c.k = 0.012;
+        c.bone = ARM + b;
+        c.ball((s + r(v3(0.045, 0.02, 0.0))).into(), [0.15, 0.155, 0.165]);
+        c.ball((s + r(v3(-0.05, -0.17, 0.0))).into(), [0.22, 0.13, 0.22]).cut().k(0.01);
+        c.ball((s + r(v3(0.045, 0.02, 0.0))).into(), [0.16, 0.05, 0.175]).k(0.01);
+        c.mesh(&mut m, 0.0105, Mat::Metal, &|p, c| c * (0.8 + 0.4 * noise3(p * 9.0)));
+        bolts(&mut m, &[s + r(v3(0.1, 0.06, 0.135)), s + r(v3(0.1, 0.06, -0.135))], r(v3(0.6, 0.3, 0.0)));
+        m.pipe(Mat::Plastic, &[s, s.lerp(e, 0.5), e], 0.06, 12, dark);
+        m.slab(Mat::Metal, s.lerp(e, 0.66), v3(0.075, 0.075, 0.08), 0.03, along(s, e), plate * 0.85);
+        m.bind(ARM + b);
+        m.lathe(Mat::Steel, e - r(v3(0.075, -0.02, 0.0)), r(v3(1.0, 0.0, 0.0)), &[[0.0, 0.0], [0.06, 0.0], [0.066, 0.01], [0.066, 0.13], [0.06, 0.14], [0.0, 0.14]], 16, steel);
+        let d = (w - e).normalize();
+        m.lathe(Mat::Metal, e + d * 0.05, d, &[[0.06, 0.0], [0.082, 0.01], [0.098, 0.06], [0.092, 0.2], [0.075, 0.235], [0.0, 0.235]], 18, plate);
+        m.lathe(Mat::Steel, e + d * 0.2, d, &[[0.09, 0.0], [0.1, 0.004], [0.1, 0.026], [0.088, 0.03]], 18, steel);
+        m.bind(FORE + b);
+        // Gauntlet, closed round something.
+        let mut c = Clay::new(dark * 1.5);
+        c.k = 0.008;
+        c.bone = HAND + b;
+        let (n, x) = (Vec3::Z, d.cross(Vec3::Z).normalize());
+        c.cap((w + d * 0.02).into(), (w + d * 0.07).into(), 0.045, 0.045);
+        for k in 0..4 {
+            let o = w + d * 0.095 + n * (0.036 - k as f32 * 0.024);
+            let inward = x * if i == 0 { -1.0 } else { 1.0 };
+            c.cap(o.into(), (o + d * 0.045 + inward * 0.008).into(), 0.017, 0.016);
+            c.cap((o + d * 0.045 + inward * 0.008).into(), (o + d * 0.035 + inward * 0.05).into(), 0.016, 0.014);
+        }
+        c.mesh(&mut m, 0.0068, Mat::Leather, &|_, c| c);
+        m.slab(Mat::Metal, w + d * 0.06, v3(0.047, 0.045, 0.05), 0.014, along(e, w), plate * 0.8);
+        m.bind(HAND + b);
+        let (h, k, a) = (r(f.hip), r(f.knee), r(f.ankle));
+        m.pipe(Mat::Plastic, &[h, h.lerp(k, 0.5), k], 0.08, 12, dark);
+        m.lathe(Mat::Metal, h + (k - h).normalize() * 0.08, k - h, &[[0.09, 0.0], [0.125, 0.015], [0.13, 0.12], [0.112, 0.27], [0.08, 0.285]], 20, plate);
+        m.slab(Mat::Metal, h + r(v3(0.11, -0.06, 0.0)), v3(0.03, 0.12, 0.1), 0.02, rz(if i == 0 { 0.12 } else { -0.12 }), plate * 0.85);
+        m.bind(THIGH + b);
+        let mut c = Clay::new(plate);
+        c.k = 0.014;
+        c.bone = SHIN + b;
+        c.ball((k + v3(0.0, 0.01, 0.055)).into(), [0.085, 0.1, 0.07]);
+        c.cap((k - v3(0.0, 0.1, 0.0)).into(), (a + v3(0.0, 0.1, 0.0)).into(), 0.098, 0.125);
+        c.slab((k.lerp(a, 0.55) + v3(0.0, 0.0, 0.1)).into(), [0.055, 0.15, 0.03], 0.018, rx(-0.05)).k(0.01);
+        c.mesh(&mut m, 0.0115, Mat::Metal, &|p, c| c * (0.8 + 0.4 * noise3(p * 9.0)));
+        m.pipe(Mat::Steel, &[k + v3(0.0, -0.02, -0.075), a + v3(0.0, 0.09, -0.13)], 0.018, 8, steel * 1.4);
+        m.bind(SHIN + b);
+        let mut c = Clay::new(plate * 0.85);
+        c.k = 0.02;
+        c.bone = FOOT + b;
+        c.slab((a + v3(0.0, -0.045, 0.055)).into(), [0.115, 0.06, 0.2], 0.045, q);
+        c.slab((a + v3(0.0, -0.05, 0.2)).into(), [0.12, 0.055, 0.075], 0.045, q).k(0.01);
+        c.mesh(&mut m, 0.0115, Mat::Metal, &|p, c| c * (0.75 + 0.4 * noise3(p * 9.0)));
+        m.slab(Mat::Plastic, a + v3(0.0, -0.115, 0.06), v3(0.125, 0.015, 0.22), 0.006, q, dark);
+        m.bind(FOOT + b);
+    }
+    laser_rifle(&mut m);
+    m.bind(HELD);
+    [m, open]
+}
+/// Points along +z, the grip just behind the middle.
+fn laser_rifle(m: &mut Rigged) {
+    let (body, dark, q) = (v3(0.2, 0.21, 0.19), v3(0.04, 0.04, 0.042), Quat::IDENTITY);
+    m.slab(Mat::Metal, v3(0.0, 0.0, 0.03), v3(0.034, 0.05, 0.2), 0.012, q, body);
+    m.slab(Mat::Metal, v3(0.0, 0.0, 0.37), v3(0.027, 0.034, 0.15), 0.01, q, body * 0.8);
+    m.slab(Mat::Planks, v3(0.0, -0.045, 0.3), v3(0.026, 0.018, 0.11), 0.009, q, v3(0.3, 0.17, 0.08));
+    // Emitter: rings round a lens.
+    m.lathe(Mat::Steel, v3(0.0, 0.0, 0.51), Vec3::Z, &[[0.0, 0.0], [0.024, 0.0], [0.024, 0.05], [0.034, 0.055], [0.034, 0.08], [0.024, 0.085], [0.024, 0.11], [0.034, 0.115], [0.034, 0.15], [0.02, 0.152], [0.018, 0.13]], 16, dark * 2.2);
+    m.lathe(Mat::Glow, v3(0.0, 0.0, 0.51), Vec3::Z, &[[0.019, 0.132], [0.0, 0.14]], 12, v3(2.6, 0.14, 0.05));
+    // The cell that feeds it, a coil on top, sights, grip and stock.
+    m.slab(Mat::Glow, v3(0.0, 0.004, 0.06), v3(0.0355, 0.012, 0.055), 0.002, q, v3(1.6, 0.1, 0.03));
+    m.slab(Mat::Metal, v3(0.0, -0.085, 0.06), v3(0.024, 0.045, 0.05), 0.008, q, v3(0.34, 0.24, 0.05));
+    m.lathe(Mat::Steel, v3(0.0, 0.066, -0.1), Vec3::Z, &(0..=22).map(|i| [if i % 2 == 0 { 0.019 } else { 0.014 }, i as f32 * 0.012]).collect::<Vec<_>>(), 12, v3(0.45, 0.22, 0.08));
+    for z in [-0.12, 0.17] {
+        m.slab(Mat::Steel, v3(0.0, 0.065, z), v3(0.013, 0.024, 0.01), 0.003, q, dark * 2.0);
+    }
+    m.slab(Mat::Steel, v3(0.0, 0.05, 0.5), v3(0.003, 0.022, 0.007), 0.001, q, dark);
+    m.slab(Mat::Plastic, v3(0.0, -0.1, -0.1), v3(0.017, 0.06, 0.024), 0.01, rx(0.3), dark);
+    m.slab(Mat::Metal, v3(0.0, -0.01, -0.25), v3(0.022, 0.03, 0.1), 0.01, rx(-0.1), body * 0.7);
+    m.slab(Mat::Planks, v3(0.0, -0.045, -0.37), v3(0.023, 0.07, 0.05), 0.014, rx(-0.06), v3(0.26, 0.14, 0.07));
+}
+
+// ------------------------------------------------------------------------------ eight or six legs
+
+/// Bones: body, hind part, then upper and lower half of every leg, left before right, front pair first.
+struct Bug {
+    legs: usize,
+    body: Vec3,
+    tail: Vec3,
+    /// From front to back, on the left: where a leg starts, its knee, its foot.
+    leg: [[Vec3; 3]; 4],
+}
+const SPIDER: Bug = Bug {
+    legs: 8,
+    body: v3(0.0, 0.42, 0.0),
+    tail: v3(0.0, 0.45, -0.17),
+    leg: [
+        [v3(0.1, 0.42, 0.15), v3(0.36, 0.78, 0.5), v3(0.52, 0.0, 0.88)],
+        [v3(0.14, 0.42, 0.06), v3(0.52, 0.8, 0.22), v3(0.92, 0.0, 0.34)],
+        [v3(0.14, 0.42, -0.04), v3(0.52, 0.8, -0.18), v3(0.9, 0.0, -0.36)],
+        [v3(0.1, 0.42, -0.12), v3(0.38, 0.82, -0.5), v3(0.6, 0.0, -0.98)],
+    ],
+};
+const BEETLE: Bug = Bug {
+    legs: 6,
+    body: v3(0.0, 0.27, 0.16),
+    tail: v3(0.0, 0.29, 0.06),
+    leg: [
+        [v3(0.12, 0.22, 0.28), v3(0.36, 0.34, 0.46), v3(0.44, 0.0, 0.66)],
+        [v3(0.15, 0.22, 0.04), v3(0.46, 0.36, 0.0), v3(0.64, 0.0, -0.06)],
+        [v3(0.14, 0.22, -0.12), v3(0.44, 0.38, -0.36), v3(0.58, 0.0, -0.68)],
+        [Vec3::ZERO; 3],
+    ],
+};
+/// Body lifted and turned, hind part turned, and where the feet are.
+#[derive(Clone, Copy)]
+struct Crawl {
+    lift: Vec3,
+    turn: Quat,
+    tail: Quat,
+    foot: [Vec3; 8],
+}
+fn crawl(b: &Bug, act: Act, t: f32, speed: f32) -> Crawl {
+    let mut p = Crawl { lift: v3(0.0, (t * 2.1).sin() * 0.008, 0.0), turn: Quat::IDENTITY, tail: rx((t * 2.1).sin() * 0.03), foot: std::array::from_fn(|i| side(b.leg[i / 2][2], i % 2)) };
+    let h = b.body.y;
+    match act {
+        Act::Idle => {}
+        Act::Walk | Act::Run => {
+            let v = if act == Act::Run { speed } else { 1.3 };
+            let stride = if act == Act::Run { 0.3 } else { 0.16 };
+            let w = std::f32::consts::PI * v / (2.0 * stride);
+            for (i, f) in p.foot.iter_mut().enumerate().take(b.legs) {
+                // Neighbours never lift together.
+                let (s, c) = (t * w + ((i / 2 + i % 2) % 2) as f32 * std::f32::consts::PI + (i / 2) as f32 * 0.3).sin_cos();
+                *f += v3(0.0, c.max(0.0) * 0.13, s * stride);
+            }
+            p.lift.y += (t * w * 2.0).sin() * 0.012;
+        }
+        Act::Attack => {
+            // Rears up, then comes down with everything as the blow lands at 0.45 s.
+            let (up, down) = (ease(t / 0.26), ease((t - 0.3) / 0.14));
+            p.turn = rx(-0.55 * up + 0.75 * down);
+            p.lift += v3(0.0, 0.1 * up - 0.08 * down, -0.08 * up + 0.3 * down);
+            for i in 0..2 {
+                p.foot[i] += v3(0.0, 0.75 * up * (1.0 - down), 0.1 * up + 0.2 * down);
+            }
+        }
+        Act::Die => {
+            // Over onto its back, and the legs fold.
+            let k = ease(t / 0.55);
+            p.turn = rz(3.0 * k);
+            p.lift = v3(0.0, (0.2 - h) * k + 0.35 * (k * std::f32::consts::PI).sin(), 0.0);
+            for (i, f) in p.foot.iter_mut().enumerate() {
+                let to = v3(if i % 2 == 0 { -0.1 } else { 0.1 }, 0.2 + h * 0.85, b.leg[i / 2][0].z * 0.8);
+                *f = f.lerp(to, k);
+            }
+        }
+        Act::Sleep => {
+            p.lift.y = 0.13 - h;
+            for f in &mut p.foot {
+                *f = (*f * 0.62).with_y(0.0);
+            }
+        }
+    }
+    p
+}
+fn bug_pose(b: &Bug, act: Act, clock: f32, was: (Act, f32), k: f32, speed: f32, out: &mut Vec<Mat4>) {
+    let mut p = crawl(b, act, clock, speed);
+    if k < 1.0 {
+        let o = crawl(b, was.0, was.1 + clock, speed);
+        p = Crawl { lift: o.lift.lerp(p.lift, k), turn: o.turn.slerp(p.turn, k), tail: o.tail.slerp(p.tail, k), foot: std::array::from_fn(|i| o.foot[i].lerp(p.foot[i], k)) };
+    }
+    out.resize(2 + b.legs * 2, Mat4::IDENTITY);
+    out[0] = joint(b.body, b.body + p.lift, p.turn);
+    out[1] = joint(b.tail, out[0].transform_point3(b.tail), p.turn * p.tail);
+    for i in 0..b.legs {
+        let [h, n, f] = b.leg[i / 2].map(|v| side(v, i % 2));
+        let at = out[0].transform_point3(h);
+        let (mid, end) = bend(at, p.foot[i], h.distance(n), n.distance(f), p.turn * side(v3(0.35, 1.0, 0.0), i % 2));
+        let q1 = arc(p.turn * (n - h), mid - at) * p.turn;
+        let q2 = arc(q1 * (f - n), end - mid) * q1;
+        out[2 + i * 2] = joint(h, at, q1);
+        out[3 + i * 2] = joint(n, mid, q2);
+    }
+}
+fn legs(c: &mut Clay, b: &Bug, thick: f32, tip: Vec3) {
+    for i in 0..b.legs {
+        let [h, n, f] = b.leg[i / 2].map(|v| side(v, i % 2));
+        let bone = 2 + i as u8 * 2;
+        c.cap(h.into(), h.lerp(n, 0.85).into(), thick, thick * 0.75).on(bone).k(0.012);
+        c.cap(h.lerp(n, 0.85).into(), n.into(), thick * 0.62, thick * 0.8).on(bone).k(0.012);
+        let shin = n.lerp(f, 0.55);
+        c.cap(n.into(), shin.into(), thick * 0.72, thick * 0.5).on(bone + 1).k(0.01);
+        c.cap(shin.into(), f.into(), thick * 0.45, thick * 0.16).on(bone + 1).k(0.008).col(tip);
+    }
+}
+fn spider(detail: f32) -> [Rigged; 2] {
+    let (mut m, mut open) = (Rigged { detail, ..default() }, Rigged::default());
+    let (hide, pale) = (v3(0.085, 0.06, 0.045), v3(0.3, 0.2, 0.15));
+    let coat = move |p: Vec3, c: Vec3| (c * (0.55 + 0.9 * noise3(p * v3(60.0, 60.0, 25.0)))).lerp(pale, ((noise3(p * 8.0 + 2.0) - 0.62) * 8.0).clamp(0.0, 0.8));
+    let mut c = Clay::new(hide);
+    c.rough = (0.006, Vec3::splat(50.0));
+    c.bend = 0.03;
+    c.ball([0.0, 0.42, 0.04], [0.15, 0.1, 0.19]).on(0);
+    c.ball([0.0, 0.44, 0.19], [0.09, 0.075, 0.08]).on(0);
+    c.cap([0.0, 0.44, -0.14], [0.0, 0.46, -0.24], 0.045, 0.07).on(1);
+    c.ball([0.0, 0.5, -0.45], [0.2, 0.185, 0.26]).on(1).k(0.05);
+    // Growths that should not be there.
+    for (p, r) in [([0.12, 0.62, -0.4], 0.055), ([0.05, 0.67, -0.52], 0.042), ([-0.14, 0.56, -0.58], 0.05)] {
+        c.ball(p, [r; 3]).on(1).k(0.02).col(pale);
+    }
+    for x in [-1.0, 1.0] {
+        // Jaws and feelers.
+        c.cap([x * 0.035, 0.42, 0.26], [x * 0.042, 0.33, 0.31], 0.033, 0.026).on(0).k(0.01);
+        c.cap([x * 0.08, 0.4, 0.22], [x * 0.13, 0.42, 0.38], 0.02, 0.016).on(0).k(0.01);
+        c.cap([x * 0.13, 0.42, 0.38], [x * 0.1, 0.28, 0.45], 0.016, 0.012).on(0).k(0.01);
+    }
+    legs(&mut c, &SPIDER, 0.034, hide * 0.5);
+    c.mesh(&mut m, 0.0125, Mat::Cloth, &coat);
+    for x in [-1.0, 1.0] {
+        m.pipe(Mat::Gloss, &curve(&[v3(x * 0.043, 0.33, 0.31), v3(x * 0.04, 0.27, 0.325), v3(x * 0.018, 0.22, 0.3)], 3), 0.011, 6, v3(0.03, 0.008, 0.006));
+        for (p, r) in [(v3(x * 0.026, 0.485, 0.262), 0.02), (v3(x * 0.066, 0.48, 0.238), 0.014), (v3(x * 0.03, 0.515, 0.225), 0.012), (v3(x * 0.075, 0.505, 0.19), 0.011)] {
+            m.lathe(Mat::Gloss, p, v3(x * 0.4, 0.4, 1.0), &(0..=6).map(|i| i as f32 / 6.0 * 3.1416).map(|a| [r * a.sin(), -r * a.cos()]).collect::<Vec<_>>(), 10, v3(0.05, 0.004, 0.003));
+        }
+    }
+    m.bind(0);
+    // Bristles.
+    open.geo.m(Mat::Paint);
+    for i in 0..150 {
+        let (y, a) = (1.0 - (i as f32 + 0.5) / 150.0 * 1.6, i as f32 * 2.4);
+        let r = (1.0 - y * y).max(0.0).sqrt();
+        let d = v3(a.cos() * r, y, a.sin() * r);
+        let o = v3(0.0, 0.5, -0.45) + d * v3(0.195, 0.18, 0.255);
+        let w = d.cross(v3(0.3, 0.2, 1.0)).normalize() * 0.004;
+        open.geo.blade(o - w, o + w, o + d * 0.05 + v3(0.0, -0.01, -0.03), hide * 0.9);
+    }
+    open.bind(1);
+    [m, open]
+}
+/// Járnsmiður, a ground beetle, grown to the size of a dog.
+fn beetle(detail: f32) -> [Rigged; 2] {
+    let (mut m, open) = (Rigged { detail, ..default() }, Rigged::default());
+    let shell = v3(0.03, 0.026, 0.024);
+    let mut c = Clay::new(shell);
+    c.bend = 0.03;
+    c.k = 0.012;
+    // Neck shield, head, and wing cases with ridges along them.
+    c.ball([0.0, 0.28, 0.2], [0.17, 0.09, 0.13]).on(0);
+    c.ball([0.0, 0.26, 0.37], [0.1, 0.07, 0.1]).on(0);
+    c.ball([0.0, 0.29, -0.2], [0.23, 0.145, 0.34]).on(1).k(0.006);
+    for i in -4..=4 {
+        let x = i as f32 * 0.045;
+        let y = 0.29 + 0.145 * (1.0 - (x / 0.23f32).powi(2)).sqrt();
+        if i == 0 {
+            c.cap([0.0, y + 0.004, 0.06], [0.0, y - 0.03, -0.46], 0.007, 0.007).on(1).cut().k(0.006);
+        } else {
+            c.cap([x, y - 0.012, 0.0], [x * 0.75, y - 0.045, -0.4], 0.009, 0.006).on(1).k(0.012);
+        }
+    }
+    c.ball([0.11, 0.42, -0.28], [0.06, 0.05, 0.07]).on(1).k(0.02).col(v3(0.24, 0.12, 0.08));
+    legs(&mut c, &BEETLE, 0.026, shell * 0.8);
+    c.mesh(&mut m, 0.0115, Mat::Gloss, &|p, c| c * (0.6 + 0.9 * noise3(p * 14.0)));
+    for x in [-1.0, 1.0] {
+        m.pipe(Mat::Gloss, &curve(&[v3(x * 0.06, 0.24, 0.43), v3(x * 0.1, 0.23, 0.52), v3(x * 0.07, 0.22, 0.6), v3(x * 0.01, 0.22, 0.62)], 4), 0.014, 7, v3(0.09, 0.03, 0.015));
+        m.pipe(Mat::Plastic, &curve(&[v3(x * 0.07, 0.29, 0.43), v3(x * 0.2, 0.38, 0.56), v3(x * 0.34, 0.33, 0.72)], 5), 0.006, 5, shell);
+        m.lathe(Mat::Gloss, v3(x * 0.082, 0.29, 0.4), v3(x, 0.5, 0.3), &[[0.024, 0.0], [0.018, 0.014], [0.0, 0.02]], 12, v3(0.12, 0.09, 0.02));
+    }
+    m.bind(0);
+    [m, open]
+}
+
 pub fn build(name: &str, detail: f32) -> Option<[Rigged; 2]> {
     Some(match name {
         "sigrun" => sigrun(detail),
@@ -1729,7 +2100,10 @@ pub fn build(name: &str, detail: f32) -> Option<[Rigged; 2]> {
         "haugbui" => haugbui(detail),
         "robot" => robot(detail),
         "fox" => fox(detail),
+        "knight" => knight(detail),
+        "spider" => spider(detail),
+        "beetle" => beetle(detail),
         _ => return None,
     })
 }
-pub const ALL: [&str; 20] = ["sigrun", "bjarki", "una", "stella", "gunnar", "ragna", "otto", "disa", "kari", "isleifur", "settler_a", "settler_b", "settler_c", "settler_d", "raider", "draugur", "ember", "haugbui", "robot", "fox"];
+pub const ALL: [&str; 23] = ["sigrun", "bjarki", "una", "stella", "gunnar", "ragna", "otto", "disa", "kari", "isleifur", "settler_a", "settler_b", "settler_c", "settler_d", "raider", "draugur", "ember", "haugbui", "robot", "fox", "knight", "spider", "beetle"];

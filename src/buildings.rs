@@ -4,10 +4,12 @@
 //! rubble), so a collapsed corner is collapsed all the way up instead of being random holes.
 use crate::blast::*;
 use crate::city::*;
+use crate::computers;
 use crate::details;
 use crate::geo::*;
 use crate::items::*;
 use crate::kit::*;
+use crate::npc::{Kind, Spawn};
 use crate::world::Cover;
 use crate::prelude::*;
 
@@ -28,6 +30,9 @@ pub enum PropKind {
     Bed,
     RadBarrel,
     Note(usize),
+    /// A page, and maybe a disk in the drive, whose id is one higher.
+    Computer(usize, Option<usize>),
+    Disk(usize),
 }
 #[derive(Clone)]
 pub struct Prop {
@@ -51,6 +56,8 @@ pub struct Built {
     pub props: Vec<Prop>,
     /// Where somebody stands.
     pub people: Vec<Vec3>,
+    /// Dormant creatures.
+    pub sleepers: Vec<Spawn>,
     /// For the walkability tests: (doorway, outward) and (foot of stairs, direction, height).
     #[cfg(test)]
     pub doors: Vec<(Vec2, Vec2)>,
@@ -959,6 +966,7 @@ impl<'a> Plan<'a> {
         }
 
         // ---- furniture against the walls, loot on it
+        let mut furnished: Vec<(&Furniture, Vec3, f32)> = vec![];
         let mut n = 0u64;
         let mut id = || {
             n += 1;
@@ -993,6 +1001,7 @@ impl<'a> Plan<'a> {
                     let pos = up(m - e.out * (THICK + 0.06 + f.half.y), y);
                     out.shapes.push(Shape::Box { at: pos.xz(), half: f.half, rot: yaw_rot(yaw), y0: y, y1: y + f.height });
                     out.props.push(Prop { id: id(), model: f.model, scale: f.scale, pos, yaw, kind: f.kind, usage: self.b.usage.clone() });
+                    furnished.push((f, pos, yaw));
                     if f.surface > 0.0 {
                         for k in 0..2 {
                             if r.chance(0.55) {
@@ -1024,6 +1033,7 @@ impl<'a> Plan<'a> {
                 }
             }
         }
+        self.leftovers(&furnished, [i0, i1, j0, j1], out);
         // Something Ísleifur wants, just inside the door or on top of what is left.
         if let Some((item, _)) = crate::quest::PARTS.iter().find(|p| self.b.name.as_deref() == Some(p.1)) {
             let (o, d) = open.first().map_or((self.b.centre, Vec2::X), |&(ei, i)| (self.edges[ei].at(i).lerp(self.edges[ei].at(i + 1), 0.5), -self.edges[ei].out));
@@ -1031,6 +1041,49 @@ impl<'a> Plan<'a> {
             let clear = |p: &Vec2| inside(&self.b.poly, *p) && !out.geo.iter().chain(&out.small).flat_map(|g| &g.blocks).any(|(c, h, _)| (c.y - y0 - self.mound(*p)).abs() < 2.0 && c.xz().distance(*p) < h.length() + 0.25);
             let p = (3..20).flat_map(|k| [0.0, 0.5, -0.5, 1.0, -1.0].map(|a| o + Vec2::from_angle(a).rotate(d) * k as f32 * 0.4)).find(clear).unwrap_or(o + d * 1.7);
             out.props.push(item_prop((1 << 40) + 90 + *item as u64, *item, up(p, y0 + self.mound(p) + 0.03), 0.4));
+        }
+    }
+
+    /// Computers and disks on the tables, and whatever sleeps on the floors. These have dice of their own, so that
+    /// nothing else moves.
+    fn leftovers(&self, furnished: &[(&Furniture, Vec3, f32)], [i0, i1, j0, j1]: [i32; 4], out: &mut Built) {
+        let mut r = Rng::new(self.seed * 77 + 1983);
+        let mut id = 1u64 << 47 | self.seed << 12;
+        let (known, often) = (computers::known(self.b), match &*self.b.usage {
+            "home" => 0.09,
+            "food" | "bar" | "church" | "shop" | "hotel" => 0.25,
+            _ => 0.4,
+        });
+        let mut screens = 0;
+        for &(f, pos, yaw) in furnished.iter().filter(|f| f.0.half.x >= 0.9 && f.0.surface > 0.0) {
+            id += 2;
+            let at = |x: f32, z: f32| pos + Quat::from_rotation_y(yaw) * Vec3::new(x, f.surface, z);
+            if r.chance(often) || known && screens == 0 {
+                let disk = r.chance(0.4).then(|| computers::disk(self.b, &mut r));
+                // Clear the desk for it.
+                out.props.retain(|p| !(matches!(p.kind, PropKind::Item(_)) && p.pos.distance(at(0.0, 0.0)) < f.half.x));
+                out.props.push(Prop { id, model: "terminal", scale: 1.0, pos: at(r.range(-0.25, 0.25), 0.02 - (0.33 - f.half.y).max(0.0)), yaw: yaw + r.range(-0.2, 0.2), kind: PropKind::Computer(computers::page(self.b, screens > 0, &mut r), disk), usage: String::new() });
+                screens += 1;
+            } else if r.chance(often * 0.45) {
+                out.props.push(Prop { id, model: "floppy", scale: 1.3, pos: at(r.range(-0.1, 0.1), f.half.y * 0.45), yaw: r.range(0.0, 6.28), kind: PropKind::Disk(computers::disk(self.b, &mut r)), usage: String::new() });
+            }
+        }
+        // One kind to a house, on one floor.
+        if self.b.area < 45.0 || !r.chance(0.3) {
+            return;
+        }
+        let kind = *r.pick(&[Kind::Spider, Kind::Spider, Kind::Beetle, Kind::Beetle, Kind::Draugur]);
+        let s = (r.u() % self.b.levels.min(3) as u64) as i32;
+        let stairs = self.stairs();
+        let mut beds = vec![];
+        for k in 0..1 + r.u() % 3 {
+            let spot = (0..12).map(|_| (i0 + (r.f() * (i1 - i0) as f32) as i32, j0 + (r.f() * (j1 - j0) as f32) as i32)).find(|&(i, j)| {
+                !beds.contains(&(i, j)) && self.whole(i, j) && self.has(s, i, j) && self.has(s + 1, i, j) && !stairs.is_some_and(|(a, b)| j == b && (a - 1..=a + 2).contains(&i)) && !(s == 0 && self.corners(i, j).iter().any(|c| self.mound(*c) > 0.1))
+            });
+            if let Some((i, j)) = spot {
+                beds.push((i, j));
+                out.sleepers.push(Spawn { id: 1 << 48 | self.seed << 4 | k, kind, at: up(self.cell_mid(i, j, CELL), self.y0 + s as f32 * STOREY) });
+            }
         }
     }
 
@@ -1171,6 +1224,41 @@ mod tests {
     use super::*;
     use crate::player::{HEIGHT, RADIUS, slide};
     use std::collections::HashSet;
+
+    #[test]
+    fn houses_have_computers_and_sleepers() {
+        let (city, blast, mut cover) = crate::world::make();
+        let (church, sites) = (crate::landmarks::Church::new(&city), crate::landmarks::Sites::find(&city, &blast));
+        let (_, scenes) = crate::world::lay_out(&city, &blast, &cover, &church, &sites);
+        cover.kept = details::kept(&scenes);
+        let (mut screens, mut full, mut disks, mut asleep, mut named) = (0, 0, 0, 0, 0);
+        let mut ids = HashSet::new();
+        for (i, b) in city.buildings.iter().enumerate() {
+            let mut out = Built::default();
+            Plan::new(&city, &blast, i).near(&city, &blast, &cover, &mut out);
+            for p in &out.props {
+                match p.kind {
+                    PropKind::Computer(_, d) => {
+                        screens += 1;
+                        named += (computers::known(b)) as i32;
+                        full += d.is_some() as i32;
+                        assert!(ids.insert(p.id) && ids.insert(p.id + 1));
+                    }
+                    PropKind::Disk(_) => {
+                        disks += 1;
+                        assert!(ids.insert(p.id));
+                    }
+                    _ => {}
+                }
+            }
+            for s in &out.sleepers {
+                asleep += 1;
+                assert!(ids.insert(s.id) && inside(&b.poly, s.at.xz()));
+            }
+        }
+        println!("{screens} computers ({named} in well-known places, {full} with a disk in), {disks} loose disks, {asleep} asleep");
+        assert!(screens > 200 && full > 60 && disks > 60 && asleep > 500 && named > 4);
+    }
 
     /// Walk a body straight, following the ground, and return where it ends up.
     fn walk(city: &City, solids: &Solids, mut p: Vec3, dir: Vec2, dist: f32) -> Vec3 {

@@ -179,18 +179,23 @@ fn ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, f0: vec3<f32>) -> v
     let fr = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(v, h), 0.0, 1.0), 5.0);
     return fr * (a * a / (3.14159 * d * d) * vis);
 }
-fn light(world: vec3<f32>, flat_n: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, rough: f32, metal: f32, open: f32) -> vec3<f32> {
+/// How much light from this high up gets down into the pits of a surface.
+fn reaches(pit: f32, nl: f32) -> f32 {
+    return clamp(nl + 2.0 * pit * pit - 1.0, 0.0, 1.0);
+}
+/// `pit` is how deep this point lies in the surface: 1 on top, 0 at the bottom of a crack.
+fn light(world: vec3<f32>, flat_n: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, rough: f32, metal: f32, open: f32, pit: f32) -> vec3<f32> {
     let v = normalize(F.eye.xyz - world);
     let f0 = mix(vec3(0.03), albedo, metal);
     let base = albedo * (1.0 - metal) / 3.14159;
     // Overcast sky above, brown bounce below.
-    let amb = mix(vec3(0.30, 0.29, 0.25), vec3(0.42, 0.50, 0.53), n.y * 0.5 + 0.5) * F.air.light * mix(0.2, 1.0, smoothstep(0.0, 0.6, open));
+    let amb = mix(vec3(0.30, 0.29, 0.25), vec3(0.42, 0.50, 0.53), n.y * 0.5 + 0.5) * F.air.light * mix(0.2, 1.0, smoothstep(0.0, 0.6, open)) * pit;
     let nv = max(dot(n, v), 0.0);
     let rim = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
     var c = amb * (albedo * (1.0 - metal) + rim * mix(1.0, 0.35, rough));
     let nl = dot(n, SUN);
     if nl > 0.0 && dot(flat_n, SUN) > 0.0 {
-        c += F.air.sun * nl * shade(world, flat_n) * (base + ggx(n, v, SUN, max(rough, 0.12), f0));
+        c += F.air.sun * nl * shade(world, flat_n) * reaches(pit, nl) * (base + ggx(n, v, SUN, max(rough, 0.12), f0));
     }
     for (var i = 0; i < i32(F.splits.w); i++) {
         let l = F.lights[i];
@@ -202,7 +207,7 @@ fn light(world: vec3<f32>, flat_n: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, r
             var w = (1.0 - q * q) * (1.0 - q * q) / max(r2, 0.04);
             // The torch: a cone that starts beyond your own hands.
             if l.color.w > 0.0 { w *= smoothstep(0.8, 0.975, dot(F.ahead.xyz, -dir)) * smoothstep(0.3, 2.5, distance(l.pos.xyz, world)); }
-            c += l.color.rgb * max(dot(n, dir), 0.0) * w * (base + ggx(n, v, dir, max(rough, 0.2), f0));
+            c += l.color.rgb * max(dot(n, dir), 0.0) * w * reaches(pit, max(dot(n, dir), 0.0)) * (base + ggx(n, v, dir, max(rough, 0.2), f0));
         }
     }
     return c;
@@ -222,8 +227,8 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
 // --------------------------------------------------------------- surfaces
 @fragment fn fs_world(i: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let layer = min(i.mat, 6u);
-    let tex = textureSample(cols, tile, i.uv, layer).rgb;
-    let bump = textureSample(nors, tile, i.uv, layer).xyz * 2.0 - 1.0;
+    let tex = textureSample(cols, tile, i.uv, layer);
+    let bump = (textureSample(nors, tile, i.uv, layer).xyz * 2.0 - 1.0) * vec3(1.7, 1.7, 1.0);
     let fw = fwidth(i.uv);
     var n = normalize(i.nor);
     if !front && n.y < 0.98 { n = -n; }
@@ -231,10 +236,12 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
     var col = i.col;
     var rough = 0.95;
     var metal = 0.0;
+    var pit = 1.0;
     let p = i.own;
     let next = Next(dpdx(i.world), dpdy(i.world), dpdx(p), dpdy(p));
     if i.mat < 7u {
-        col *= tex * 1.5;
+        col *= tex.rgb * 1.5;
+        pit = tex.a;
         let t = normalize(i.tan - n * dot(i.tan, n) + vec3(1e-5));
         n = normalize(t * bump.x + cross(n, t) * bump.y + n * bump.z);
         rough = array(0.95, 0.7, 0.95, 0.95, 0.95, 0.6, 1.0)[i.mat];
@@ -293,7 +300,7 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
         col = mix(col, vec3(0.62, 0.65, 0.68), s);
         metal *= 1.0 - s;
     }
-    return finish(light(i.world, flat_n, n, col, rough, metal, open), i.world);
+    return finish(light(i.world, flat_n, n, col, rough, metal, open, pit), i.world);
 }
 
 /// Steps to the next pixel, in the world and on the model.
@@ -314,14 +321,14 @@ fn crease(p: vec3<f32>) -> f32 {
     let p = i.world.xz;
     let grey = vec3(0.333);
     let m = textureSample(mask, smooth_s, (p + F.half.xy) / (2.0 * F.half.xy)).rgb;
-    let r = textureSample(cols, tile, p / 5.0, 7).rgb;
-    let cs = textureSample(cols, tile, p / 4.0, 8).rgb;
-    let c = mix(cs, vec3(dot(cs, grey)), 0.6);
+    let r = textureSample(cols, tile, p / 5.0, 7);
+    let cs = textureSample(cols, tile, p / 4.0, 8);
+    let c = mix(cs.rgb, vec3(dot(cs.rgb, grey)), 0.6);
     // Volcanic soil: greyer and darker than the source photo.
-    let gs = textureSample(cols, tile, p / 4.0, 9).rgb;
-    let g = mix(gs, vec3(dot(gs, grey)), 0.55) * 0.8;
+    let gs = textureSample(cols, tile, p / 4.0, 9);
+    let g = mix(gs.rgb, vec3(dot(gs.rgb, grey)), 0.55) * 0.8;
     let g2 = textureSample(cols, tile, p / 23.0, 9).rgb;
-    let b = textureSample(cols, tile, p / 3.5, 6).rgb;
+    let b = textureSample(cols, tile, p / 3.5, 6);
     let large = dot(g2, grey);           // breaks up tiling
     let fine = dot(g, grey);
     // Dead yellow grass in what used to be parks, bare soil elsewhere.
@@ -329,11 +336,14 @@ fn crease(p: vec3<f32>) -> f32 {
     // Pavement and asphalt, with soil creeping over the edges and through the cracks.
     let creep = smoothstep(0.25, 0.75, m.g + (fine - 0.35) * 0.9 + (large - 0.35) * 0.8);
     col = mix(col, c * 0.62, creep * step(0.05, m.g));
+    var pit = mix(gs.a, cs.a, creep * step(0.05, m.g));
     let tar = smoothstep(0.35, 0.65, m.r + (large - 0.35) * 0.5);
-    col = mix(col, r * 0.55, tar);
+    col = mix(col, r.rgb * 0.55, tar);
+    pit = mix(pit, r.a, tar);
     let scorch = i.col.r;
     let debris = smoothstep(0.35, 0.6, i.col.g * (0.45 + 1.4 * large));
-    col = mix(col, b * 0.55, debris * (1.0 - 0.5 * tar));
+    col = mix(col, b.rgb * 0.55, debris * (1.0 - 0.5 * tar));
+    pit = mix(pit, b.a, debris * (1.0 - 0.5 * tar));
     col = mix(col, vec3(dot(col, grey)) * vec3(0.3, 0.27, 0.24), scorch);
     let hard = clamp(max(tar, creep * step(0.05, m.g)), 0.0, 1.0) * (1.0 - debris);
     let away = distance(i.world, F.eye.xyz);
@@ -367,6 +377,7 @@ fn crease(p: vec3<f32>) -> f32 {
     let snow = F.air.white * open * smoothstep(0.1, 0.45, F.air.white * 0.75 + (large - 0.35) * 0.9 - wet * 0.5 - hard * 0.12);
     col = mix(col, vec3(0.62, 0.65, 0.68), snow);
     lift *= 1.0 - 0.6 * snow;
+    pit = mix(pit, 1.0, max(wet, 0.6 * snow));
     // Relief from the textures themselves, so light catches every stone.
     let dpx = dpdx(i.world);
     let dpy = dpdy(i.world);
@@ -377,7 +388,7 @@ fn crease(p: vec3<f32>) -> f32 {
     var slope = (dpdx(lift) * r1 + dpdy(lift) * r2) / max(abs(det), 1e-9) * sign(det) * (1.0 - wet) * (1.0 - smoothstep(8.0, 50.0, away));
     slope *= min(1.0, 0.55 / max(length(slope), 1e-5));
     let n = normalize(N - slope);
-    var o = light(i.world, N, n, col * 1.15, mix(0.95, 0.15, wet * (1.0 - snow)), 0.0, open);
+    var o = light(i.world, N, n, col * 1.15, mix(0.95, 0.15, wet * (1.0 - snow)), 0.0, open, pit);
     let glance = pow(1.0 - clamp(dot(N, normalize(F.eye.xyz - i.world)), 0.0, 1.0), 3.0);
     o = mix(o, F.air.fog * open, wet * (1.0 - snow) * (0.1 + 0.75 * glance));
     return finish(o, i.world);

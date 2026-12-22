@@ -73,6 +73,12 @@ pub struct City {
     pub buildings: Vec<Building>,
     pub roads: Vec<Road>,
     pub lakes: Vec<Lake>,
+    /// Which lake covers each square of the survey, counted from 1; 0 for none.
+    #[serde(skip)]
+    pub wet: Vec<u8>,
+    /// Squares in a row of `wet`, and the size of one.
+    #[serde(skip)]
+    pub wet_grid: (usize, f32),
     pub trees: Vec<Vec2Json>,
     pub parks: Vec<Vec<Vec2Json>>,
     pub places: HashMap<String, Vec2Json>,
@@ -108,7 +114,46 @@ impl City {
             let row = c.nz - 1 - i / c.nx; // the file starts at the south edge
             c.height[row * c.nx + i % c.nx] = i16::from_le_bytes([h[0], h[1]]) as f32 / 100.0;
         }
+        c.settle_lakes();
         c
+    }
+    /// The survey guessed water levels, some of them above the banks. Lower every lake until the ground
+    /// holds it on all sides, and note the squares it covers: any with a corner in the lake.
+    fn settle_lakes(&mut self) {
+        let (nx, nz, half) = (self.nx, self.nz, Vec2::from(self.half));
+        let rings: Vec<Vec<Vec2>> = self.lakes.iter().map(|l| l.ring.iter().map(v).collect()).collect();
+        let bed: Vec<Option<usize>> = (0..nx * nz).map(|i| Vec2::new((i % nx) as f32, (i / nx) as f32) * self.step - half).map(|p| rings.iter().position(|r| inside(r, p))).collect();
+        self.wet = vec![0; nx * nz];
+        self.wet_grid = (nx, self.step);
+        let old: Vec<f32> = self.lakes.iter().map(|l| l.level).collect();
+        // Lakes that touch share a level, which may take a few rounds to pass along.
+        for _ in 0..self.lakes.len() {
+            for j in 0..nz - 1 {
+                for i in 0..nx - 1 {
+                    let k = j * nx + i;
+                    let corners = [k, k + 1, k + nx, k + nx + 1];
+                    let Some(l) = corners.iter().find_map(|c| bed[*c]) else { continue };
+                    self.wet[k] = l as u8 + 1;
+                    for c in corners {
+                        let most = match bed[c] {
+                            Some(m) => self.lakes[m].level,
+                            None => self.height[c] - 0.15,
+                        };
+                        self.lakes[l].level = self.lakes[l].level.min(most);
+                    }
+                }
+            }
+        }
+        for (h, l) in self.height.iter_mut().zip(&bed) {
+            *h += l.map_or(0.0, |l| self.lakes[l].level - old[l]);
+        }
+    }
+    /// The lake whose sheet of water lies here, though it may be under the bank.
+    pub fn lake(&self, p: Vec2) -> Option<&Lake> {
+        let (nx, step) = self.wet_grid;
+        let c = ((p + Vec2::from(self.half)) / step).floor().max(Vec2::ZERO).as_usizevec2();
+        let k = *self.wet.get(c.y * nx + c.x.min(nx - 1))?;
+        self.lakes.get((k as usize).checked_sub(1)?)
     }
     /// The survey is a smooth 5 m grid. Double it and add the bumps, sinkholes and spoil of decades.
     /// `open` says how rough a spot may get: 0 on roads, 1 on bare soil.
@@ -131,7 +176,8 @@ impl City {
             for i in 0..nx {
                 let p = Vec2::new(i as f32, j as f32) * step - half;
                 let y = self.ground(p);
-                let wet = self.lakes.iter().any(|l| y < l.level + 1.0 && inside_json(&l.ring, p));
+                // The banks must keep their height, also where only the edge of a square is wet.
+                let wet = [-0.1, 0.1].iter().any(|a| [-0.1, 0.1].iter().any(|b| self.lake(p + Vec2::new(*a, *b)).is_some()));
                 let k = if y < 0.4 || wet { 0.0 } else { calm[j * nx + i] * open(p) * ((y - 0.4) / 2.0).min(1.0) };
                 let n = if k > 0.0 { (noise(p / 13.0, 61) - 0.5) * 2.6 + (noise(p / 5.0, 62) - 0.5) * 1.4 } else { 0.0 };
                 h.push((y + n * k).max(y.min(0.3)));
@@ -160,13 +206,10 @@ impl City {
         if self.ground(p) < 0.0 {
             return Some(0.0);
         }
-        self.lakes.iter().find(|l| self.ground(p) < l.level && inside_json(&l.ring, p)).map(|l| l.level)
+        self.lake(p).map(|l| l.level).filter(|l| self.ground(p) < *l)
     }
 }
 
-fn inside_json(r: &[Vec2Json], p: Vec2) -> bool {
-    inside(&r.iter().map(v).collect::<Vec<_>>(), p)
-}
 pub fn area(p: &[Vec2]) -> f32 {
     (0..p.len()).map(|i| p[i].perp_dot(p[(i + 1) % p.len()])).sum::<f32>().abs() * 0.5
 }
@@ -287,6 +330,35 @@ impl City {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A sheet of water must run into the ground, not end in the open.
+    #[test]
+    fn banks_hold_the_water() {
+        let old: City = serde_json::from_str(include_str!("../assets/city/city.json")).unwrap();
+        let (city, _, _) = crate::world::make();
+        for (a, b) in old.lakes.iter().zip(&city.lakes) {
+            println!("level {:.2} -> {:.2}", a.level, b.level);
+        }
+        let ((nx, st), half) = (city.wet_grid, Vec2::from(city.half));
+        let level = |i: i32, j: i32| city.lake(Vec2::new(i as f32 + 0.5, j as f32 + 0.5) * st - half).map(|l| l.level);
+        let mut edges = 0;
+        for j in 1..(city.wet.len() / nx) as i32 - 1 {
+            for i in 1..nx as i32 - 1 {
+                let Some(y) = level(i, j) else { continue };
+                for (di, dj, a, b) in [(-1, 0, (0, 0), (0, 1)), (1, 0, (1, 0), (1, 1)), (0, -1, (0, 0), (1, 0)), (0, 1, (0, 1), (1, 1))] {
+                    if level(i + di, j + dj) == Some(y) {
+                        continue;
+                    }
+                    edges += 1;
+                    let at = |(x, z): (i32, i32)| Vec2::new((i + x) as f32, (j + z) as f32) * st - half;
+                    for t in 0..=8 {
+                        let p = at(a).lerp(at(b), t as f32 / 8.0);
+                        assert!(city.ground(p) > y, "water at {y} ends in the open at {p}, ground {}", city.ground(p));
+                    }
+                }
+            }
+        }
+        assert!(edges > 100);
+    }
     #[test]
     fn no_hills_indoors() {
         let (city, _, _) = crate::world::make();

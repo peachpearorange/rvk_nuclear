@@ -226,8 +226,18 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     let blue = srgb(0.13, 0.16, 0.13);
     let s = 4500.0;
     g.quad([Vec3::new(-s, 0.0, s), Vec3::new(s, 0.0, s), Vec3::new(s, 0.0, -s), Vec3::new(-s, 0.0, -s)], [Vec2::ZERO; 4], blue);
-    for l in &city.lakes {
-        g.poly(&l.ring.iter().map(v).collect::<Vec<_>>(), |_| l.level, true, blue);
+    let (nx, st) = city.wet_grid;
+    for (j, row) in city.wet.chunks(nx).enumerate() {
+        // Squares of one lake side by side make one strip.
+        let mut i = 0;
+        for run in row.chunk_by(|a, b| a == b) {
+            if run[0] > 0 {
+                let (a, b) = (Vec2::new(i as f32, j as f32) * st - half, Vec2::new((i + run.len()) as f32, j as f32 + 1.0) * st - half);
+                let y = city.lakes[run[0] as usize - 1].level;
+                g.quad([Vec3::new(a.x, y, b.y), Vec3::new(b.x, y, b.y), Vec3::new(b.x, y, a.y), Vec3::new(a.x, y, a.y)], [Vec2::ZERO; 4], blue);
+            }
+            i += run.len();
+        }
     }
     gfx.add_static([&g, &none, &none, &none], false, false);
 

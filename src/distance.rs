@@ -1,0 +1,375 @@
+//! What makes the city look lived in from afar: the land around it, trees that have grown since, parked cars,
+//! and shadows beyond the reach of the shadow maps.
+use crate::blast::*;
+use crate::buildings::*;
+use crate::city::*;
+use crate::details::{Placed, Spot};
+use crate::geo::*;
+use crate::kit::{At, Auto, coat};
+use crate::landmarks::Church;
+use crate::prelude::*;
+use crate::world::Cover;
+use std::collections::HashMap;
+
+/// Everything from the edge of the map to 45 km out. Esja is the big one in the north-east.
+pub fn land(city: &City) -> Geo {
+    let raw = include_bytes!("../assets/city/land.bin");
+    let n = |i: usize| u16::from_le_bytes([raw[i], raw[i + 1]]) as usize;
+    let (around, rows) = (n(0), n(2));
+    let far = |k: usize| f32::from_le_bytes(raw[4 + k * 4..8 + k * 4].try_into().unwrap());
+    let half = Vec2::from(city.half) - 6.0;
+    // The first row lies along the edge of the map.
+    let at = |k: usize, i: usize| {
+        let i = i % around;
+        let (s, c) = (i as f32 / around as f32 * std::f32::consts::TAU).sin_cos();
+        let d = Vec2::new(s, -c);
+        let rim = (half / d.abs().max(Vec2::splat(1e-6))).min_element();
+        if k == 0 || far(k - 1) < rim + 60.0 {
+            return up(d * rim, city.ground(d * rim) - 0.4);
+        }
+        let h = 4 + rows * 4 + ((k - 1) * around + i) * 2;
+        up(d * far(k - 1), i16::from_le_bytes([raw[h], raw[h + 1]]) as f32 / 2.0)
+    };
+    let mut g = Geo::of(Mat::Land);
+    for k in 0..=rows {
+        for i in 0..around {
+            let n = (at(k, i + 1) - at(k, i + around - 1)).cross(at((k + 1).min(rows), i) - at(k.saturating_sub(1), i)).try_normalize().unwrap_or(Vec3::Y);
+            g.vert(at(k, i), n, Vec3::X, Vec2::ZERO, Vec3::ONE);
+        }
+    }
+    for k in 0..rows {
+        for i in 0..around {
+            let j = (i + 1) % around;
+            let [a, b, c, d] = [(k, i), (k, j), (k + 1, i), (k + 1, j)].map(|(k, i)| (k * around + i) as u32);
+            if [a, b, c, d].iter().any(|v| g.v[*v as usize].pos[1] > 0.0) {
+                g.idx.extend([a, b, c, c, b, d]);
+            }
+        }
+    }
+    g
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tree {
+    Birch,
+    Willow,
+    Spruce,
+}
+#[derive(Clone, Copy)]
+pub struct Growth {
+    pub p: Vec2,
+    pub kind: Tree,
+    pub h: f32,
+}
+impl Growth {
+    /// Trunks go into `wood` and leaves into `leaf`. From afar there are fewer and larger leaves in the same shape.
+    pub fn build(&self, city: &City, wood: &mut Geo, leaf: &mut Geo, fine: bool) {
+        let Growth { p, kind, h } = *self;
+        let mut r = Rng::new((p.x.to_bits() as u64) << 21 ^ p.y.to_bits() as u64);
+        let foot = up(p, city.ground(p) - 0.2);
+        let bark = match kind {
+            Tree::Birch => Vec3::new(0.36, 0.33, 0.29),
+            Tree::Willow => Vec3::new(0.16, 0.13, 0.1),
+            Tree::Spruce => Vec3::new(0.13, 0.09, 0.07),
+        };
+        let green = match kind {
+            Tree::Birch if r.chance(0.16) => Vec3::new(0.21, 0.155, 0.035),
+            Tree::Birch => Vec3::new(0.105, 0.125, 0.036),
+            Tree::Willow => Vec3::new(0.1, 0.112, 0.055),
+            Tree::Spruce => Vec3::new(0.034, 0.055, 0.028),
+        } * r.range(0.8, 1.2);
+        // Salt wind from the sea bends them all a little the same way.
+        let lean = Vec2::new(0.07, 0.03) * h;
+        let stems = match kind {
+            Tree::Birch => 1 + r.u() % 3,
+            Tree::Willow => 3,
+            Tree::Spruce => 1,
+        };
+        for _ in 0..if fine { stems } else { 1 } {
+            let out = if stems > 1 { Vec2::from_angle(r.range(0.0, 6.28)) * h * 0.14 } else { Vec2::ZERO };
+            let top = foot + up(out + lean * 0.8, h * 0.8);
+            let knee = foot + up(out * 0.7 + lean * 0.2, h * 0.35);
+            let w = 0.012 * h + 0.015;
+            wood.bar(foot, knee, w, bark);
+            if fine {
+                wood.bar(knee, top, w * 0.6, bark * 0.8);
+                for _ in 0..if kind == Tree::Spruce { 0 } else { 4 } {
+                    let a = knee.lerp(top, r.range(0.0, 0.7));
+                    wood.bar(a, a + up(Vec2::from_angle(r.range(0.0, 6.28)) * h * 0.2, h * r.range(0.08, 0.2)), w * 0.35, bark * 0.7);
+                }
+            }
+        }
+        // Leaves lie in a shell round the middle of the crown.
+        let all = (h * h * if kind == Tree::Willow { 60.0 } else { 9.0 }).clamp(110.0, 420.0);
+        let (n, size) = if fine { (all, 1.0) } else { (all / 12.0, 3.1) };
+        let size = size * (h * if kind == Tree::Willow { 0.13 } else { 0.05 } + 0.13);
+        let lumps = r.u() % 9999;
+        for _ in 0..n as u32 {
+            let turn = Vec2::from_angle(r.range(0.0, 6.2832));
+            let (c, n) = if kind == Tree::Spruce {
+                let t = 1.0 - r.f().sqrt();
+                let wide = (1.0 - t) * h * 0.2 * (0.7 + 0.5 * ((t * h * 1.3).fract())) * r.range(0.6, 1.0);
+                (up(turn * wide, h * (0.1 + 0.9 * t)), up(turn, 0.5))
+            } else {
+                let y = r.range(-1.0, 1.0f32);
+                let d = up(turn * (1.0 - y * y).sqrt(), y);
+                let round = if kind == Tree::Birch { Vec3::new(0.3, 0.37, 0.3) } else { Vec3::new(0.6, 0.45, 0.6) };
+                let lump = 0.6 + 0.65 * noise(Vec2::new(d.x + d.y, d.z - d.y) * 1.9 + 7.0, lumps);
+                (d * round * h * lump * r.f().powf(0.3) + Vec3::Y * h * if kind == Tree::Birch { 0.62 } else { 0.42 }, d + Vec3::Y * 0.5)
+            };
+            let deep = (c - Vec3::Y * h * 0.55).length() / (h * 0.4);
+            let c = foot + c + up(lean * (c.y / h), 0.0);
+            let s = size * r.range(0.7, 1.3);
+            let q = Quat::from_euler(EulerRot::YXZ, r.range(0.0, 6.28), r.range(-0.9, 0.9), r.range(0.0, 6.28));
+            let col = green * r.range(0.65, 1.3) * (0.55 + 0.45 * deep.min(1.0));
+            let k = leaf.v.len() as u32;
+            for (x, y) in [(-0.6, -0.5), (0.7, -0.35), (0.0, 0.75)] {
+                leaf.vert(c + q * Vec3::new(x * s, y * s, 0.0), n.normalize(), Vec3::X, Vec2::ZERO, col);
+            }
+            leaf.idx.extend([k, k + 1, k + 2]);
+        }
+    }
+}
+
+/// A car as two boxes, painted as it will be close by.
+pub fn far_car(city: &City, g: &mut Geo, p: Vec2, yaw: f32) {
+    let (mut r, kind) = car(p);
+    let c = coat(&mut r);
+    let c = c.lerp(Vec3::splat(c.element_sum() / 3.0), 0.35) * 0.55;
+    let (l, w, belt, roof, a, b) = match kind {
+        Auto::Jeep => (2.3, 0.95, 1.15, 1.95, -2.0, 0.4),
+        Auto::Van => (2.5, 0.98, 1.15, 2.15, -2.4, 1.6),
+        _ => (2.1, 0.84, 0.88, 1.42, -1.1, 0.3),
+    };
+    let x = At { city, p, yaw, level: None }.lie(Vec2::new(w, l * 0.7));
+    x.block(g, [0.0, belt / 2.0 + 0.1, 0.0], [w, belt / 2.0 - 0.1, l], c);
+    x.block(g, [0.0, (belt + roof) / 2.0 - 0.03, (a + b) / 2.0], [w * 0.84, (roof - belt) / 2.0 - 0.03, (b - a) / 2.0], Vec3::splat(0.03));
+    x.block(g, [0.0, roof, (a + b) / 2.0], [w * 0.86, 0.04, (b - a) / 2.0], c);
+}
+/// The dice for a car at this spot, and what it is.
+pub fn car(p: Vec2) -> (Rng, Auto) {
+    let mut r = Rng::new((p.x.to_bits() as u64) << 20 ^ p.y.to_bits() as u64);
+    let kind = *r.pick(&[Auto::Car, Auto::Car, Auto::Car, Auto::Jeep, Auto::Van]);
+    (r, kind)
+}
+
+/// Circles that are in use, for finding room.
+#[derive(Default)]
+pub struct Room(HashMap<IVec2, Vec<(Vec2, f32)>>);
+impl Room {
+    const CELL: f32 = 14.0;
+    pub fn take(&mut self, p: Vec2, r: f32) {
+        self.0.entry((p / Self::CELL).floor().as_ivec2()).or_default().push((p, r));
+    }
+    pub fn free(&self, p: Vec2, r: f32) -> bool {
+        let c = (p / Self::CELL).floor().as_ivec2();
+        (-1..2).all(|x| (-1..2).all(|y| self.0.get(&(c + IVec2::new(x, y))).is_none_or(|v| v.iter().all(|q| q.0.distance(p) > q.1 + r))))
+    }
+    /// Three circles in a row.
+    pub fn take_car(&mut self, p: Vec2, yaw: f32) {
+        let d = Vec2::new(yaw.sin(), yaw.cos()) * 1.5;
+        [-1.0, 0.0, 1.0].iter().for_each(|k| self.take(p + d * *k, 1.05));
+    }
+    fn car_fits(&self, p: Vec2, yaw: f32) -> bool {
+        let d = Vec2::new(yaw.sin(), yaw.cos()) * 1.5;
+        [-1.0, 0.0, 1.0].iter().all(|k| self.free(p + d * *k, 1.1))
+    }
+}
+
+/// More cars along the streets, and in the car parks: paved strips beside a lane, as deep as a car is long.
+pub fn park(city: &City, blast: &Blast, cover: &Cover, room: &mut Room, free: &dyn Fn(Vec2) -> bool) -> Vec<(Vec2, f32)> {
+    let mut r = Rng::new(1994);
+    let mut cars = vec![];
+    let half = Vec2::from(city.half);
+    let stays = |p: Vec2| (1.3 - overpressure(p.distance(blast.zero)) / 14.0).clamp(0.0, 1.0);
+    let paved = |p: Vec2| {
+        let m = cover.at(p);
+        m.y > 0.5 && m.x < 0.4
+    };
+    let mut put = |r: &mut Rng, room: &mut Room, p: Vec2, yaw: f32, odds: f32| {
+        // Room to walk between it and a wall, so no door is blocked.
+        let d = Vec2::new(yaw.sin(), yaw.cos());
+        let clear = [Vec2::ZERO, d * 3.3, d * -3.3, d.perp() * 1.9, d.perp() * -1.9].iter().all(|k| free(p + *k));
+        let yaw = yaw + r.range(-0.06, 0.06) + if r.chance(0.5) { std::f32::consts::PI } else { 0.0 };
+        if clear && room.car_fits(p, yaw) {
+            // An empty space stays empty.
+            room.take_car(p, yaw);
+            if r.chance(odds * stays(p)) {
+                cars.push((p, yaw));
+            }
+        }
+    };
+    let (nx, nz) = ((2.0 * half.x / 1.3) as i32, (2.0 * half.y / 1.3) as i32);
+    for j in 0..nz {
+        for i in 0..nx {
+            let p = Vec2::new(i as f32, j as f32) * 1.3 - half;
+            if !paved(p) {
+                continue;
+            }
+            // Towards the lane.
+            let (mut to, mut near) = (Vec2::ZERO, false);
+            for k in 0..60 {
+                let d = Vec2::from_angle(k as f32 * 2.4) * (k as f32 / 60.0).sqrt() * 5.5;
+                if cover.at(p + d).x > 0.5 {
+                    to += d.normalize_or_zero();
+                    near = true;
+                }
+            }
+            if !near || to.length() < 2.0 {
+                continue;
+            }
+            let to = to.normalize();
+            let Some(gap) = (1..12).map(|k| k as f32 * 0.4).find(|k| cover.at(p + to * *k).x > 0.5) else { continue };
+            let p = p + to * (gap - 2.7);
+            if [-1.9, -1.0, 1.0, 1.7].iter().all(|k| paved(p + to * *k)) && [-1.2, 1.2].iter().all(|k| paved(p + to.perp() * *k)) {
+                put(&mut r, room, p, to.x.atan2(to.y), 0.72);
+            }
+        }
+    }
+    for road in &city.roads {
+        let pts: Vec<Vec2> = road.pts.iter().map(v).collect();
+        for s in pts.windows(2) {
+            let (len, dir) = (s[0].distance(s[1]), (s[1] - s[0]).normalize_or_zero());
+            for side in [-1.0, 1.0] {
+                let mut t = r.range(4.0, 12.0);
+                while t < len - 4.0 {
+                    put(&mut r, room, s[0] + dir * t + dir.perp() * side * (road.w / 2.0 - 1.15), dir.x.atan2(dir.y), 0.5);
+                    t += r.range(5.6, 11.0);
+                }
+            }
+        }
+    }
+    cars
+}
+
+/// What has seeded itself in thirty-one years: birch and willow in gardens and ruins, spruce from the old plantings.
+pub fn grow(city: &City, blast: &Blast, cover: &Cover, room: &mut Room, free: &dyn Fn(Vec2) -> bool) -> Vec<Growth> {
+    let mut r = Rng::new(2025);
+    let half = Vec2::from(city.half);
+    let mut trees = vec![];
+    const STEP: f32 = 5.5;
+    for j in 0..(2.0 * half.y / STEP) as i32 {
+        for i in 0..(2.0 * half.x / STEP) as i32 {
+            let p = (Vec2::new(i as f32, j as f32) + Vec2::new(r.f(), r.f())) * STEP - half;
+            let (dice, tall, kind) = (r.f(), r.f(), r.f());
+            let m = cover.at(p);
+            // Nothing grows near the crater.
+            let alive = ((p.distance(blast.zero) / blast.crater_r - 2.0) / 4.0).clamp(0.0, 1.0);
+            let clump = ((noise(p / 45.0, 31) - 0.2) * 2.2).clamp(0.12, 1.0);
+            let ground = if m.x > 0.3 { 0.0 } else if m.y > 0.5 { 0.06 } else if m.z > 0.5 { 0.34 } else { 0.5 };
+            let inside = city.building_at(p);
+            // Where a house has come down altogether they grow through the rubble.
+            let ground = inside.map_or(ground, |b| if m.x <= 0.3 && blast.damage[b].amount > 1.0 { 0.2 } else { 0.0 });
+            if dice >= ground * clump * alive || city.water(p).is_some() || !cover_free(city, p, inside) || !free(p) || !room.free(p, 0.6) {
+                continue;
+            }
+            let conifer = noise(p / 80.0, 77) > 0.62;
+            let kind = if conifer && kind < 0.6 { Tree::Spruce } else if kind < 0.62 { Tree::Birch } else { Tree::Willow };
+            let h = match kind {
+                Tree::Birch => 2.6 + 5.0 * tall * tall.sqrt(),
+                Tree::Willow => 1.1 + 1.5 * tall,
+                Tree::Spruce => 3.0 + 8.5 * tall,
+            };
+            room.take(p, 0.8);
+            trees.push(Growth { p, kind, h });
+        }
+    }
+    trees
+}
+/// Clear of the walls of standing houses.
+fn cover_free(city: &City, p: Vec2, inside: Option<usize>) -> bool {
+    inside.is_some() || [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y].iter().all(|d| city.building_at(p + *d * 1.5).is_none())
+}
+
+/// Settlements that may be up on a roof.
+pub fn lived_in(scenes: &[Placed]) -> Vec<Vec2> {
+    scenes.iter().filter(|s| matches!(s.scene, Spot::Hamlet | Spot::Stockade | Spot::Roost | Spot::Loft | Spot::Row)).map(|s| s.p).collect()
+}
+
+/// The sun never moves, so what it cannot reach is worked out once: into the fourth channel of the ground
+/// mask goes the height below which each spot is in shadow, in half metres.
+pub fn shadows(city: &City, blast: &Blast, church: &Church, trees: &[Growth], cover: &mut Cover) {
+    let (w, h) = (cover.img.w as usize, cover.img.h as usize);
+    let half = Vec2::from(city.half);
+    let px = 2.0 * half / Vec2::new(w as f32, h as f32);
+    let at = |x: usize, y: usize| (Vec2::new(x as f32, y as f32) + 0.5) * px - half;
+    // Column by column, as the shadows run.
+    let mut top: Vec<f32> = (0..w).flat_map(|x| (0..h).map(move |y| (x, y))).map(|(x, y)| city.ground(at(x, y)).max(0.0)).collect();
+    let mut fill = |lo: Vec2, hi: Vec2, f: &dyn Fn(Vec2) -> Option<f32>| {
+        let (a, b) = (((lo + half) / px).max(Vec2::ZERO).as_uvec2(), ((hi + half) / px).max(Vec2::ZERO).as_uvec2());
+        for x in a.x as usize..=(b.x as usize).min(w - 1) {
+            for y in a.y as usize..=(b.y as usize).min(h - 1) {
+                if let Some(v) = f(at(x, y)) {
+                    top[x * h + y] = top[x * h + y].max(v);
+                }
+            }
+        }
+    };
+    for (b, d) in city.buildings.iter().zip(&blast.damage) {
+        if matches!(b.name.as_deref(), Some("Hallgrímskirkja" | "Harpa")) {
+            continue;
+        }
+        let (lo, hi) = b.poly.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+        let high = b.base + (b.levels as f32 * STOREY + if b.roof == "gable" { 1.6 } else { 0.0 }) * (1.45 - d.amount).clamp(0.1, 1.0);
+        fill(lo, hi, &|p| inside(&b.poly, p).then_some(high));
+    }
+    for t in trees.iter().filter(|t| t.h > 2.5) {
+        let wide = t.h * if t.kind == Tree::Spruce { 0.13 } else { 0.26 };
+        fill(t.p - wide, t.p + wide, &|p| (p.distance(t.p) < wide).then(|| city.ground(p) + t.h * 0.8));
+    }
+    let c = church.at(0.0, 30.0);
+    fill(c - 45.0, c + 45.0, &|p| {
+        let d = p - church.front;
+        let (s, t) = (d.dot(church.axis.perp()).abs(), d.dot(church.axis));
+        let high = if t < 0.0 || t > 66.0 { return None } else if t < 9.6 && s < 5.0 { 72.0 - 3.0 * s } else if t < 12.4 && s < 25.0 { 6.0 + 44.0 * (-(s - 6.0).max(0.0) / 5.6).exp() } else if s < 10.4 { 23.0 - 0.8 * s } else { return None };
+        Some(church.y + high)
+    });
+    // Each spot is shaded by its neighbour towards the sun, and by whatever shades that.
+    let sun = Vec2::new(-0.6408, 0.5167);
+    let slope = 0.5684 / sun.length();
+    let dy = sun.y / -sun.x * px.x / px.y;
+    let fall = slope * px.x * sun.length() / -sun.x;
+    let mut line = vec![0.0f32; h];
+    for x in 0..w {
+        if x > 0 {
+            let before: Vec<f32> = (0..h).map(|y| top[(x - 1) * h + y].max(line[y])).collect();
+            for (y, l) in line.iter_mut().enumerate() {
+                let q = (y as f32 + dy).min(h as f32 - 1.001);
+                let (i, f) = (q as usize, q.fract());
+                *l = before[i] + (before[i + 1] - before[i]) * f - fall;
+            }
+        }
+        for (y, l) in line.iter().enumerate() {
+            cover.img.rgba[(y * w + x) * 4 + 3] = (l * 2.0).clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Esja stands 914 m high in the north-east, and the ring closes with the map.
+    #[test]
+    fn esja_is_there() {
+        let (city, _, _) = crate::world::make();
+        let g = land(&city);
+        let top = g.v.iter().map(|v| Vec3::from(v.pos)).filter(|p| p.x > 0.0 && p.z < 0.0 && p.xz().length() < 19000.0).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        println!("{} triangles, highest near {top:.0}", g.triangles());
+        assert!((840.0..930.0).contains(&top.y) && g.triangles() < 140_000);
+    }
+    /// Cars and trees stand clear of each other, of roads they would block and of standing houses.
+    #[test]
+    fn growth_and_cars_have_room() {
+        let (city, blast, cover) = crate::world::make();
+        let mut room = Room::default();
+        let cars = park(&city, &blast, &cover, &mut room, &|p| city.building_at(p).is_none());
+        let trees = grow(&city, &blast, &cover, &mut room, &|_| true);
+        println!("{} cars, {} trees", cars.len(), trees.len());
+        assert!(cars.len() > 2500 && trees.len() > 3000);
+        assert!(cars.iter().all(|c| city.building_at(c.0).is_none()));
+        for t in &trees {
+            let on = city.building_at(t.p).map(|b| blast.damage[b].amount);
+            assert!(cover.at(t.p).x < 0.31 && on.is_none_or(|d| d > 1.0), "{} {on:?} {}", t.p, cover.at(t.p));
+        }
+    }
+}

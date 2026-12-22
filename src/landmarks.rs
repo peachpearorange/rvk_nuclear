@@ -6,7 +6,21 @@ use crate::geo::*;
 use crate::kit::*;
 use crate::prelude::*;
 
-/// Hallgrímskirkja, placed on its real footprint: 74 m stepped concrete tower, hollow nave behind it.
+/// The roofs of the church.
+const DARK: Vec3 = Vec3::new(0.085, 0.085, 0.09);
+/// A flat piece that faces away from `inner`.
+fn skin(g: &mut Geo, p: &[Vec3], inner: Vec3, c: Vec3) {
+    let mut p = p.to_vec();
+    if (p[1] - p[0]).cross(p[2] - p[0]).dot(p[0] - inner) < 0.0 {
+        p.reverse();
+    }
+    let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize();
+    let u = Vec3::Y.cross(n).try_normalize().unwrap_or(Vec3::X);
+    let uv: Vec<Vec2> = p.iter().map(|q| Vec2::new(q.dot(u), q.dot(u.cross(n))) / 2.0).collect();
+    g.fan(&p, &uv, c);
+}
+
+/// Hallgrímskirkja, placed on its real footprint: 75 m concrete tower with a spire, hollow nave behind it.
 /// Survivors live in the nave. Local frame: +s right, +t from the front door towards the altar.
 pub struct Church {
     pub front: Vec2,
@@ -35,28 +49,79 @@ impl Church {
         let mut r = Rng::new(1845);
         for k in 0..13 {
             let s = 6.0 + k as f32 * 1.55;
-            let h = 6.0 + 44.0 * (-(k as f32) / 3.6).exp();
+            let high = |k: f32| 6.0 + 44.0 * (-k / 3.6).exp();
+            let h = high(k as f32);
             for side in [-1.0, 1.0] {
                 let hurt = if side < 0.0 && k > 1 && r.chance(0.45) { r.range(0.45, 0.8) } else { 1.0 };
-                col(out, s * side, 2.0 + k as f32 * 0.35, 0.74, 1.3, -5.0, h * hurt, c * r.range(0.9, 1.05));
+                let (t, shade) = (3.2 + k as f32 * 0.35, r.range(0.9, 1.05));
+                // Further down a dark roof runs along the curve, where it still holds.
+                let roofed = k > 3 && hurt == 1.0;
+                let (from, to) = (high(k as f32 - 0.5), high(k as f32 + 0.5));
+                col(out, s * side, t, 0.74, 2.5, -5.0, if roofed { to } else { h * hurt }, c * shade);
+                if roofed {
+                    let p = |a: f32, b: f32, h: f32| up(self.at((s + a * 0.775) * side, t + b * 2.5), y + h);
+                    let inner = up(self.at(s * side, t), y + to - 1.0);
+                    skin(out.g(Mat::Iron), &[p(-1.0, -1.0, from), p(-1.0, 1.0, from), p(1.0, 1.0, to), p(1.0, -1.0, to)], inner, DARK);
+                    for b in [-1.0, 1.0] {
+                        skin(out.g(Mat::Concrete), &[p(-1.0, b, to), p(1.0, b, to), p(-1.0, b, from)], inner, c * shade);
+                    }
+                }
             }
         }
-        // Tower: four piers and setbacks up to the spire, open at the base for the door.
+        // Tower: a square shaft, open at the base for the door, and a slender spire above the belfry.
         for side in [-1.0, 1.0] {
-            col(out, 3.4 * side, 3.6, 2.0, 3.6, -5.0, 52.0, c);
+            col(out, 3.4 * side, 3.6, 2.0, 3.6, -5.0, 48.0, c);
             col(out, 5.0 * side, 3.6, 0.5, 2.4, -5.0, 44.0, c * 0.92);
         }
-        col(out, 0.0, 3.6, 1.5, 3.3, 7.0, 56.0, c * 0.96);
-        col(out, 0.0, 3.6, 3.4, 2.8, 52.0, 60.0, c);
-        col(out, 0.0, 3.6, 2.3, 2.1, 60.0, 66.0, c * 0.95);
-        col(out, 0.0, 3.6, 1.1, 1.1, 66.0, 71.0, c);
-        out.g(Mat::Rust).bar(up(self.at(0.0, 3.6), y + 71.0), up(self.at(0.5, 3.6), y + 74.0), 0.12, Vec3::splat(0.5));
-        for z in [-1.0f32, 1.0] {
-            // belfry openings, dark
-            for h in [40.0, 46.0] {
-                col(out, z * 0.9, 0.35, 0.35, 0.1, h, h + 4.0, Vec3::splat(0.03));
+        col(out, 0.0, 3.6, 1.5, 3.3, 7.0, 48.0, c * 0.96);
+        // Half width at each height; it is as deep as it is wide in the end.
+        const SPIRE: [(f32, f32); 6] = [(48.0, 1.0), (53.0, 0.82), (58.0, 0.62), (64.0, 0.38), (69.0, 0.18), (72.3, 0.05)];
+        let hub = |h: f32| up(self.at(0.0, 3.6), y + h);
+        let corner = |(h, k): (f32, f32), i: usize| {
+            let (a, b) = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)][i % 4];
+            up(self.at(a * 5.2 * k, 3.6 + b * 3.6 * k.max(0.05)), y + h)
+        };
+        for w in SPIRE.windows(2) {
+            for i in 0..4 {
+                skin(out.g(Mat::Concrete), &[corner(w[0], i), corner(w[0], i + 1), corner(w[1], i + 1), corner(w[1], i)], hub(w[0].0), c * 0.95);
             }
         }
+        for i in 0..4 {
+            // Columns climb each side of the spire, until it has no room for them.
+            let (a, b) = (corner(SPIRE[0], i), corner(SPIRE[0], i + 1));
+            let away = ((a + b) / 2.0 - hub(48.0)).normalize();
+            for k in 0..7 {
+                let x = (k as f32 - 3.0) / 3.0;
+                let foot = a.lerp(b, 0.5 + x * 0.47);
+                let mut last = foot - Vec3::Y * 9.0;
+                out.g(Mat::Concrete).bar(last, foot, 0.2, c * 0.9);
+                last = foot;
+                for p in SPIRE[1..].iter().filter(|p| p.1 >= x.abs() * 0.94 - 0.02 && p.1 > 0.1) {
+                    let (l, m) = (corner(*p, i), corner(*p, i + 1));
+                    let next = (l + m) / 2.0 + (b - a) * x * 0.47;
+                    out.g(Mat::Concrete).bar(last, next, 0.2, c * 0.9);
+                    last = next;
+                }
+                // Each ends in a tip that stands clear of the slope.
+                out.g(Mat::Concrete).bar(last, last + Vec3::Y * 1.6, 0.17, c * 0.85);
+            }
+            // The belfry, open to all sides, and a clock under it.
+            for k in [-1.0, 0.0, 1.0] {
+                let m = (a + b) / 2.0 + (b - a) * k * 0.157 + away * 0.06;
+                let u = (b - a).normalize() * 0.36;
+                skin(out.g(Mat::Gloss), &[m - u - Vec3::Y * 5.5, m + u - Vec3::Y * 5.5, m + u - Vec3::Y * 0.6, m + Vec3::Y * 0.2, m - u - Vec3::Y * 0.6], hub(44.0), Vec3::splat(0.02));
+            }
+            let m = (a + b) / 2.0 - Vec3::Y * 8.5 + away * if i % 2 == 0 { 0.08 } else { 0.38 };
+            let ring: Vec<Vec3> = (0..12).map(|k| Vec2::from_angle(k as f32 * 0.5236)).map(|d| m + (b - a).normalize() * d.x * 1.25 + Vec3::Y * d.y * 1.25).collect();
+            skin(out.g(Mat::Gloss), &ring, hub(39.5), Vec3::splat(0.03));
+            for (x, h) in [(0.75, 0.35), (-0.1, 1.05)] {
+                let from = m + away * 0.04;
+                out.g(Mat::Steel).bar(from, from + (b - a).normalize() * x + Vec3::Y * h, 0.05, Vec3::splat(0.6));
+            }
+        }
+        out.g(Mat::Steel).bar(hub(72.0), hub(75.0), 0.11, Vec3::splat(0.6));
+        let arm = up(self.axis.perp() * 0.75, 0.0);
+        out.g(Mat::Steel).bar(hub(74.1) - arm, hub(74.1) + arm, 0.11, Vec3::splat(0.6));
         // Nave: buttressed walls with tall narrow windows.
         let (w, t0, t1, wall) = (10.0, 6.0, 58.0, 15.0);
         let bays = 13;
@@ -84,6 +149,28 @@ impl Church {
             col(out, p.x, p.y, if k % 2 == 0 { 1.7 } else { 1.9 }, 0.9, if k % 2 == 1 { 11.0 } else { -5.0 }, wall, c * 0.95);
             col(out, p.x, p.y, 2.0, 0.6, -5.0, if k % 2 == 1 { 6.0 } else { 2.6 }, c * 0.95);
         }
+        // Behind the nave a gable rises in steps, and behind that a pointed dome over the choir.
+        for k in 0..13 {
+            let s = (k as f32 - 6.0) * 1.6;
+            col(out, s, t1, 0.8, 0.4, wall - 0.3, 25.0 - s.abs() * 0.8, c * if k % 2 == 0 { 0.95 } else { 0.88 });
+        }
+        const DOME: [(f32, f32, f32); 10] = [(10.4, 7.9, 15.0), (6.0, 5.2, 16.6), (6.0, 5.2, 20.0), (6.3, 5.45, 20.2), (6.2, 5.35, 22.0), (5.5, 4.75, 24.6), (4.2, 3.6, 27.0), (2.5, 2.15, 29.0), (1.0, 0.85, 30.3), (0.05, 0.05, 31.8)];
+        let round = |(s, t, h): (f32, f32, f32), i: usize| {
+            let d = Vec2::from_angle(i as f32 / 20.0 * std::f32::consts::TAU);
+            up(self.at(d.x * s, t1 + 2.0 * (1.0 - s / 12.0) + d.y * t), y + h)
+        };
+        for (k, w) in DOME.windows(2).enumerate() {
+            for i in 0..20 {
+                // The lowest ring only goes round the back, where the nave has no roof.
+                if k == 0 && i >= 10 {
+                    continue;
+                }
+                let q = [round(w[0], i), round(w[0], i + 1), round(w[1], i + 1), round(w[1], i)];
+                let hub = up(self.at(0.0, t1 + 1.5), y + w[0].2.min(w[1].2) - 1.0);
+                skin(out.g(Mat::Concrete), &q, hub, c * if k == 0 { 0.6 } else if i % 2 == 0 { 0.92 } else { 0.86 });
+                skin(out.g(Mat::Concrete), &q, hub + (q[0] - hub) * 3.0 + Vec3::Y * 40.0, c * 0.4);
+            }
+        }
         // Floor (two overlapping slabs), pitched roof with holes.
         let floor = [self.at(-w, 0.0), self.at(w, 0.0), self.at(w, t1 + 7.0), self.at(-w, t1 + 7.0)];
         out.g(Mat::Floor).poly(&floor, |_| y, true, Vec3::splat(0.7));
@@ -96,7 +183,7 @@ impl Church {
                 let (a, z) = (t0 + (t1 - t0) * b as f32 / bays as f32, t0 + (t1 - t0) * (b + 1) as f32 / bays as f32);
                 let q = [up(self.at(w * 1.05 * side, a), y + wall), up(self.at(w * 1.05 * side, z), y + wall), up(self.at(0.0, z), y + 23.0), up(self.at(0.0, a), y + 23.0)];
                 let q = if side > 0.0 { q } else { [q[1], q[0], q[3], q[2]] };
-                out.g(Mat::Rust).face(q[0], q[1], q[2], q[3], Vec3::new(0.4, 0.45, 0.4));
+                out.g(Mat::Iron).face(q[0], q[1], q[2], q[3], DARK);
                 out.g(Mat::Concrete).face(q[1], q[0], q[3], q[2], c * 0.5);
             }
         }

@@ -189,12 +189,16 @@ pub enum Auto {
     Truck,
     Bus,
 }
+const RUST: Vec3 = Vec3::new(0.34, 0.17, 0.09);
+/// What is left of the paint on a car.
+pub fn coat(r: &mut Rng) -> Vec3 {
+    const PAINT: [[f32; 3]; 10] = [[0.45, 0.08, 0.05], [0.08, 0.2, 0.38], [0.07, 0.3, 0.3], [0.2, 0.36, 0.42], [0.5, 0.34, 0.09], [0.4, 0.4, 0.38], [0.1, 0.1, 0.1], [0.12, 0.2, 0.14], [0.36, 0.28, 0.12], [0.45, 0.43, 0.38]];
+    let burnt = r.chance(0.35);
+    if burnt { RUST * r.range(0.5, 0.9) } else { Vec3::from(*r.pick(&PAINT)).lerp(RUST, r.range(0.0, 0.4)) }
+}
 /// Rusted-out vehicle, nose along +z.
 pub fn vehicle(at: At, out: &mut Built, r: &mut Rng, kind: Auto) {
-    const PAINT: [[f32; 3]; 10] = [[0.45, 0.08, 0.05], [0.08, 0.2, 0.38], [0.07, 0.3, 0.3], [0.2, 0.36, 0.42], [0.5, 0.34, 0.09], [0.4, 0.4, 0.38], [0.1, 0.1, 0.1], [0.12, 0.2, 0.14], [0.36, 0.28, 0.12], [0.45, 0.43, 0.38]];
-    let rust = Vec3::new(0.34, 0.17, 0.09);
-    let burnt = r.chance(0.35);
-    let paint = if burnt { rust * r.range(0.5, 0.9) } else { Vec3::from(*r.pick(&PAINT)).lerp(rust, r.range(0.0, 0.4)) };
+    let paint = coat(r);
     // half length, half width, belt height, roof height, cabin (back, front) along z
     let (l, w, belt, roof, cab) = match kind {
         Auto::Car => (2.1, 0.84, 0.88, 1.42, (-1.5f32, 0.75f32)),
@@ -272,7 +276,7 @@ pub fn vehicle(at: At, out: &mut Built, r: &mut Rng, kind: Auto) {
         for s in [-1.0, 1.0] {
             if r.chance(0.72) {
                 x.drum(out.g(Mat::Paint), [s * (w - 0.1), wheel, z], wheel, 0.11, Vec3::splat(0.035));
-                x.drum(out.g(Mat::Rust), [s * (w - 0.08), wheel, z], wheel * 0.55, 0.115, rust);
+                x.drum(out.g(Mat::Rust), [s * (w - 0.08), wheel, z], wheel * 0.55, 0.115, RUST);
             }
         }
     }

@@ -6,6 +6,7 @@ mod city;
 mod computers;
 mod creatures;
 mod details;
+mod distance;
 mod effects;
 mod geo;
 mod gfx;
@@ -119,6 +120,8 @@ impl Game {
         let sites = landmarks::Sites::find(&city, &blast);
         let (chunks, scenes) = world::lay_out(&city, &blast, &cover, &church, &sites);
         cover.kept = details::kept(&scenes);
+        cover.lived = distance::lived_in(&scenes);
+        distance::shadows(&city, &blast, &church, &chunks.trees(), &mut cover);
         cover.kept.push(details::Kept::stage(&church));
         cover.kept.push(details::Kept::round(sites.speaker, 3.0));
         let pl = Player::new(&city);

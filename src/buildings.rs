@@ -461,7 +461,7 @@ impl<'a> Plan<'a> {
     }
 
     /// Cheap version for the distance: outer walls with painted-on windows, and the roof.
-    pub fn far(&self, g: &mut Geo) {
+    pub fn far(&self, cover: &Cover, g: &mut Geo) {
         let y0 = self.y0;
         let c = self.tint * 0.64;
         let blank = [Vec2::splat(0.03); 4];
@@ -500,6 +500,15 @@ impl<'a> Plan<'a> {
         }
         let rc = if self.gable { self.roof_tint * 0.64 } else { Vec3::splat(0.2) };
         self.dormers(|kind, p| g.fan(p, &[Vec2::splat(0.03); 5][..p.len()], [c, rc, c * 0.1][kind]));
+        // The shader lays iron sheets on pitched roofs and tar on flat ones.
+        let kind = Vec2::new(0.03, if self.gable { 6.0 } else { 7.0 } * 32.0 + 0.03);
+        for (m, c, h, col) in self.up_on_the_roof(cover) {
+            g.mat = Mat::Facade;
+            for f in [[4, 5, 7, 6], [1, 0, 2, 3], [5, 1, 3, 7], [0, 4, 6, 2], [6, 7, 3, 2]] {
+                let q = Quat::from_rotation_y(-self.u.to_angle());
+                g.fan(&f.map(|k| c + q * (h * Vec3::new((k & 1) as f32 * 2.0 - 1.0, (k >> 1 & 1) as f32 * 2.0 - 1.0, (k >> 2) as f32 * 2.0 - 1.0))), &blank, col * if m == Mat::Rust { 0.45 } else { 0.64 });
+            }
+        }
         let size = if self.floors.is_empty() { 1000.0 } else { CELL * 2.0 };
         let (i0, i1, j0, j1) = if size > 100.0 { (-1, 1, -1, 1) } else { self.range(size) };
         let top = y0 + self.full;
@@ -513,17 +522,57 @@ impl<'a> Plan<'a> {
                 let most = |s: &i32| [(0, 0), (1, 0), (0, 1), (1, 1)].iter().filter(|(a, b)| self.has(*s, i * 2 + a, j * 2 + b)).count() > 1;
                 let s = if size > 100.0 { levels } else { (1..=levels).rev().find(most).unwrap_or(0) };
                 if s == levels {
-                    far_poly(g, &q, |p| top + self.roof(p), rc);
+                    far_poly(g, &q, |p| top + self.roof(p), rc, kind);
                 } else if s > 0 {
-                    far_poly(g, &q, |_| y0 + s as f32 * STOREY, Vec3::splat(0.12));
+                    far_poly(g, &q, |_| y0 + s as f32 * STOREY, Vec3::splat(0.12), kind * Vec2::X + Vec2::Y * 224.03);
                 } else {
                     let y = y0 + self.mound(self.cell_mid(i, j, size));
-                    far_poly(g, &q, |_| y, Vec3::splat(0.13));
+                    far_poly(g, &q, |_| y, Vec3::splat(0.13), Vec2::new(0.03, 224.03));
                 }
             }
         }
     }
 
+    /// Chimneys on pitched roofs; on flat ones a hut over the stairs, ducts and an aerial. Material, middle, half size and colour.
+    fn up_on_the_roof(&self, cover: &Cover) -> Vec<(Mat, Vec3, Vec3, Vec3)> {
+        let mut r = Rng::new(self.seed + 0x4007);
+        let mut all = vec![];
+        if cover.lived.iter().any(|p| p.distance(self.b.centre) < 26.0 || inside(&self.b.poly, *p)) {
+            return all;
+        }
+        let holds = |p: Vec2, by: f32| {
+            let c = self.cell_at(p);
+            self.standing(p) > 0.98 && (-1..2).all(|i| (-1..2).all(|j| self.has(self.b.levels as i32, c.0 + i, c.1 + j))) && inside(&self.b.poly, p) && edge(&self.b.poly, p) > by
+        };
+        let top = self.y0 + self.full;
+        let (size, mid) = (self.hi - self.lo, self.mid_w());
+        if self.gable {
+            let ends = if size.x > 11.0 && r.chance(0.5) { 2 } else { r.chance(0.75) as u32 };
+            for k in 0..ends {
+                let p = self.world(Vec2::new(self.lo.x + size.x * (0.22 + 0.5 * k as f32 + r.range(0.0, 0.12)), mid + r.range(-0.5, 0.5)));
+                let h = r.range(0.7, 1.15);
+                if holds(p, 1.0) {
+                    all.push((Mat::Concrete, up(p, top + self.rise() + h - 0.7), Vec3::new(0.42, h, 0.32), if r.chance(0.3) { Vec3::new(0.32, 0.17, 0.12) } else { self.tint.lerp(Vec3::splat(0.4), 0.6) }));
+                }
+            }
+            return all;
+        }
+        let spot = |r: &mut Rng, by: f32| (0..6).map(|_| self.world(self.lo + size * Vec2::new(r.range(0.1, 0.9), r.range(0.1, 0.9)))).find(|p| holds(*p, by));
+        if self.b.levels > 2 && self.b.area > 160.0 {
+            if let Some(p) = spot(&mut r, 2.6) {
+                all.push((Mat::Concrete, up(p, top + 1.25), Vec3::new(1.9, 1.3, 1.4), self.tint * 0.9));
+                all.push((Mat::Rust, up(p, top + 4.2), Vec3::new(0.05, 1.8, 0.05), Vec3::splat(0.3)));
+                all.push((Mat::Rust, up(p, top + 5.4), Vec3::new(0.7, 0.03, 0.03), Vec3::splat(0.3)));
+            }
+        }
+        for _ in 0..(self.b.area / 90.0).clamp(1.0, 9.0) as u32 {
+            let h = Vec3::new(r.range(0.3, 1.1), r.range(0.25, 0.6), r.range(0.3, 0.7));
+            if let Some(p) = spot(&mut r, 1.3).filter(|p| all.iter().all(|a: &(Mat, Vec3, Vec3, Vec3)| a.1.xz().distance(*p) > a.2.x + h.x + 0.3)) {
+                all.push((*r.pick(&[Mat::Rust, Mat::Rust, Mat::Concrete]), up(p, top + h.y - 0.05), h, Vec3::splat(r.range(0.25, 0.6))));
+            }
+        }
+        all
+    }
     /// What shows of the foundation.
     fn foot(&self) -> Vec3 {
         if self.skin == Mat::Plaster { self.base * 0.7 } else { Vec3::splat(0.3) }
@@ -935,6 +984,10 @@ impl<'a> Plan<'a> {
                 bar(out.small(Mat::Planks), (p[0] + p[1]) / 2.0, (p[2] + p[3]) / 2.0);
             }
         });
+
+        for (m, c, h, col) in self.up_on_the_roof(cover) {
+            out.solid(m, c, h, -self.u.to_angle(), col * soot.max(0.5));
+        }
 
         // ---- floors, ceilings, rubble and roof
         let floor_mat = if self.b.mat == "iron" { Mat::Planks } else { Mat::Floor };
@@ -1599,14 +1652,14 @@ fn divide(r: &mut Rng, parts: &mut Vec<Part>, [x0, x1, y0, y1]: [i32; 4], big: i
     divide(r, parts, b, big);
 }
 
-fn far_poly(g: &mut Geo, p: &[Vec2], y: impl Fn(Vec2) -> f32, c: Vec3) {
+fn far_poly(g: &mut Geo, p: &[Vec2], y: impl Fn(Vec2) -> f32, c: Vec3, kind: Vec2) {
     let flat: Vec<f32> = p.iter().flat_map(|v| [v.x, v.y]).collect();
     for t in earcutr::earcut(&flat, &[], 2).unwrap_or_default().chunks_exact(3) {
         let mut q = [p[t[0]], p[t[1]], p[t[2]]];
         if (q[1] - q[0]).perp_dot(q[2] - q[0]) > 0.0 {
             q.swap(1, 2);
         }
-        g.fan(&q.map(|v| up(v, y(v))), &[Vec2::splat(0.03); 3], c);
+        g.fan(&q.map(|v| up(v, y(v))), &[kind; 3], c);
     }
 }
 

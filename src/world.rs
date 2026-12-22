@@ -6,6 +6,7 @@ use crate::blast::*;
 use crate::buildings::*;
 use crate::city::*;
 use crate::details::{self, Placed};
+use crate::distance::{self, Growth, Room};
 use crate::geo::*;
 use crate::items::*;
 use crate::landmarks::*;
@@ -13,7 +14,7 @@ use crate::npc::{Kind, Spawn};
 use crate::Game;
 use crate::gfx::{Gfx, Light, Pixels, png};
 use crate::prelude::*;
-use crate::kit::{At, Auto, vehicle};
+use crate::kit::{At, vehicle};
 use crate::streets::{self, Thing};
 use crate::town;
 use std::collections::{HashMap, HashSet};
@@ -27,6 +28,7 @@ enum Outdoor {
     Tree { p: Vec2, size: f32 },
     Prop(Prop, Option<(Vec2, f32)>),
     Car { p: Vec2, yaw: f32 },
+    Growth(Growth),
     Street(Thing),
 }
 #[derive(Default)]
@@ -62,11 +64,13 @@ pub struct Cover {
     step: f32,
     /// Ground that settlements keep clear.
     pub kept: Vec<details::Kept>,
+    /// Settlements that may be up on a roof.
+    pub lived: Vec<Vec2>,
 }
 impl Cover {
     fn load(city: &City) -> Cover {
         let img = png(include_bytes!("../assets/city/ground.png"));
-        Cover { img, half: Vec2::from(city.half), debris: vec![], row: 0, step: 1.0, kept: vec![] }
+        Cover { img, half: Vec2::from(city.half), debris: vec![], row: 0, step: 1.0, kept: vec![], lived: vec![] }
     }
     fn strew(&mut self, city: &City, blast: &Blast) {
         let (nx, nz, st, half) = (city.nx, city.nz, city.step, self.half);
@@ -191,6 +195,28 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
             !kept.iter().any(|k| k.covers(p, 1.5))
         });
     }
+    // Last of all, so that everything else stays where it was: more cars, and what has grown since.
+    let mut room = Room::default();
+    scenes.iter().for_each(|s| room.take(s.p, s.scene.radius() + 1.5));
+    for o in chunks.map.values().flat_map(|c| &c.outdoor) {
+        match o {
+            Outdoor::Car { p, yaw } => room.take_car(*p, *yaw),
+            Outdoor::Prop(q, _) => room.take(q.pos.xz(), if q.model == "covered_car" { 2.3 } else { 0.5 }),
+            Outdoor::Lamp { p, .. } | Outdoor::Tree { p, .. } => room.take(*p, 0.4),
+            Outdoor::Street(t) => room.take(t.place(), 0.4),
+            Outdoor::Growth(_) => {}
+        }
+    }
+    let free = |p: Vec2| city.water(p).is_none() && p.distance(blast.zero) > blast.crater_r * 1.5 && p.distance(church.at(0.0, 14.0)) > 34.0 && !town::taken(city, p) && !sites.taken(p) && p.distance(city.place("Sólfar")) > 11.0 && p.distance(kiosk_at(city)) > 7.0 && !kept.iter().any(|k| k.covers(p, 1.5));
+    let cars = distance::park(city, blast, cover, &mut room, &|p| free(p) && city.building_at(p).is_none());
+    let trees = distance::grow(city, blast, cover, &mut room, &free);
+    info!("{} more cars, {} trees", cars.len(), trees.len());
+    for (p, yaw) in cars {
+        chunks.map.entry(chunk_of(p)).or_default().outdoor.push(Outdoor::Car { p, yaw });
+    }
+    for t in trees {
+        chunks.map.entry(chunk_of(t.p)).or_default().outdoor.push(Outdoor::Growth(t));
+    }
     for s in &scenes {
         chunks.map.entry(chunk_of(s.p)).or_default().scenes.push(s.clone());
     }
@@ -269,7 +295,7 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     // ---- water: the sea, and Tjörnin and friends
     let mut g = Geo::of(Mat::Water);
     let blue = srgb(0.13, 0.16, 0.13);
-    let s = 4500.0;
+    let s = 60000.0;
     g.quad([Vec3::new(-s, 0.0, s), Vec3::new(s, 0.0, s), Vec3::new(s, 0.0, -s), Vec3::new(-s, 0.0, -s)], [Vec2::ZERO; 4], blue);
     let (nx, st) = city.wet_grid;
     for (j, row) in city.wet.chunks(nx).enumerate() {
@@ -286,6 +312,8 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     }
     gfx.add_static([&g, &none, &none, &none], false, false);
 
+    gfx.add_static([&none, &distance::land(city), &none, &none], false, false);
+
     // Landmarks are few and must show on the skyline, so they are always at full detail.
     for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b), &|b: &mut Built| glass_hill(city, b), &|b: &mut Built| crate::timemachine::build(city, sites.machine, b), &|b: &mut Built| crate::intro::build(city, church, b), &|b: &mut Built| crate::stories::build(city, sites, b)] {
         let mut b = Built::default();
@@ -300,13 +328,30 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     }
 
     // ---- distant city
+    let mut far = 0;
     for c in chunks.map.values_mut() {
         let mut g = Geo::of(Mat::Facade);
-        c.buildings.iter().for_each(|&i| Plan::new(city, blast, i).far(&mut g));
+        c.buildings.iter().for_each(|&i| Plan::new(city, blast, i).far(cover, &mut g));
+        // Bark and leaves are different materials in the same mesh.
+        let mut leaf = Geo::of(Mat::Leaf);
+        g.mat = Mat::Paint;
+        for o in &c.outdoor {
+            match o {
+                Outdoor::Car { p, yaw } => distance::far_car(city, &mut g, *p, *yaw),
+                Outdoor::Growth(t) => t.build(city, &mut g, &mut leaf, false),
+                Outdoor::Lamp { p, state, .. } if *state <= 6.0 => g.bar(up(*p, city.ground(*p)), lamp_top(city, blast, *p, *state), 0.08, Vec3::new(0.12, 0.09, 0.07)),
+                _ => {}
+            }
+        }
+        let k = g.v.len() as u32;
+        g.v.extend(leaf.v);
+        g.idx.extend(leaf.idx.iter().map(|i| i + k));
+        far += g.idx.len() / 3;
         if !g.is_empty() {
             c.far = Some(gfx.add_static([&none, &g, &none, &none], false, true));
         }
     }
+    info!("{far} triangles in the distant city");
 }
 
 /// Street furniture, wrecks, trees and roadside junk.
@@ -442,9 +487,12 @@ fn outdoor(o: &Outdoor, city: &City, blast: &Blast, out: &mut Built) {
             }
         }
         Outdoor::Car { p, yaw } => {
-            let mut r = Rng::new((p.x.to_bits() as u64) << 20 ^ p.y.to_bits() as u64);
-            let kind = *r.pick(&[Auto::Car, Auto::Car, Auto::Car, Auto::Jeep, Auto::Van]);
+            let (mut r, kind) = distance::car(*p);
             vehicle(At { city, p: *p, yaw: *yaw, level: None }, out, &mut r, kind);
+        }
+        Outdoor::Growth(t) => {
+            let [solid, open] = &mut out.geo;
+            t.build(city, solid.m(Mat::Planks), open.m(Mat::Leaf), true);
         }
         Outdoor::Street(t) => streets::build(t, city, out),
         Outdoor::Prop(p, solid) => {
@@ -535,6 +583,10 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
 }
 
 impl Chunks {
+    /// Everything that has grown since.
+    pub fn trees(&self) -> Vec<Growth> {
+        self.map.values().flat_map(|c| &c.outdoor).filter_map(|o| if let Outdoor::Growth(t) = o { Some(*t) } else { None }).collect()
+    }
     pub fn sleepers(&self) -> impl Iterator<Item = &Spawn> {
         self.map.values().flat_map(|i| &i.sleepers)
     }

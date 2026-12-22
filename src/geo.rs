@@ -33,10 +33,14 @@ pub enum Mat {
     /// Bare worn steel.
     Steel,
     Leather,
+    /// Leaves, lit from outside the crown whichever side you see.
+    Leaf,
+    /// Hills and mountains beyond the map.
+    Land,
 }
 impl Mat {
     pub fn two_sided(self) -> bool {
-        matches!(self, Mat::Paint | Mat::Glow | Mat::Facade)
+        matches!(self, Mat::Paint | Mat::Glow | Mat::Facade | Mat::Leaf)
     }
 }
 

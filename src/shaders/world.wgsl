@@ -149,9 +149,15 @@ fn open_sky(world: vec3<f32>, n: vec3<f32>) -> f32 {
     }
     return mix(s / 12.0, 1.0, smoothstep(0.85, 1.0, edge));
 }
+/// Beyond the shadow maps: shadows worked out when the game starts, see distance.rs.
+fn far_shade(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    let uv = (world.xz + n.xz * 1.6 + F.half.xy) / (2.0 * F.half.xy);
+    if any(uv != clamp(uv, vec2(0.0), vec2(1.0))) { return 1.0; }
+    return smoothstep(-0.9, 0.5, world.y - 127.5 * textureSampleLevel(mask, smooth_s, uv, 0.0).a);
+}
 fn shade(world: vec3<f32>, n: vec3<f32>) -> f32 {
     let depth = dot(world - F.eye.xyz, F.ahead.xyz);
-    if depth > F.splits.z { return 1.0; }
+    if depth > F.splits.z { return far_shade(world, n); }
     var c = 0;
     if depth > F.splits.x { c = 1; }
     if depth > F.splits.y { c = 2; }
@@ -165,7 +171,9 @@ fn shade(world: vec3<f32>, n: vec3<f32>) -> f32 {
         if i == 4 && (s == 0.0 || s == 4.0) { s *= 9.0 / 4.0; break; }
         s += textureSampleCompareLevel(shadow_map, shadow_s, uv + at[i] / 2048.0, c, q.z);
     }
-    return mix(s / 9.0, 1.0, smoothstep(F.splits.z * 0.85, F.splits.z, depth));
+    let edge = smoothstep(F.splits.z * 0.85, F.splits.z, depth);
+    if edge == 0.0 { return s / 9.0; }
+    return mix(s / 9.0, far_shade(world, n), edge);
 }
 fn ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, f0: vec3<f32>) -> vec3<f32> {
     let h = normalize(v + l);
@@ -215,7 +223,10 @@ fn light(world: vec3<f32>, flat_n: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, r
 // Fog, the washed-out green-brown grade, and a soft shoulder.
 fn finish(c0: vec3<f32>, world: vec3<f32>) -> vec4<f32> {
     let d = distance(world, F.eye.xyz) * F.air.thick;
-    return grade(mix(F.air.fog, c0, exp(-d * d)));
+    // In dry weather it only thickens so far, and lies low: mountains across the bay rise out of it.
+    let dry = 1.0 - smoothstep(0.0012, 0.0035, F.air.thick);
+    let least = 0.62 * dry * exp(-d * (0.02 + 0.05 * exp(-max(world.y, 0.0) / 250.0)));
+    return grade(mix(F.air.fog, c0, mix(exp(-d * d), 1.0, least)));
 }
 fn grade(c0: vec3<f32>) -> vec4<f32> {
     var c = c0 * vec3(1.02, 1.0, 0.96);
@@ -231,7 +242,7 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
     let bump = (textureSample(nors, tile, i.uv, layer).xyz * 2.0 - 1.0) * vec3(1.7, 1.7, 1.0);
     let fw = fwidth(i.uv);
     var n = normalize(i.nor);
-    if !front && n.y < 0.98 { n = -n; }
+    if !front && n.y < 0.98 && i.mat != 18u { n = -n; }
     let flat_n = n;
     var col = i.col;
     var rough = 0.95;
@@ -249,13 +260,51 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
     } else if i.mat == 8u {
         return finish(i.col, i.world);
     } else if i.mat == 9u { // facade
-        // Half width, half height and middle of the window, for each kind and then for shops.
-        let k = array(vec3(0.24, 0.225, 0.455), vec3(0.365, 0.233, 0.45), vec3(0.47, 0.233, 0.45), vec3(0.154, 0.34, 0.475), vec3(0.45, 0.467, 0.5), vec3(0.42, 0.358, 0.508))[u32(i.uv.y / 32.0)];
-        let q = abs(fract(i.uv) - vec2(0.5, k.z));
-        let e = max(fw, vec2(0.001));
-        let w = clamp((k.xy - q) / e + 0.5, vec2(0.0), vec2(1.0));
-        // Too far off to tell windows apart: use their average.
-        col *= mix(0.95, 0.1, mix(w.x * w.y, 4.0 * k.x * k.y, smoothstep(0.3, 0.9, max(fw.x, fw.y))));
+        let w = i.world;
+        let kind = u32(i.uv.y / 32.0);
+        let px = length(max(abs(dpdx(w)), abs(dpdy(w)))); // metres to a pixel
+        if kind > 5u && n.y > 0.2 {
+            // Thirty years of weather, in patches as large as a room and as a sheet.
+            col *= 0.72 + 0.56 * blobs(w.xz * 0.45 + 9.0);
+            if kind == 6u {
+                // Iron sheets, ribbed down the slope. Some have rusted, and a few have blown away.
+                let down = normalize(n.xz + vec2(1e-4, 0.0));
+                let q = vec2(dot(w.xz, vec2(-down.y, down.x)), dot(w.xz, down));
+                let sheet = hash2(floor(q / vec2(0.95, 2.4)));
+                col *= 0.86 + 0.28 * sheet.x;
+                col = mix(col, vec3(0.15, 0.062, 0.028), 0.6 * smoothstep(0.6, 0.85, blobs(q * vec2(0.9, 0.3) + 40.0) * 0.75 + sheet.y * 0.3));
+                col *= select(1.0, 0.3, sheet.y > 0.975);
+                col *= 1.0 + 0.3 * sin(q.x * 25.0) * (1.0 - smoothstep(0.03, 0.1, px));
+            } else {
+                // Tar and gravel: seams, puddle stains and moss.
+                let seam = abs(fract(w.x * 0.45 + w.z * 0.2) - 0.5);
+                col *= 1.0 - 0.35 * (1.0 - smoothstep(0.02, 0.05 + px * 0.4, seam)) * (1.0 - smoothstep(0.1, 0.5, px));
+                col = mix(col, vec3(0.085, 0.092, 0.045), 0.7 * smoothstep(0.55, 0.75, blobs(w.xz * 0.23 + 70.0)));
+                col = mix(col, vec3(0.3, 0.29, 0.26), 0.45 * smoothstep(0.6, 0.8, blobs(w.xz * 0.6 + 20.0)));
+            }
+        } else {
+            // Half width, half height and middle of the window, for each kind and then for shops.
+            let k = array(vec3(0.24, 0.225, 0.455), vec3(0.365, 0.233, 0.45), vec3(0.47, 0.233, 0.45), vec3(0.154, 0.34, 0.475), vec3(0.45, 0.467, 0.5), vec3(0.42, 0.358, 0.508))[min(kind, 5u)];
+            let q = abs(fract(i.uv) - vec2(0.5, k.z));
+            let e = max(fw, vec2(0.001));
+            let blend = smoothstep(0.3, 0.9, max(fw.x, fw.y));
+            let r = clamp((k.xy - q) / e + 0.5, vec2(0.0), vec2(1.0));
+            let f = clamp((k.xy + vec2(0.03, 0.022) - q) / e + 0.5, vec2(0.0), vec2(1.0));
+            // Too far off to tell windows apart: use their average.
+            let hole = mix(r.x * r.y, 4.0 * k.x * k.y, blend);
+            let frame = max(f.x * f.y - r.x * r.y, 0.0) * (1.0 - blend);
+            // Streaks below the eaves and the sills, damp from the ground up, and paint gone in patches.
+            let along = dot(w.xz, normalize(vec2(-n.z, n.x) + vec2(1e-4, 0.0)));
+            let streak = blobs(vec2(along * 1.7, w.y * 0.16)) * 0.6 + blobs(vec2(along * 5.0, w.y * 0.3 + 30.0)) * 0.4;
+            col *= 0.95 * (0.62 + 0.62 * streak);
+            col = mix(col, col * vec3(0.55, 0.52, 0.47) + 0.025, 0.7 * smoothstep(0.52, 0.72, blobs(vec2(along * 0.5 + 11.0, w.y * 0.45)) * 0.7 + streak * 0.3));
+            // Dark rooms, a curtain, or boards. Each window has its own.
+            let own = hash2(floor(i.uv) + n.xz * 17.0 + floor(w.xz / 40.0) * 3.0);
+            var room = vec3(0.012 + 0.03 * own.y);
+            if own.x < 0.13 { room = vec3(0.13, 0.095, 0.06); }
+            if own.x > 0.88 { room = vec3(0.17, 0.16, 0.135); }
+            col = mix(mix(col, i.col * 0.4 + vec3(0.14), frame * 0.75), mix(room, vec3(0.04), blend), hole);
+        }
     } else if i.mat == 10u { // water
         let q = i.world.xz;
         n = normalize(vec3(blobs(q * 0.8) - 0.5, 18.0, blobs(q * 0.8 + 40.0) - 0.5) + vec3(blobs(q * 3.1) - 0.5, 0.0, blobs(q * 3.1 + 70.0) - 0.5) * 0.6);
@@ -289,6 +338,19 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
         col *= 0.65 + 0.6 * cloud(p * 18.0);
         rough = 0.65;
         n = dent(n, p, next);
+    } else if i.mat == 19u { // hills and mountains
+        let q = i.world.xz;
+        // Gullies run down the slope.
+        let down = normalize(n.xz + vec2(1e-4, 0.0));
+        let across = dot(q, vec2(-down.y, down.x));
+        let steep = 1.0 - smoothstep(0.8, 0.95, n.y + 0.12 * (blobs(q / 210.0) - 0.5));
+        let gully = blobs(vec2(across / 130.0, dot(q, down) / 700.0)) * 0.6 + blobs(vec2(across / 45.0, dot(q, down) / 300.0) + 9.0) * 0.4;
+        let ledge = 0.65 + 0.7 * smoothstep(0.35, 0.65, blobs(vec2(i.world.y / 26.0, across / 900.0)));
+        col = mix(mix(vec3(0.085, 0.075, 0.04), vec3(0.078, 0.06, 0.044), blobs(q / 420.0)) * (0.7 + 0.6 * blobs(q / 23.0)), vec3(0.085, 0.072, 0.066) * ledge, steep);
+        col *= mix(1.0, 0.55 + 0.9 * gully, smoothstep(0.02, 0.15, 1.0 - n.y));
+        let snow = smoothstep(620.0, 800.0, i.world.y + 260.0 * (0.5 - gully)) * (1.0 - 0.75 * steep);
+        col = mix(col, vec3(0.6, 0.63, 0.67), max(snow, F.air.white * 0.8));
+        return finish(light(i.world, n, n, col, 0.95, 0.0, 1.0, 1.0), i.world);
     }
     let open = open_sky(i.world, flat_n);
     if i.mat < 7u {

@@ -91,7 +91,7 @@ pub enum Folk {
 }
 use Spot::*;
 impl Spot {
-    fn radius(self) -> f32 {
+    pub fn radius(self) -> f32 {
         match self {
             Hamlet | Stockade => 11.0,
             Roost | Loft | Row => 5.0,

@@ -563,6 +563,7 @@ mod tests {
         let (city, blast, mut cover) = crate::world::make();
         let all = details::plan(&city, &blast, &cover, &|_| false);
         cover.kept = details::kept(&all);
+        cover.lived = crate::distance::lived_in(&all);
         let (mut people, mut met, mut count) = (0, 0, std::collections::BTreeMap::new());
         for s in all.iter().filter(|s| s.half > 0) {
             *count.entry(format!("{:?} {:?}", s.scene, s.folk)).or_insert(0) += 1;

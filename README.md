@@ -56,7 +56,8 @@ Also draugar, foxes and sentry robots. In some houses draugar, mutated spiders o
 2. `src/blast.rs` runs when the game starts: overpressure from a surface burst, reduced where hills or buildings are in the way,
    compared with the strength of each building's material; then fires that spread downwind, a crater and a fallout plume.
 3. `src/buildings.rs` turns each building and its damage into walls, floors, stairs, rubble, furniture and loot. Every
-   building can be entered. Far ones are drawn simplified, and detail streams in around you.
+   building can be entered. What the blast left is then checked for support, storey by storey: slabs with no wall in reach, roofs
+   without both their walls and walls with nothing to brace them come down too, and add to the rubble. Far ones are drawn simplified, and detail streams in around you.
    Some 290 of them have colours, windows, dormers and shop fronts noted by eye from Street View (`tools/looks.txt`, put into
    the city by `tools/looks.py`); the rest get likely ones.
 
@@ -78,7 +79,7 @@ Also draugar, foxes and sentry robots. In some houses draugar, mutated spiders o
 
 `tools/fetch_assets.py` rebuilds the textures. None of the tools are needed to play.
 
-`cargo test` checks the blast curve, that doors and stairs are walkable, that no hill comes up
+`cargo test` checks the blast curve, that doors and stairs are walkable, that every piece of slab in a ruin has a wall under it, that no hill comes up
 through a floor, that scenes are dense, clear of walls and cheap enough to draw, that nearly everyone in the settlements can be reached on foot, that computers and sleepers are where they should be, that the bus in the opening can be walked through, and crafting, and that every model can be built. `src/testdrive.rs` plays the game
 from a script in `RVK_TEST`.
 

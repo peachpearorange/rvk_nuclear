@@ -110,6 +110,12 @@ pub struct Plan<'a> {
     pub y0: f32,
     pub full: f32,
     edges: Vec<Edge>,
+    /// First cell and size of the grid the next two are on.
+    grid: [i32; 4],
+    /// Which slabs stay up, level after level from the first floor to the roof. Empty when nothing has fallen.
+    floors: Vec<bool>,
+    /// How much of what was over each cell came down only because nothing held it up.
+    shed: Vec<f32>,
     // local frame along the longest wall
     pub o: Vec2,
     pub u: Vec2,
@@ -175,6 +181,9 @@ impl<'a> Plan<'a> {
             y0: b.base + 0.12,
             full: b.levels as f32 * STOREY,
             edges: vec![],
+            grid: [0; 4],
+            floors: vec![],
+            shed: vec![],
             o: b.centre,
             u,
             w,
@@ -223,7 +232,188 @@ impl<'a> Plan<'a> {
         for (k, e) in plan.edges.iter_mut().enumerate() {
             (e.ina, e.inb) = (corner(outs[(k + n - 1) % n], e.out), corner(e.out, outs[(k + 1) % n]));
         }
+        plan.settle();
         plan
+    }
+    /// Take away what nothing would hold up, until what is left could stand for thirty years.
+    fn settle(&mut self) {
+        let levels = self.b.levels as i32;
+        let (i0, i1, j0, j1) = self.range(CELL);
+        let (w, h) = (i1 - i0, j1 - j0);
+        let cells: Vec<(i32, i32)> = (j0..j1).flat_map(|j| (i0..i1).map(move |i| (i, j))).collect();
+        let left: Vec<f32> = cells.iter().map(|c| self.standing(self.cell_mid(c.0, c.1, CELL)) * self.full).collect();
+        let mut floors: Vec<bool> = (1..=levels).flat_map(|s| left.iter().map(move |l| *l >= s as f32 * STOREY - if s == levels { 0.2 } else { 0.7 })).collect();
+        if floors.iter().all(|f| *f) && self.edges.iter().flat_map(|e| &e.tops).all(|t| *t >= self.full) {
+            return;
+        }
+        let size = cells.len();
+        let index = |(i, j): (i32, i32)| (i >= i0 && i < i1 && j >= j0 && j < j1).then(|| ((j - j0) * w + i - i0) as usize);
+        let mut within: Vec<bool> = cells.iter().map(|c| inside(&self.b.poly, self.cell_mid(c.0, c.1, CELL))).collect();
+        // Which cells rest on which panels, in order round the house.
+        let mut rests: Vec<(usize, usize, Vec<(usize, f32)>)> = vec![];
+        for (ei, e) in self.edges.iter().enumerate() {
+            for i in 0..e.n {
+                let (a, b) = (e.at(i) - e.out * 0.08, e.at(i + 1) - e.out * 0.08);
+                let on: Vec<(usize, f32)> = (0..=8).map(|k| k as f32 / 8.0).filter_map(|x| index(self.cell_at(a.lerp(b, x))).map(|c| (c, x))).collect();
+                on.iter().for_each(|c| within[c.0] = true);
+                rests.push((ei, i, on));
+            }
+        }
+        // Slivers of a cell that neither found: they rest on the nearest panel.
+        for x in 0..size {
+            let q = if within[x] { vec![] } else { self.cell_poly(cells[x].0, cells[x].1, None, CELL) };
+            if q.len() < 3 {
+                continue;
+            }
+            within[x] = true;
+            let m = q.iter().sum::<Vec2>() / q.len() as f32;
+            let line = |r: &(usize, usize, Vec<(usize, f32)>)| (self.edges[r.0].at(r.1), self.edges[r.0].at(r.1 + 1));
+            let near = rests.iter_mut().min_by(|a, b| {
+                let far = |r| { let (p, q) = line(r); edge(&[p, q], m) };
+                far(a).total_cmp(&far(b))
+            });
+            if let Some(r) = near {
+                let (p, q) = line(r);
+                r.2.push((x, ((m - p).dot(q - p) / p.distance_squared(q)).clamp(0.0, 1.0)));
+            }
+        }
+        // Rafters lean on each other, from wall to wall over the ridge: a band of roof is there or it is not.
+        let mut bands: Vec<Vec<usize>> = vec![];
+        if self.gable {
+            for i in i0..i1 {
+                let row: Vec<usize> = (j0..j1).filter_map(|j| index((i, j))).collect();
+                bands.extend(row.split(|x| !within[*x]).filter(|b| !b.is_empty()).map(|b| b.to_vec()));
+            }
+            let roof = &mut floors[(levels - 1) as usize * size..];
+            for b in &bands {
+                let stays = b.iter().filter(|x| roof[**x]).count() * 10 >= b.len() * 6;
+                b.iter().for_each(|x| roof[*x] = stays);
+            }
+        }
+        let before = floors.clone();
+        // The walls between rooms carry too: the two cells on either side, and the storey.
+        let stairs = self.stairs();
+        let mut inner: Vec<(i32, usize, usize)> = vec![];
+        for p in self.rooms(stairs) {
+            for t in (p.lo..p.hi).filter(|t| !p.by_stairs(*t, stairs)) {
+                if let (Some(a), Some(b)) = (index(p.side(t, 0)), index(p.side(t, 1))) && [a, b].iter().all(|x| self.whole(cells[*x].0, cells[*x].1)) {
+                    let m = (self.cell_mid(cells[a].0, cells[a].1, CELL) + self.cell_mid(cells[b].0, cells[b].1, CELL)) / 2.0;
+                    if self.hugs(m, if p.vert { self.w } else { self.u }) {
+                        continue;
+                    }
+                    inner.extend((0..levels).filter(|s| !self.missing(&p, *s, t) && (*s > 0 || self.mound(m) <= 0.3)).map(|s| (s, a, b)));
+                }
+            }
+        }
+        // A wall can only rise so fast from a gap; taller buildings have more of a frame to hold it.
+        let steep = (1.2 + 0.3 * levels as f32).min(4.0);
+        let mut tops: Vec<f32> = self.edges.iter().flat_map(|e| e.tops.iter().copied()).collect();
+        let mids: Vec<Vec2> = rests.iter().map(|r| self.edges[r.0].at(r.1).lerp(self.edges[r.0].at(r.1 + 1), 0.5)).collect();
+        let n = tops.len();
+        for _ in 0..12 {
+            let was = (tops.clone(), floors.clone());
+            for k in 0..n * 2 {
+                for (a, b) in [(k % n, (k + 1) % n), ((n * 2 - k) % n, (n * 2 - k - 1) % n)] {
+                    tops[b] = tops[b].min(tops[a] + steep * mids[a].distance(mids[b]));
+                }
+            }
+            // Where along its broken edge each cell finds the wall, and how high.
+            let mut t = tops.iter();
+            self.edges.iter_mut().flat_map(|e| &mut e.tops).for_each(|top| *top = *t.next().unwrap());
+            let reach: Vec<(usize, f32)> = rests.iter().flat_map(|(ei, i, on)| {
+                let crest = self.crest(*ei, *i);
+                on.iter().map(|&(c, x)| (c, level(&crest, x))).collect::<Vec<_>>()
+            }).collect();
+            for s in 1..=levels {
+                let (below, here) = floors.split_at_mut((s - 1) as usize * size);
+                let here = &mut here[..size];
+                let under = |c: usize| s == 1 || below[(s - 2) as usize * size + c];
+                let mut held = vec![false; size];
+                reach.iter().filter(|r| r.1 >= s as f32 * STOREY - 0.35).for_each(|r| held[r.0] = true);
+                let outer = held.clone();
+                inner.iter().filter(|(l, a, b)| *l == s - 1 && under(*a) && under(*b)).for_each(|(_, a, b)| (held[*a], held[*b]) = (true, true));
+                if s == levels && self.gable {
+                    bands.iter().filter(|b| !(held[b[0]] && held[b[b.len() - 1]])).flatten().for_each(|x| here[*x] = false);
+                    continue;
+                }
+                loop {
+                    // How far it is to something that carries, this way; only over slab that is still there.
+                    let far = |c: (i32, i32), d: (i32, i32)| (0..40).map(|k| (k, index((c.0 + d.0 * k, c.1 + d.1 * k)))).take_while(|(_, x)| x.is_some_and(|x| within[x] && here[x])).find(|(_, x)| held[x.unwrap()]).map(|(k, _)| k);
+                    let fall: Vec<usize> = (0..size).filter(|&x| within[x] && here[x]).filter(|&x| {
+                        let c = cells[x];
+                        ![((1, 0), w <= h), ((0, 1), h <= w)].iter().any(|&(d, short)| match (far(c, d), far(c, (-d.0, -d.1))) {
+                            (Some(a), Some(b)) => a.min(b) <= 1 || a + b <= 5 || short && [(a, d), (b, (-d.0, -d.1))].iter().all(|(n, d)| index((c.0 + d.0 * n, c.1 + d.1 * n)).is_some_and(|x| outer[x])),
+                            (Some(a), None) | (None, Some(a)) => a <= 1,
+                            _ => false,
+                        })
+                    }).collect();
+                    if fall.is_empty() {
+                        break;
+                    }
+                    fall.iter().for_each(|x| here[*x] = false);
+                }
+                // A small patch on nothing but a wall between rooms would tip over.
+                let mut seen = vec![false; size];
+                for first in 0..size {
+                    if seen[first] || !within[first] || !here[first] {
+                        continue;
+                    }
+                    let mut patch = vec![first];
+                    seen[first] = true;
+                    let mut k = 0;
+                    while k < patch.len() {
+                        let c = cells[patch[k]];
+                        for n in [(1, 0), (0, 1), (-1, 0), (0, -1)].iter().filter_map(|d| index((c.0 + d.0, c.1 + d.1))) {
+                            if !seen[n] && within[n] && here[n] {
+                                seen[n] = true;
+                                patch.push(n);
+                            }
+                        }
+                        k += 1;
+                    }
+                    if patch.len() < 12 && !patch.iter().any(|x| outer[*x]) {
+                        patch.iter().for_each(|x| here[*x] = false);
+                    }
+                }
+            }
+            // With no floor to brace it, a wall keeps a storey and a half at most.
+            for (k, (_, _, on)) in rests.iter().enumerate() {
+                let brace = (1..=levels).rev().find(|s| on.iter().any(|c| floors[(s - 1) as usize * size + c.0])).unwrap_or(0);
+                tops[k] = tops[k].min((brace as f32 + 1.5) * STOREY);
+            }
+            if was == (tops.clone(), floors.clone()) {
+                break;
+            }
+        }
+        self.shed = (0..size).map(|c| (0..levels as usize).filter(|s| before[s * size + c] && !floors[s * size + c]).count() as f32 / levels as f32).collect();
+        self.floors = floors;
+        self.grid = [i0, j0, w, h];
+    }
+    /// The top of a wall panel, from one end (0) to the other (1), above the ground floor. It meets those beside it.
+    fn crest(&self, ei: usize, i: usize) -> Vec<(f32, f32)> {
+        let (e, full) = (&self.edges[ei], self.full);
+        let top = e.tops[i];
+        if top >= full {
+            return vec![(0.0, full), (1.0, full)];
+        }
+        let end = |ei: usize, i: usize| {
+            let e = &self.edges[ei];
+            let before = &self.edges[(ei + self.edges.len() - 1) % self.edges.len()];
+            let (a, b) = (if i > 0 { e.tops[i - 1] } else { *before.tops.last().unwrap() }, e.tops[i]);
+            if a.max(b) >= full {
+                return full + self.roof(e.at(i));
+            }
+            let m = (a + b) / 2.0;
+            m + (Rng::new(self.seed * 733 + ei as u64 * 211 + i as u64).f() - 0.5) * m.min(1.0)
+        };
+        let (l, r) = (end(ei, i), if i + 1 < e.n { end(ei, i + 1) } else { end((ei + 1) % self.edges.len(), 0) });
+        let mut q = Rng::new(self.seed * 739 + ei as u64 * 223 + i as u64);
+        let mut between = |x: f32, a: f32, b: f32| {
+            let m = (a + b) / 2.0;
+            (x + q.range(-0.1, 0.1), (m + q.range(-0.4, 0.4) * m.min(1.0) + (a - b).abs() * q.range(-0.25, 0.25)).max(0.0))
+        };
+        let (p, s) = (between(0.24, l, top), between(0.76, top, r));
+        vec![(0.0, l), p, (0.5, top), s, (1.0, r)]
     }
     /// Fraction of the building's height still standing at p.
     fn standing(&self, p: Vec2) -> f32 {
@@ -275,15 +465,16 @@ impl<'a> Plan<'a> {
         let blank = [Vec2::splat(0.03); 4];
         // The shader draws a different window every 32 storeys.
         let style = |kind: f32, n: f32, s: f32| [Vec2::new(0.0, s + kind * 32.0), Vec2::new(n, s + kind * 32.0), Vec2::new(n, kind * 32.0), Vec2::new(0.0, kind * 32.0)];
-        for e in &self.edges {
+        for (ei, e) in self.edges.iter().enumerate() {
             let mut i = 0;
             while i < e.n {
                 let mut k = i + 1;
-                while k < e.n && (e.tops[k] - e.tops[i]).abs() < 0.3 {
+                while k < e.n && e.tops[i] >= self.full && e.tops[k] >= self.full {
                     k += 1;
                 }
                 let (a, b, top) = (e.at(i), e.at(k), e.tops[i]);
-                let s = (top / STOREY).floor();
+                let crest = self.crest(ei, i);
+                let s = (crest.iter().fold(f32::MAX, |t, c| c.1.min(t)) / STOREY).floor();
                 let wide = e.a.distance(e.b) / e.n as f32 > 1.7;
                 let n = (k - i) as f32;
                 let (low, high) = if wide { (style(if self.shop { 5.0 } else { self.win as u32 as f32 }, n, 1.0), style(self.win as u32 as f32, n, s - 1.0)) } else { (blank, blank) };
@@ -295,7 +486,10 @@ impl<'a> Plan<'a> {
                 face(g, self.b.low - y0 - 0.6, 0.0, blank, self.foot() * 0.64);
                 face(g, 0.0, s.min(1.0) * STOREY, low, self.base * 0.64);
                 face(g, STOREY, s * STOREY, high, c);
-                face(g, s * STOREY, top, blank, c);
+                for w in crest.windows(2).filter(|_| top < self.full) {
+                    let (p, q, y) = (a.lerp(b, w[0].0), a.lerp(b, w[1].0), y0 + s * STOREY);
+                    g.quad([up(p, y), up(q, y), up(q, y0 + w[1].1), up(p, y0 + w[0].1)], blank, c);
+                }
                 if self.gable && top >= self.full {
                     self.gable_end(g, a, b, c, true);
                 }
@@ -304,7 +498,7 @@ impl<'a> Plan<'a> {
         }
         let rc = if self.gable { self.roof_tint * 0.64 } else { Vec3::splat(0.2) };
         self.dormers(|kind, p| g.fan(p, &[Vec2::splat(0.03); 5][..p.len()], [c, rc, c * 0.1][kind]));
-        let size = if self.d.amount < 0.3 { 1000.0 } else { CELL * 2.0 };
+        let size = if self.floors.is_empty() { 1000.0 } else { CELL * 2.0 };
         let (i0, i1, j0, j1) = if size > 100.0 { (-1, 1, -1, 1) } else { self.range(size) };
         let top = y0 + self.full;
         for i in i0..i1 {
@@ -313,12 +507,13 @@ impl<'a> Plan<'a> {
                 if q.len() < 3 {
                     continue;
                 }
-                let s = if size > 100.0 { 1.0 } else { self.standing(self.cell_mid(i, j, size)) };
-                if s > 0.93 {
+                let levels = self.b.levels as i32;
+                let most = |s: &i32| [(0, 0), (1, 0), (0, 1), (1, 1)].iter().filter(|(a, b)| self.has(*s, i * 2 + a, j * 2 + b)).count() > 1;
+                let s = if size > 100.0 { levels } else { (1..=levels).rev().find(most).unwrap_or(0) };
+                if s == levels {
                     far_poly(g, &q, |p| top + self.roof(p), rc);
-                } else if s * self.full > STOREY {
-                    let y = y0 + (s * self.full / STOREY).floor() * STOREY;
-                    far_poly(g, &q, |_| y, Vec3::splat(0.12));
+                } else if s > 0 {
+                    far_poly(g, &q, |_| y0 + s as f32 * STOREY, Vec3::splat(0.12));
                 } else {
                     let y = y0 + self.mound(self.cell_mid(i, j, size));
                     far_poly(g, &q, |_| y, Vec3::splat(0.13));
@@ -347,7 +542,7 @@ impl<'a> Plan<'a> {
             for i in 0..n {
                 let x = self.lo.x + long * (i as f32 + 0.5) / n as f32;
                 let at = |dx: f32, d: f32| self.world(Vec2::new(x + dx * side, self.mid_w() + side * (half - d)));
-                if ![at(-w, 0.2), at(w, 0.2), at(0.0, half * 0.8)].iter().all(|p| inside(&self.b.poly, *p) && self.standing(*p) > 0.98) {
+                if ![at(-w, 0.2), at(w, 0.2), at(0.0, half * 0.8)].iter().all(|p| inside(&self.b.poly, *p) && self.standing(*p) > 0.98 && { let c = self.cell_at(*p); (-1..2).all(|k| self.has(self.b.levels as i32, c.0 + k, c.1)) }) {
                     continue;
                 }
                 let p = |dx: f32, d: f32, y: f32| up(at(dx, d), self.y0 + self.full + y);
@@ -381,7 +576,12 @@ impl<'a> Plan<'a> {
 
     /// Rubble depth on the ground floor.
     pub fn mound(&self, p: Vec2) -> f32 {
-        let lost = (1.15 - self.standing(p) * 1.7).clamp(0.0, 1.0);
+        let mut lost = (1.15 - self.standing(p) * 1.7).clamp(0.0, 1.0);
+        if !self.shed.is_empty() {
+            let c = self.cell_at(p - (self.u + self.w) * CELL / 2.0);
+            let f = [(0, 0), (1, 0), (0, 1), (1, 1)].iter().filter_map(|(a, b)| self.slot(c.0 + a, c.1 + b)).map(|k| self.shed[k]).sum::<f32>() / 4.0;
+            lost = lost.max(f);
+        }
         lost * (0.55 * self.b.levels as f32 + 0.4).min(3.2) * (0.35 + 1.1 * noise(p / 2.6, self.seed + 1)) * (edge(&self.b.poly, p) / 2.4).clamp(0.06, 1.0)
     }
 
@@ -405,10 +605,63 @@ impl<'a> Plan<'a> {
         None
     }
     /// Is there a floor here at this level? (level 0 = ground, `levels` = roof)
-    /// A slab needs neighbours to hang on to, or it would float.
     pub fn has(&self, s: i32, i: i32, j: i32) -> bool {
-        let intact = |i: i32, j: i32| s == 0 || self.standing(self.cell_mid(i, j, CELL)) * self.full >= s as f32 * STOREY - if s == self.b.levels as i32 { 0.2 } else { 0.7 };
-        intact(i, j) && (s == 0 || [(0, -1), (1, 0), (0, 1), (-1, 0)].iter().filter(|(a, b)| intact(i + a, j + b)).count() > 2)
+        s == 0 || s <= self.b.levels as i32 && (self.floors.is_empty() || self.slot(i, j).is_some_and(|k| self.floors[(s - 1) as usize * (self.grid[2] * self.grid[3]) as usize + k]))
+    }
+    fn slot(&self, i: i32, j: i32) -> Option<usize> {
+        let [i0, j0, w, h] = self.grid;
+        (i >= i0 && i < i0 + w && j >= j0 && j < j0 + h).then(|| ((j - j0) * w + i - i0) as usize)
+    }
+    /// Where the corner at the start of a cell has gone, if the slab is broken there.
+    fn brink(&self, s: i32, i: i32, j: i32, stairs: Option<(i32, i32)>) -> Option<Vec2> {
+        if self.floors.is_empty() {
+            return None;
+        }
+        let round = [(i - 1, j - 1), (i, j - 1), (i, j), (i - 1, j)];
+        let up = round.map(|c| self.has(s, c.0, c.1));
+        let n = up.iter().filter(|u| **u).count();
+        let p = self.corners(i, j)[0];
+        let roof = s == self.b.levels as i32;
+        if n == 0 || n == 4 || !roof && stairs.is_some_and(|(a, b)| round.iter().any(|c| c.1 == b && (c.0 == a || c.0 == a + 1))) || !inside(&self.b.poly, p) || edge(&self.b.poly, p) < 0.3 {
+            return None;
+        }
+        let mut r = Rng::new(self.seed * 397 + (s * 1_000_003 + i * 1009 + j + 5_000_000) as u64);
+        let odd = |what: bool| round[up.iter().position(|u| *u == what).unwrap()];
+        let to = |c: (i32, i32), k: f32| p.lerp(self.cell_mid(c.0, c.1, CELL), k);
+        let mut q = match n {
+            1 => to(odd(true), r.range(0.25, 0.7)),
+            3 => to(odd(false), r.range(0.1, 0.55)),
+            _ => p + self.u * r.range(-0.42, 0.42) + self.w * r.range(-0.42, 0.42),
+        };
+        if roof && self.gable && j == 0 {
+            q -= self.w * (q - p).dot(self.w);
+        }
+        Some(q)
+    }
+    /// The outline of a slab, and which sides of it are free: the one from each point to the next.
+    fn outline(&self, s: i32, i: i32, j: i32, q: &[Vec2], stairs: Option<(i32, i32)>) -> Vec<(Vec2, bool)> {
+        let k = self.corners(i, j);
+        let gone = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|c| self.brink(s, c.0, c.1, stairs));
+        let to = |p: Vec2| k.iter().position(|c| c.distance_squared(p) < 4e-4).and_then(|n| gone[n]).unwrap_or(p);
+        let roof = s == self.b.levels as i32;
+        let mut r = Rng::new(self.seed * 401 + (s * 1_000_003 + i * 1009 + j + 5_000_000) as u64);
+        let mut line = vec![];
+        for (n, &a) in q.iter().enumerate() {
+            let b = q[(n + 1) % q.len()];
+            let side = [(0, -1), (1, 0), (0, 1), (-1, 0)].into_iter().enumerate().find(|(n, _)| {
+                let (c, d) = (k[*n], (k[(n + 1) % 4] - k[*n]).perp() / CELL);
+                (a - c).dot(d).abs() < 0.01 && (b - c).dot(d).abs() < 0.01
+            }).map(|x| x.1);
+            let m = a.lerp(b, 0.5);
+            let shaft = side.is_some_and(|d| !roof && stairs.is_some_and(|(x, y)| j + d.1 == y && (i + d.0 == x || i + d.0 == x + 1)));
+            let broken = !shaft && side.is_some_and(|d| !self.has(s, i + d.0, j + d.1) && inside(&self.b.poly, m + (self.u * d.0 as f32 + self.w * d.1 as f32) * 0.1));
+            line.push((to(a), broken || shaft));
+            if let Some(d) = side && broken && a.distance(b) > 0.8 {
+                let off = if roof && self.gable && (j == 0 && d.1 < 0 || j == -1 && d.1 > 0) { 0.0 } else { r.range(-0.35, 0.3) };
+                line.push((to(a).lerp(to(b), r.range(0.3, 0.7)) + (self.u * d.0 as f32 + self.w * d.1 as f32) * off, true));
+            }
+        }
+        line
     }
     /// The cell a place is in.
     pub fn cell_at(&self, p: Vec2) -> (i32, i32) {
@@ -416,7 +669,7 @@ impl<'a> Plan<'a> {
     }
     /// Every wall panel: its ends, the way it faces and how high it still stands.
     pub fn panels(&self) -> impl Iterator<Item = (Vec2, Vec2, Vec2, f32)> {
-        self.edges.iter().flat_map(|e| (0..e.n).map(move |i| (e.at(i), e.at(i + 1), e.out, e.tops[i])))
+        self.edges.iter().enumerate().flat_map(move |(ei, e)| (0..e.n).map(move |i| (e.at(i), e.at(i + 1), e.out, self.crest(ei, i).iter().fold(0.0, |t, c| c.1.max(t)))))
     }
 
     /// Middle of each door and the way it faces.
@@ -476,9 +729,11 @@ impl<'a> Plan<'a> {
                 let (ia, ib) = (if i == 0 { e.ina } else { inn }, if i + 1 == e.n { e.inb } else { inn });
                 let w = a.distance(b);
                 let top = e.tops[i];
+                let crest = self.crest(ei, i);
+                let (least, most) = crest.iter().fold((f32::MAX, 0.0f32), |(a, b), c| (a.min(c.1), b.max(c.1)));
                 let door = open.contains(&(ei, i));
                 // foundation
-                self.wall(out, Mat::Plaster, a, b, [ia, ib], self.b.low - 0.6 - y0, 0.0, self.foot(), inner, grey);
+                self.wall(out, Mat::Plaster, a, b, [ia, ib], self.b.low - 0.6 - y0, 0.0, self.foot(), inner, grey, true);
                 // Down a slope there is a cellar, with windows of its own.
                 let m = a.lerp(b, 0.5);
                 let tall = -(city.ground(m + e.out * 0.4) - y0) - 0.35;
@@ -494,9 +749,13 @@ impl<'a> Plan<'a> {
                     g.bar(c - Vec3::Y * tall, c + Vec3::Y * tall, 0.025, col);
                 }
                 let mut s = 0;
-                while (s as f32) * STOREY < top - 0.05 {
+                while s < levels && (s as f32) * STOREY < most - 0.05 {
                     let y = s as f32 * STOREY;
-                    let h = (top - y).min(STOREY);
+                    // Broken off in this storey, or whole?
+                    let torn = least < y + STOREY - 0.01;
+                    let h = (least - y).clamp(0.0, STOREY);
+                    // Seen from above? Not with more wall on it.
+                    let open_top = least < y + STOREY + 0.05;
                     let k = Rng::new(self.seed * 911 + ei as u64 * 131 + i as u64 * 17 + s as u64).f();
                     let (skin, tint) = if s == 0 { (self.base_skin, self.base) } else { (self.skin, self.tint) };
                     let open = |far: f32| city.building_at(a.lerp(b, 0.5) + e.out * far).is_none();
@@ -519,11 +778,18 @@ impl<'a> Plan<'a> {
                     };
                     // Blown out: the opening swallows the whole panel.
                     let gone = self.d.amount > 0.35 && k > 1.0 - (self.d.amount - 0.3) * 0.35 && !door;
-                    if gone && h >= STOREY {
-                        self.wall(out, skin, a, b, [ia, ib], y, y + 0.5 + k * 0.3, tint, inner, grey);
-                    } else if ww == 0.0 || h < head + 0.1 {
+                    if torn {
+                        let hole = (ww > 0.0).then_some([0.5 - ww / w / 2.0, 0.5 + ww / w / 2.0, sill, head]);
+                        self.torn(out, skin, [a, b], [ia, ib], s, &crest, hole, [tint, inner, grey]);
+                    }
+                    if torn && ww > 0.0 {
+                    } else if gone {
+                        self.blown(out, skin, [a, b], [ia, ib], y, self.seed * 947 + ei as u64 * 131 + i as u64 * 17 + s as u64, [tint, inner, grey]);
+                    } else if ww == 0.0 {
                         if !(door && s == 0) {
-                            self.wall(out, skin, a, b, [ia, ib], y, y + h, tint, inner, grey);
+                            if !torn {
+                                self.wall(out, skin, a, b, [ia, ib], y, y + h, tint, inner, grey, open_top);
+                            }
                             if w > 1.6 && h > 1.4 {
                                 let (u, n) = (up((b - a) / w, 0.0), up(e.out, 0.0));
                                 let mut q = Rng::new(self.seed * 77 + ei as u64 * 131 + i as u64 * 7 + s as u64);
@@ -540,12 +806,12 @@ impl<'a> Plan<'a> {
                     } else {
                         let (p, q) = (a.lerp(b, 0.5 - ww / w / 2.0), a.lerp(b, 0.5 + ww / w / 2.0));
                         let q2 = q;
-                        self.wall(out, skin, a, p, [ia, inn], y, y + h, tint, inner, grey);
-                        self.wall(out, skin, q, b, [inn, ib], y, y + h, tint, inner, grey);
+                        self.wall(out, skin, a, p, [ia, inn], y, y + h, tint, inner, grey, open_top);
+                        self.wall(out, skin, q, b, [inn, ib], y, y + h, tint, inner, grey, open_top);
                         if sill > 0.0 {
-                            self.between(out, skin, p, q, [inn; 2], y, y + sill, tint, inner, grey);
+                            self.between(out, skin, p, q, [inn; 2], y, y + sill, tint, inner, grey, true);
                         }
-                        self.between(out, skin, p, q, [inn; 2], y + head, y + h, tint, inner, grey);
+                        self.between(out, skin, p, q, [inn; 2], y + head, y + h, tint, inner, grey, open_top);
                         // cracks run from the corners of openings; higher up they are too thin to see
                         if s < 5 && skin == Mat::Plaster && h >= STOREY {
                             let mut q = Rng::new(self.seed * 79 + ei as u64 * 137 + i as u64 * 11 + s as u64);
@@ -616,7 +882,7 @@ impl<'a> Plan<'a> {
                                 slat(x * wide, y * tall, (hx * wide).max(0.028), (hy * tall).max(0.028), 0.12, 0.025);
                             }
                         }
-                        if self.balconies && s > 0 && !gone && h >= STOREY && (0.45..0.9).contains(&k) && self.d.amount < 0.6 && open(2.5) {
+                        if self.balconies && s > 0 && !gone && h >= STOREY && (0.45..0.9).contains(&k) && self.d.amount < 0.6 && open(2.5) && { let c = self.cell_at(m - e.out * 0.9); has(s, c.0, c.1) } {
                             // A slab with a parapet round it.
                             let (u, y) = ((b - a) / w * 0.12, y0 + y);
                             let (a, b, o) = (a + u, b - u, e.out * 1.1);
@@ -741,30 +1007,38 @@ impl<'a> Plan<'a> {
                     }
                     let y = y0 + s as f32 * STOREY;
                     let roof = s == levels;
-                    if roof && self.gable {
-                        out.g(Mat::Iron).poly(&q, |p| y + self.roof(p) + 0.06, true, self.roof_tint * soot.max(0.5) * 1.2);
-                        out.g(Mat::Planks).poly(&q, |p| y + self.roof(p), false, Vec3::splat(0.4) * soot);
+                    let line = self.outline(s, i, j, &q, stairs);
+                    let q: Vec<Vec2> = line.iter().map(|l| l.0).collect();
+                    // Whole squares in a row are drawn as one.
+                    let plain = |j: i32| whole(i, j) && has(s, i, j) && (roof || !is_stair(i, j)) && [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].iter().all(|c| self.brink(s, c.0, c.1, stairs).is_none());
+                    let pitched = roof && self.gable;
+                    // A pitched roof folds at the ridge.
+                    let next = |j: i32| plain(j) && plain(j + 1) && !(pitched && j == -1);
+                    if !next(j - 1) || !plain(j) {
+                        let end = if plain(j) { (j..).find(|&j| !next(j)).unwrap() } else { j };
+                        let far = self.corners(i, end);
+                        let q = if plain(j) { &[k[0], k[1], far[2], far[3]][..] } else { &q };
+                        if pitched {
+                            out.g(Mat::Iron).poly(q, |p| y + self.roof(p) + 0.06, true, self.roof_tint * soot.max(0.5) * 1.2);
+                            out.g(Mat::Planks).poly(q, |p| y + self.roof(p), false, Vec3::splat(0.4) * soot);
+                        } else {
+                            out.g(if roof { Mat::Concrete } else { floor_mat }).poly(q, |_| y + LIFT, true, Vec3::splat(0.6) * soot);
+                            out.g(Mat::Plaster).poly(q, |_| y - 0.2, false, inner * 0.8);
+                        }
+                    }
+                    if pitched {
                         let g = if self.cell_mid(i, j, CELL).dot(self.w) - self.o.dot(self.w) > self.mid_w() { -1.0 } else { 1.0 } * self.rise() / ((self.hi.y - self.lo.y) / 2.0) * self.w;
                         out.shapes.push(Shape::Tile { p: q.clone(), c: y + self.roof(c) - g.dot(c), g });
                         continue;
                     }
-                    // Whole squares in a row are drawn as one.
-                    let plain = |j: i32| whole(i, j) && has(s, i, j) && (roof || !is_stair(i, j));
-                    if !plain(j) || !plain(j - 1) {
-                        let end = if plain(j) { (j..).find(|&j| !plain(j + 1)).unwrap() } else { j };
-                        let far = self.corners(i, end);
-                        let q = if plain(j) { &[k[0], k[1], far[2], far[3]][..] } else { &q };
-                        out.g(if roof { Mat::Concrete } else { floor_mat }).poly(q, |_| y + LIFT, true, Vec3::splat(0.6) * soot);
-                        out.g(Mat::Plaster).poly(q, |_| y - 0.2, false, inner * 0.8);
-                    }
                     out.shapes.push(Shape::Tile { p: q.clone(), c: y, g: Vec2::ZERO });
                     // broken edges
-                    for (n, (di, dj)) in [(0, -1), (1, 0), (0, 1), (-1, 0)].into_iter().enumerate() {
-                        if whole(i, j) && (!has(s, i + di, j + dj) || is_stair(i + di, j + dj)) {
-                            let (a, b) = (k[n], k[(n + 1) % 4]);
-                            out.g(Mat::Concrete).face(up(b, y - 0.2), up(a, y - 0.2), up(a, y), up(b, y), grey);
+                    for n in 0..line.len() {
+                        if line[n].1 {
+                            let (a, b) = (q[n], q[(n + 1) % q.len()]);
+                            let (a, b) = if (b - a).perp().dot(a.lerp(b, 0.5) - c) > 0.0 { (a, b) } else { (b, a) };
                             out.g(Mat::Concrete).face(up(a, y - 0.2), up(b, y - 0.2), up(b, y), up(a, y), grey);
-                            if !is_stair(i + di, j + dj) && r.chance(0.4) {
+                            if self.b.mat != "iron" && a.distance(b) > 0.3 && r.chance(0.3) {
                                 // bent rebar
                                 let m = a.lerp(b, r.f());
                                 let d = (m - c).normalize_or_zero();
@@ -856,57 +1130,25 @@ impl<'a> Plan<'a> {
 
         // ---- inner walls: the same rooms on every floor
         let mut inner_walls: Vec<(i32, Vec2, Vec2)> = vec![];
-        if self.b.area > 40.0 && self.b.usage != "workshop" {
-            let mut parts = vec![];
-            let hall = matches!(&*self.b.usage, "shop" | "food" | "bar" | "church");
-            let big = if hall { 6 } else { 3 + (r.u() % 2) as i32 };
-            let (w, h) = (i1 - i0, j1 - j0);
-            if !hall && w.min(h) >= 6 && w.max(h) >= 8 {
-                // A corridor down the middle, with rooms off it.
-                let vert = h > w;
-                let (lo, hi, a, b) = if vert { (j0, j1, i0, i1) } else { (i0, i1, j0, j1) };
-                // Beside the stairs, when it can be.
-                let mut mid = (a + b) / 2;
-                if let Some((_, y)) = stairs && !vert {
-                    mid = if y + 2 <= b - 2 { y + 1 } else { y - 1 };
-                    mid = mid.clamp(a + 2, b - 3);
-                }
-                for (line, x, y) in [(mid, a, mid), (mid + 1, mid + 1, b)] {
-                    let mut at = lo;
-                    while at < hi {
-                        let mut to = at + 3 + (r.u() % 2) as i32;
-                        if hi - to < 3 {
-                            to = hi;
-                        }
-                        parts.push(Part { vert, line, lo: at, hi: to });
-                        if to < hi {
-                            parts.push(Part { vert: !vert, line: to, lo: x, hi: y });
-                        }
-                        let q = if vert { [x, y, at, to] } else { [at, to, x, y] };
-                        divide(&mut r, &mut parts, q, 5);
-                        at = to;
-                    }
-                }
-            } else {
-                divide(&mut r, &mut parts, [i0, i1, j0, j1], big);
-            }
+        {
             let node = |vert: bool, line: i32, t: i32| {
                 let (x, y) = if vert { (line, t) } else { (t, line) };
                 self.world(Vec2::new(x as f32 * CELL, self.mid_w() + y as f32 * CELL))
             };
-            for p in parts {
-                let side = |t: i32, k: i32| if p.vert { (p.line - k, t) } else { (t, p.line - k) };
+            for p in self.rooms(stairs) {
+                let side = |t: i32, k: i32| p.side(t, k);
                 let cells: Vec<i32> = (p.lo..p.hi).filter(|t| (0..2).all(|k| whole(side(*t, k).0, side(*t, k).1))).collect();
                 // Without room for a door there can be no wall.
                 let Some(&door) = cells.get(((r.f() * 0.6 + 0.2) * cells.len() as f32) as usize) else { continue };
                 for s in 0..levels {
                     for t in p.lo..p.hi {
-                        let ((x, y), (x2, y2)) = (side(t, 0), side(t, 1));
-                        if !(has(s, x, y) && has(s, x2, y2) && has(s + 1, x, y) && has(s + 1, x2, y2)) || self.d.amount > 0.4 && r.chance(self.d.amount * 0.3) {
+                        // It stands on both sides, and carries one at least.
+                        let stands = |t: i32| [0, 1].iter().all(|k| has(s, side(t, *k).0, side(t, *k).1)) && [0, 1].iter().any(|k| has(s + 1, side(t, *k).0, side(t, *k).1));
+                        if !stands(t) || self.missing(&p, s, t) {
                             continue;
                         }
                         // Room to get on and off the stairs.
-                        if stairs.is_some_and(|(a, b)| if p.vert { p.line >= a - 1 && p.line <= a + 3 && (t - b).abs() <= 1 } else { p.line >= b && p.line <= b + 1 && t >= a - 1 && t <= a + 2 || (p.line == b - 1 || p.line == b + 2) && (t == a - 1 || t == a + 2) }) {
+                        if p.by_stairs(t, stairs) {
                             continue;
                         }
                         let (mut a, mut b) = (node(p.vert, p.line, t), node(p.vert, p.line, t + 1));
@@ -933,7 +1175,7 @@ impl<'a> Plan<'a> {
                         let near = |p: Vec2, a: Vec2, b: Vec2| p.distance(a.lerp(b, ((p - a).dot(b - a) / a.distance_squared(b).max(1e-6)).clamp(0.0, 1.0)));
                         if self.mound(m) > 0.3 && s == 0
                             || !inside(&self.b.poly, m)
-                            || self.edges.iter().any(|e| e.out.dot(d).abs() < 0.7 && near(m, e.a, e.b) < 0.8)
+                            || self.hugs(m, d)
                             || s == 0 && open.iter().any(|&(ei, i)| [0.6, 1.3].iter().any(|k| near(self.edges[ei].at(i).lerp(self.edges[ei].at(i + 1), 0.5) - self.edges[ei].out * k, a, b) < 0.75))
                         {
                             continue;
@@ -941,7 +1183,7 @@ impl<'a> Plan<'a> {
                         let (lo, hi) = (s as f32 * STOREY, (s + 1) as f32 * STOREY - 0.2);
                         let n = d.perp() * 0.05;
                         let col = inner * if self.b.usage == "office" { 1.0 } else { 0.85 };
-                        let mut bit = |a: Vec2, b: Vec2, lo: f32| self.wall(out, Mat::Plaster, a + n, b + n, [n * -2.0; 2], lo, hi, col, col, col);
+                        let mut bit = |a: Vec2, b: Vec2, lo: f32| self.wall(out, Mat::Plaster, a + n, b + n, [n * -2.0; 2], lo, hi, col, col, col, false);
                         if t == door {
                             bit(a, m - d * 0.55, lo);
                             bit(m + d * 0.55, b, lo);
@@ -956,8 +1198,21 @@ impl<'a> Plan<'a> {
                             }
                             out.small(Mat::Paint).block(up(m, y), Vec3::new(0.62, 0.04, 0.075), turn, Vec3::splat(0.3) * soot);
                         } else {
-                            // Corners overlap a little, so that none stays open.
-                            bit(a - d * 0.04, b + d * 0.04, lo);
+                            // Broken down where the next bit of it is gone.
+                            let ends = [-1, 1].map(|k| (p.lo..p.hi).contains(&(t + k)) && [0, 1].iter().all(|n| inside(&self.b.poly, self.cell_mid(side(t + k, *n).0, side(t + k, *n).1, CELL))) && !stands(t + k));
+                            if ends == [false; 2] {
+                                // Corners overlap a little, so that none stays open.
+                                bit(a - d * 0.04, b + d * 0.04, lo);
+                            } else {
+                                let mut q = Rng::new(self.seed * 1019 + ((p.line * 211 + t) * 32 + s * 2 + p.vert as i32 + 5_000_000) as u64);
+                                let mut end = |gone: bool| if gone { [q.range(0.1, 0.35), q.range(0.45, 0.8)] } else { [1.0, 1.0] };
+                                let (l, r) = (end(ends[0]), end(ends[1]));
+                                let line = [(-0.02, l[0]), (0.2, l[1]), (0.42, 1.0), (0.58, 1.0), (0.8, r[1]), (1.02, r[0])];
+                                for w in line.windows(2) {
+                                    let at = [a.lerp(b, w[0].0) + n, a.lerp(b, w[1].0) + n];
+                                    self.piece(out, Mat::Plaster, at, [n * -2.0; 2], [lo; 2], [lo + (hi - lo) * w[0].1, lo + (hi - lo) * w[1].1], [w[0].0 < 0.0, w[1].0 > 1.0, true, false], [col; 3]);
+                                }
+                            }
                         }
                         inner_walls.push((s, a, b));
                     }
@@ -982,7 +1237,7 @@ impl<'a> Plan<'a> {
                     let p = m - e.out * 0.75;
                     let (ci, cj) = (((p - self.o).dot(self.u) / CELL).floor() as i32, (((p - self.o).dot(self.w) - self.mid_w()) / CELL).floor() as i32);
                     let blocked = open.contains(&(ei, i)) && s == 0 || stairs.is_some_and(|(a, b)| (cj - b).abs() <= 1 && ci >= a - 2 && ci <= a + 3);
-                    if blocked || count >= 9 || e.tops[i] < (s as f32 + 0.8) * STOREY || !inside(&self.b.poly, p) || !has(s, ci, cj) || self.mound(p) > 0.1 && s == 0 || !r.chance(0.42) {
+                    if blocked || count >= 9 || self.crest(ei, i).iter().any(|c| c.1 < (s as f32 + 0.8) * STOREY) || !inside(&self.b.poly, p) || !has(s, ci, cj) || self.mound(p) > 0.1 && s == 0 || !r.chance(0.42) {
                         continue;
                     }
                     let burned = self.d.burned && r.chance(0.5);
@@ -1044,6 +1299,56 @@ impl<'a> Plan<'a> {
         }
     }
 
+    /// The walls between the rooms, the same on every floor.
+    fn rooms(&self, stairs: Option<(i32, i32)>) -> Vec<Part> {
+        let mut parts = vec![];
+        if self.b.area > 40.0 && self.b.usage != "workshop" {
+            let mut r = Rng::new(self.seed + 0x3011);
+            let (i0, i1, j0, j1) = self.range(CELL);
+            let hall = matches!(&*self.b.usage, "shop" | "food" | "bar" | "church");
+            let big = if hall { 6 } else { 3 + (r.u() % 2) as i32 };
+            let (w, h) = (i1 - i0, j1 - j0);
+            if !hall && w.min(h) >= 6 && w.max(h) >= 8 {
+                // A corridor down the middle, with rooms off it.
+                let vert = h > w;
+                let (lo, hi, a, b) = if vert { (j0, j1, i0, i1) } else { (i0, i1, j0, j1) };
+                // Beside the stairs, when it can be.
+                let mut mid = (a + b) / 2;
+                if let Some((_, y)) = stairs && !vert {
+                    mid = if y + 2 <= b - 2 { y + 1 } else { y - 1 };
+                    mid = mid.clamp(a + 2, b - 3);
+                }
+                for (line, x, y) in [(mid, a, mid), (mid + 1, mid + 1, b)] {
+                    let mut at = lo;
+                    while at < hi {
+                        let mut to = at + 3 + (r.u() % 2) as i32;
+                        if hi - to < 3 {
+                            to = hi;
+                        }
+                        parts.push(Part { vert, line, lo: at, hi: to });
+                        if to < hi {
+                            parts.push(Part { vert: !vert, line: to, lo: x, hi: y });
+                        }
+                        let q = if vert { [x, y, at, to] } else { [at, to, x, y] };
+                        divide(&mut r, &mut parts, q, 5);
+                        at = to;
+                    }
+                }
+            } else {
+                divide(&mut r, &mut parts, [i0, i1, j0, j1], big);
+            }
+        }
+        parts
+    }
+    /// Would a wall here, along d, be right behind an outer one?
+    fn hugs(&self, m: Vec2, d: Vec2) -> bool {
+        self.edges.iter().any(|e| e.out.dot(d).abs() < 0.7 && edge(&[e.a, e.b], m) < 0.8)
+    }
+    /// Has this bit of a wall between rooms been knocked down?
+    fn missing(&self, p: &Part, s: i32, t: i32) -> bool {
+        self.d.amount > 0.4 && Rng::new(self.seed * 1013 + ((p.line * 211 + t) * 32 + s * 2 + p.vert as i32 + 5_000_000) as u64).chance(self.d.amount * 0.3)
+    }
+
     /// Computers and disks on the tables, and whatever sleeps on the floors. These have dice of their own, so that
     /// nothing else moves.
     fn leftovers(&self, furnished: &[(&Furniture, Vec3, f32)], [i0, i1, j0, j1]: [i32; 4], out: &mut Built) {
@@ -1089,7 +1394,7 @@ impl<'a> Plan<'a> {
 
     /// Wall slab with collision, `inn` thick at either end; the side it starts from is on the right of a to b. Heights are relative to the ground floor.
     #[allow(clippy::too_many_arguments)]
-    fn wall(&self, out: &mut Built, m: Mat, a: Vec2, b: Vec2, inn: [Vec2; 2], lo: f32, hi: f32, co: Vec3, ci: Vec3, cap: Vec3) {
+    fn wall(&self, out: &mut Built, m: Mat, a: Vec2, b: Vec2, inn: [Vec2; 2], lo: f32, hi: f32, co: Vec3, ci: Vec3, cap: Vec3, open_top: bool) {
         if hi - lo < 0.02 || a.distance_squared(b) < 1e-4 {
             return;
         }
@@ -1098,10 +1403,108 @@ impl<'a> Plan<'a> {
         let g = out.g(Mat::Concrete);
         g.face(up(b, l), up(b2, l), up(b2, h), up(b, h), cap);
         g.face(up(a2, l), up(a, l), up(a, h), up(a2, h), cap);
-        self.between(out, m, a, b, inn, lo, hi, co, ci, cap);
+        self.between(out, m, a, b, inn, lo, hi, co, ci, cap, open_top);
+    }
+    /// A piece of wall whose top and bottom may slope: heights at a and at b. Says which of its narrow sides show: a, b, top, bottom.
+    #[allow(clippy::too_many_arguments)]
+    fn piece(&self, out: &mut Built, m: Mat, [a, b]: [Vec2; 2], inn: [Vec2; 2], lo: [f32; 2], hi: [f32; 2], show: [bool; 4], [co, ci, cap]: [Vec3; 3]) {
+        if (hi[0] - lo[0]).max(hi[1] - lo[1]) < 0.03 || a.distance_squared(b) < 1e-4 {
+            return;
+        }
+        let (l, h) = (lo.map(|y| self.y0 + y), hi.map(|y| self.y0 + y));
+        let (a2, b2) = (a + inn[0], b + inn[1]);
+        let o = (a.x + a.y) * 0.37;
+        let pane = |g: &mut Geo, p: Vec2, q: Vec2, l: [f32; 2], h: [f32; 2], col: Vec3| {
+            let u = p.distance(q) / 2.0;
+            let v = |y: f32| (self.y0 - y) / 2.0;
+            g.quad([up(p, l[0]), up(q, l[1]), up(q, h[1]), up(p, h[0])], [Vec2::new(o, v(l[0])), Vec2::new(o + u, v(l[1])), Vec2::new(o + u, v(h[1])), Vec2::new(o, v(h[0]))], col);
+        };
+        pane(out.g(m), a, b, l, h, co);
+        pane(out.g(Mat::Plaster), b2, a2, [l[1], l[0]], [h[1], h[0]], ci);
+        let g = out.g(Mat::Concrete);
+        if show[0] {
+            g.face(up(a2, l[0]), up(a, l[0]), up(a, h[0]), up(a2, h[0]), cap);
+        }
+        if show[1] {
+            g.face(up(b, l[1]), up(b2, l[1]), up(b2, h[1]), up(b, h[1]), cap);
+        }
+        if show[2] {
+            g.face(up(a, h[0]), up(b, h[1]), up(b2, h[1]), up(a2, h[0]), cap);
+        }
+        if show[3] {
+            g.face(up(a2, l[0]), up(b2, l[1]), up(b, l[1]), up(a, l[0]), cap);
+        }
+        out.shapes.push(Shape::Wall { a: a + inn[0] / 2.0, b: b + inn[1] / 2.0, y0: (l[0] + l[1]) / 2.0, y1: (h[0] + h[1]) / 2.0 });
+    }
+    /// The storey of a panel in which it has broken off, with what is left round its opening: from, to, sill and head.
+    #[allow(clippy::too_many_arguments)]
+    fn torn(&self, out: &mut Built, m: Mat, [a, b]: [Vec2; 2], [ia, ib]: [Vec2; 2], s: i32, crest: &[(f32, f32)], hole: Option<[f32; 4]>, col: [Vec3; 3]) {
+        let y = s as f32 * STOREY;
+        let most = if s + 1 == self.b.levels as i32 { 99.0 } else { STOREY };
+        let top = |x: f32| (level(crest, x) - y).clamp(0.0, most);
+        let mut xs: Vec<f32> = crest.iter().map(|c| c.0).chain(hole.iter().flat_map(|h| [h[0], h[1]])).collect();
+        xs.sort_by(f32::total_cmp);
+        xs.dedup_by(|a, b| *a - *b < 0.01);
+        // Where it is whole, or all gone, there is nothing to divide.
+        let mut n = 1;
+        while n + 1 < xs.len() {
+            let t = [xs[n - 1], xs[n], xs[n + 1]].map(top);
+            if !hole.is_some_and(|h| (h[0] - xs[n]).abs().min((h[1] - xs[n]).abs()) < 0.011) && (t.iter().all(|t| *t >= most) || t.iter().all(|t| *t <= 0.0)) {
+                xs.remove(n);
+            } else {
+                n += 1;
+            }
+        }
+        // Nothing stays over an opening unless both sides of it do.
+        let over = |[p, q, _, head]: [f32; 4]| xs.iter().filter(|x| **x >= p - 0.01 && **x <= q + 0.01).all(|x| top(*x) > head + 0.2);
+        let inn = ia.lerp(ib, 0.5).normalize_or_zero() * THICK;
+        let within = |x: f32| hole.is_some_and(|h| x > h[0] && x < h[1]);
+        for w in xs.windows(2) {
+            let (p, q, mid) = (w[0], w[1], (w[0] + w[1]) / 2.0);
+            let at = [a.lerp(b, p), a.lerp(b, q)];
+            let ins = [if p <= 0.0 { ia } else { inn }, if q >= 1.0 { ib } else { inn }];
+            let t = [top(p), top(q)];
+            let free = t[0].min(t[1]) < most - 0.01;
+            let mut bit = |lo: f32, t: [f32; 2], show: [bool; 4]| self.piece(out, m, at, ins, [y + lo; 2], t.map(|t| y + t.max(lo)), show, col);
+            if within(mid) {
+                let [_, _, sill, head] = hole.unwrap();
+                bit(0.0, t.map(|t| t.min(sill)), [false, false, true, false]);
+                if over(hole.unwrap()) {
+                    bit(head, t, [false, false, free, true]);
+                }
+            } else {
+                bit(0.0, t, [within(p - 0.02), within(q + 0.02), free, false]);
+            }
+        }
+    }
+    /// A storey of a panel with a hole blown through it.
+    #[allow(clippy::too_many_arguments)]
+    fn blown(&self, out: &mut Built, m: Mat, [a, b]: [Vec2; 2], [ia, ib]: [Vec2; 2], y: f32, seed: u64, col: [Vec3; 3]) {
+        let mut r = Rng::new(seed);
+        let inn = ia.lerp(ib, 0.5).normalize_or_zero() * THICK;
+        let (l, h) = (r.range(0.4, 2.3), r.range(0.4, 2.3));
+        let (from, to) = (r.range(0.03, 0.3), r.range(0.7, 0.97));
+        // Across, and how far up it starts and ends.
+        let p = [
+            (0.0, l, l), (from, l, l),
+            (from + r.range(0.03, 0.22), r.range(0.2, 0.9), r.range(1.7, 2.8)),
+            (to - r.range(0.03, 0.2), r.range(0.2, 1.1), r.range(1.8, 2.8)),
+            (to, h, h), (1.0, h, h),
+        ];
+        for (n, w) in p.windows(2).enumerate() {
+            let at = [a.lerp(b, w[0].0), a.lerp(b, w[1].0)];
+            let ins = [if n == 0 { ia } else { inn }, if n == 4 { ib } else { inn }];
+            if n == 0 || n == 4 {
+                self.piece(out, m, at, ins, [y; 2], [y + STOREY; 2], [false; 4], col);
+            } else {
+                self.piece(out, m, at, ins, [y; 2], [y + w[0].1, y + w[1].1], [false, false, true, false], col);
+                self.piece(out, m, at, ins, [y + w[0].2, y + w[1].2], [y + STOREY; 2], [false, false, false, true], col);
+            }
+        }
     }
     /// The same with other walls against both ends, so that those can be left out.
-    fn between(&self, out: &mut Built, m: Mat, a: Vec2, b: Vec2, inn: [Vec2; 2], lo: f32, hi: f32, co: Vec3, ci: Vec3, cap: Vec3) {
+    #[allow(clippy::too_many_arguments)]
+    fn between(&self, out: &mut Built, m: Mat, a: Vec2, b: Vec2, inn: [Vec2; 2], lo: f32, hi: f32, co: Vec3, ci: Vec3, cap: Vec3, open_top: bool) {
         if hi - lo < 0.02 {
             return;
         }
@@ -1109,9 +1512,18 @@ impl<'a> Plan<'a> {
         out.g(m).face(up(a, l), up(b, l), up(b, h), up(a, h), co);
         let (a2, b2) = (a + inn[0], b + inn[1]);
         out.g(Mat::Plaster).face(up(b2, l), up(a2, l), up(a2, h), up(b2, h), ci);
-        out.g(Mat::Concrete).face(up(a, h), up(b, h), up(b2, h), up(a2, h), cap);
+        if open_top {
+            out.g(Mat::Concrete).face(up(a, h), up(b, h), up(b2, h), up(a2, h), cap);
+        }
         out.shapes.push(Shape::Wall { a: a + inn[0] / 2.0, b: b + inn[1] / 2.0, y0: l, y1: h });
     }
+}
+
+/// How high a broken edge is at x.
+fn level(crest: &[(f32, f32)], x: f32) -> f32 {
+    let k = crest.windows(2).position(|c| x <= c[1].0 + 1e-5).unwrap_or(crest.len() - 2);
+    let (p, q) = (crest[k], crest[k + 1]);
+    p.1 + (q.1 - p.1) * ((x - p.0) / (q.0 - p.0)).clamp(0.0, 1.0)
 }
 
 /// A wall between rooms, along a line of the grid of cells.
@@ -1120,6 +1532,17 @@ struct Part {
     line: i32,
     lo: i32,
     hi: i32,
+}
+impl Part {
+    /// The cells on either side of it, `t` along.
+    fn side(&self, t: i32, k: i32) -> (i32, i32) {
+        if self.vert { (self.line - k, t) } else { (t, self.line - k) }
+    }
+    /// In the way of getting on and off the stairs?
+    fn by_stairs(&self, t: i32, stairs: Option<(i32, i32)>) -> bool {
+        let p = self;
+        stairs.is_some_and(|(a, b)| if p.vert { p.line >= a - 1 && p.line <= a + 3 && (t - b).abs() <= 1 } else { p.line >= b && p.line <= b + 1 && t >= a - 1 && t <= a + 2 || (p.line == b - 1 || p.line == b + 2) && (t == a - 1 || t == a + 2) })
+    }
 }
 /// Split a block of cells (x from, to, y from, to) into rooms no more than `big` cells long.
 fn divide(r: &mut Rng, parts: &mut Vec<Part>, [x0, x1, y0, y1]: [i32; 4], big: i32) {
@@ -1258,6 +1681,87 @@ mod tests {
         }
         println!("{screens} computers ({named} in well-known places, {full} with a disk in), {disks} loose disks, {asleep} asleep");
         assert!(screens > 200 && full > 60 && disks > 60 && asleep > 500 && named > 4);
+    }
+
+    /// Every slab can be followed to a wall, inner or outer, and no wall towers over what is beside it.
+    #[test]
+    fn ruins_hold_themselves_up() {
+        let (city, blast, _) = crate::world::make();
+        let (mut slabs, mut fell, mut adrift, mut towers, mut panels) = (0, 0, 0, 0, 0);
+        for i in 0..city.buildings.len() {
+            let p = Plan::new(&city, &blast, i);
+            let levels = p.b.levels as i32;
+            fell += (p.shed.iter().sum::<f32>() * levels as f32).round() as i32;
+            let tops: Vec<(Vec2, f32)> = p.edges.iter().flat_map(|e| (0..e.n).map(|i| (e.at(i).lerp(e.at(i + 1), 0.5), e.tops[i]))).collect();
+            panels += tops.len();
+            for (k, a) in tops.iter().enumerate() {
+                let b = tops[(k + 1) % tops.len()];
+                towers += ((a.1 - b.1).abs() > 4.0 * a.0.distance(b.0) + 0.01) as i32;
+            }
+            if p.floors.is_empty() {
+                continue;
+            }
+            let (i0, i1, j0, j1) = p.range(CELL);
+            let rooms = p.rooms(p.stairs());
+            for s in 1..=levels {
+                let here: HashSet<(i32, i32)> = (i0..i1).flat_map(|i| (j0..j1).map(move |j| (i, j))).filter(|c| p.has(s, c.0, c.1) && inside(&p.b.poly, p.cell_mid(c.0, c.1, CELL))).collect();
+                slabs += here.len();
+                let mut todo: Vec<(i32, i32)> = here.iter().copied().filter(|c| {
+                    let m = p.cell_mid(c.0, c.1, CELL);
+                    p.panels().any(|(a, b, _, top)| top > s as f32 * STOREY - 0.4 && edge(&[a, b], m) < CELL * 1.5) || rooms.iter().any(|r| (r.lo..r.hi).any(|t| r.side(t, 0) == *c || r.side(t, 1) == *c))
+                }).collect();
+                let mut seen: HashSet<(i32, i32)> = todo.iter().copied().collect();
+                while let Some(c) = todo.pop() {
+                    for d in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
+                        let n = (c.0 + d.0, c.1 + d.1);
+                        if here.contains(&n) && seen.insert(n) {
+                            todo.push(n);
+                        }
+                    }
+                }
+                adrift += here.len() - seen.len();
+            }
+        }
+        println!("{slabs} slabs in damaged houses, {fell} more came down for want of support, {adrift} adrift; {towers} towers in {panels} panels");
+        assert!(adrift == 0 && towers == 0 && slabs > 20_000);
+    }
+
+    /// Looks at what was built: under every piece of slab that hangs together there is a wall that reaches it.
+    #[test]
+    fn no_slab_floats() {
+        let (city, blast, cover) = crate::world::make();
+        let (mut pieces, mut afloat) = (0, 0);
+        for i in (0..city.buildings.len()).step_by(4) {
+            let p = Plan::new(&city, &blast, i);
+            if p.floors.is_empty() {
+                continue;
+            }
+            let mut b = Built::default();
+            p.near(&city, &blast, &cover, &mut b);
+            let walls: Vec<(Vec2, Vec2, f32, f32)> = b.shapes.iter().filter_map(|s| if let Shape::Wall { a, b, y0, y1 } = s { Some((*a, *b, *y0, *y1)) } else { None }).collect();
+            let (i0, i1, j0, j1) = p.range(CELL);
+            for s in 1..=p.b.levels as i32 {
+                let y = p.y0 + s as f32 * STOREY;
+                let carried: HashSet<(i32, i32)> = walls.iter().filter(|w| w.2 < y - 0.3 && w.3 > y - 0.6).flat_map(|w| (0..=6).map(|k| w.0.lerp(w.1, k as f32 / 6.0)).flat_map(|m| [p.u, -p.u, p.w, -p.w].map(|d| p.cell_at(m + d * 0.25)))).collect();
+                let mut left: HashSet<(i32, i32)> = (i0..i1).flat_map(|i| (j0..j1).map(move |j| (i, j))).filter(|c| p.has(s, c.0, c.1) && p.cell_poly(c.0, c.1, None, CELL).len() > 2).collect();
+                while let Some(&c) = left.iter().next() {
+                    let (mut todo, mut held, mut n) = (vec![c], false, 0);
+                    left.remove(&c);
+                    while let Some(c) = todo.pop() {
+                        n += 1;
+                        held |= carried.contains(&c);
+                        todo.extend([(1, 0), (0, 1), (-1, 0), (0, -1)].iter().map(|d| (c.0 + d.0, c.1 + d.1)).filter(|c| left.remove(c)));
+                    }
+                    pieces += 1;
+                    if !held {
+                        afloat += 1;
+                        println!("afloat: building {i} at {:.0}, level {s} of {}, {n} cells", p.cell_mid(c.0, c.1, CELL), p.b.levels);
+                    }
+                }
+            }
+        }
+        println!("{afloat} of {pieces} pieces of slab afloat");
+        assert!(afloat * 200 < pieces);
     }
 
     /// Walk a body straight, following the ground, and return where it ends up.

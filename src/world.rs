@@ -12,6 +12,8 @@ use crate::landmarks::*;
 use crate::Game;
 use crate::gfx::{Gfx, Light, Pixels, png};
 use crate::prelude::*;
+use crate::kit::{At, Auto, vehicle};
+use crate::streets::{self, Thing};
 use crate::town;
 use std::collections::{HashMap, HashSet};
 
@@ -23,6 +25,8 @@ enum Outdoor {
     Lamp { p: Vec2, yaw: f32, state: f32 },
     Tree { p: Vec2, size: f32 },
     Prop(Prop, Option<(Vec2, f32)>),
+    Car { p: Vec2, yaw: f32 },
+    Street(Thing),
 }
 #[derive(Default)]
 struct ChunkInfo {
@@ -226,9 +230,18 @@ fn scatter(city: &City, blast: &Blast, cover: &Cover, church: &Church, chunks: &
     let put = |chunks: &mut Chunks, p: Vec2, o: Outdoor| chunks.map.entry(chunk_of(p)).or_default().outdoor.push(o);
     let free = |p: Vec2| city.building_at(p).is_none() && city.water(p).is_none() && p.distance(blast.zero) > blast.crater_r * 1.5 && p.distance(church.at(0.0, 30.0)) > 42.0 && !town::taken(city, p);
     let psi = |p: Vec2| overpressure(p.distance(blast.zero));
+    let all = streets::junctions(city);
+    let crossing: std::collections::HashSet<IVec2> = all.iter().map(|j| (j.0 / 14.0).round().as_ivec2()).collect();
+    let mut signs = Rng::new(77);
+    for t in streets::plan(&all, &mut signs, |p| (p - blast.zero).normalize() * (psi(p) / 9.0).powi(2)) {
+        if free(t.place()) && cover.debris(t.place()) < 0.6 {
+            put(chunks, t.place(), Outdoor::Street(t));
+        }
+    }
     for road in &city.roads {
         let pts: Vec<Vec2> = road.pts.iter().map(v).collect();
         let (mut lamp, mut car) = (r.range(5.0, 25.0), r.range(5.0, 40.0));
+        let (mut dash, mut board, mut pole) = (0.0, signs.range(20.0, 260.0), None::<Vec3>);
         for s in pts.windows(2) {
             let len = s[0].distance(s[1]);
             let dir = (s[1] - s[0]) / len.max(0.01);
@@ -238,17 +251,39 @@ fn scatter(city: &City, blast: &Blast, cover: &Cover, church: &Church, chunks: &
                 let yaw = dir.x.atan2(dir.y);
                 lamp -= 2.0;
                 car -= 2.0;
+                dash -= 2.0;
+                board -= 2.0;
+                if dash < 0.0 && road.w > 7.5 && free(m) && !crossing.contains(&(m / 14.0).round().as_ivec2()) {
+                    dash = 6.0;
+                    put(chunks, m, Outdoor::Street(Thing::Dash { p: m, d: dir }));
+                }
+                if board < 0.0 && road.w > 7.5 {
+                    let p = m - dir.perp() * (road.w / 2.0 + 5.0);
+                    if free(p) && psi(p) < 9.0 && (0..8).all(|i| free(p + Vec2::from_angle(i as f32 * 0.785) * 3.5)) {
+                        board = signs.range(150.0, 320.0);
+                        put(chunks, p, Outdoor::Street(Thing::Billboard { p, d: dir }));
+                    }
+                }
                 if lamp < 0.0 {
                     lamp = 32.0;
                     let p = m + dir.perp() * (road.w / 2.0 + 0.8);
                     if free(p) {
-                        put(chunks, p, Outdoor::Lamp { p, yaw: yaw + 1.57, state: psi(p) * r.range(0.5, 1.5) });
+                        let state = psi(p) * r.range(0.5, 1.5);
+                        put(chunks, p, Outdoor::Lamp { p, yaw: yaw + 1.57, state });
+                        // People have strung wires from lamp to lamp.
+                        let top = (state <= 6.0).then(|| lamp_top(city, blast, p, state));
+                        if let (Some(a), Some(b)) = (pole, top) && a.distance(b) < 45.0 && signs.chance(0.8) {
+                            put(chunks, a.xz(), Outdoor::Street(Thing::Wire { a: a - Vec3::Y * 0.2, b: b - Vec3::Y * 0.2, cut: signs.chance(0.2) }));
+                        }
+                        pole = top;
                     }
                 }
                 if car < 0.0 {
-                    car = r.range(12.0, 90.0);
+                    car = r.range(9.0, 60.0);
                     let p = m + dir.perp() * (road.w / 2.0 - 1.2) * if r.chance(0.5) { 1.0 } else { -1.0 };
-                    if free(p) && road.w > 5.0 {
+                    if free(p) && road.w > 5.0 && signs.chance(0.55) {
+                        put(chunks, p, Outdoor::Car { p, yaw: yaw + signs.range(-0.15, 0.15) + if signs.chance(0.5) { 3.1416 } else { 0.0 } });
+                    } else if free(p) && road.w > 5.0 {
                         n += 1;
                         let (model, half, h) = if r.chance(0.4) { ("covered_car", Vec2::new(0.9, 2.2), 1.4) } else { *r.pick(&[("rad_barrel", Vec2::splat(0.32), 0.93), ("trash_bag", Vec2::splat(0.25), 0.3), ("tyre", Vec2::splat(0.3), 0.3), ("crate", Vec2::new(0.41, 0.21), 0.34)]) };
                         let kind = match model {
@@ -285,6 +320,10 @@ fn scatter(city: &City, blast: &Blast, cover: &Cover, church: &Church, chunks: &
     }
 }
 
+fn lamp_top(city: &City, blast: &Blast, p: Vec2, state: f32) -> Vec3 {
+    up(p + (p - blast.zero).normalize() * (state / 6.0).powi(2) * 2.5, city.ground(p) + 6.5)
+}
+
 fn outdoor(o: &Outdoor, city: &City, blast: &Blast, out: &mut Built) {
     match o {
         Outdoor::Lamp { p, yaw, state } => {
@@ -297,8 +336,7 @@ fn outdoor(o: &Outdoor, city: &City, blast: &Blast, out: &mut Built) {
                 out.g(Mat::Rust).bar(up(*p, y + 0.1), up(*p + away * 6.5, city.ground(*p + away * 6.5) + 0.15), 0.07, c);
                 return;
             }
-            let lean = away * (state / 6.0).powi(2) * 2.5;
-            let top = up(*p + lean, y + 6.5);
+            let top = lamp_top(city, blast, *p, *state);
             out.g(Mat::Rust).bar(up(*p, y - 0.3), top, 0.07, c);
             out.g(Mat::Rust).bar(top, top + up(side * 1.4, 0.15), 0.04, c);
             out.g(Mat::Rust).block(top + up(side * 1.5, 0.1), Vec3::new(0.12, 0.06, 0.3), Quat::from_rotation_y(*yaw), c);
@@ -309,14 +347,20 @@ fn outdoor(o: &Outdoor, city: &City, blast: &Blast, out: &mut Built) {
             let psi = overpressure(p.distance(blast.zero));
             let away = (*p - blast.zero).normalize();
             let mut r = Rng::new(p.x.to_bits() as u64 ^ (p.y.to_bits() as u64) << 20);
-            // Trees blow over at roughly 5 psi; below that they lean.
-            let dir = if psi * r.range(0.7, 1.3) > 6.0 { up(away, 0.06) } else { up(away * psi * 0.05, 1.0) }.normalize();
+            // The strongest trees stay up to about 10 psi; below that they lean.
+            let dir = if psi * r.range(0.7, 1.3) > 10.0 { up(away, 0.06) } else { up(away * psi * 0.05, 1.0) }.normalize();
             let c = Vec3::new(0.2, 0.17, 0.14) * if psi > 4.0 { 0.45 } else { 1.0 };
             branch(out.g(Mat::Planks), &mut r, up(*p, y), dir, 2.4 * size, 0.1 * size, 3, c);
             if dir.y > 0.5 {
                 out.shapes.push(Shape::Box { at: *p, half: Vec2::splat(0.12), rot: Vec2::X, y0: y, y1: y + 4.0 });
             }
         }
+        Outdoor::Car { p, yaw } => {
+            let mut r = Rng::new((p.x.to_bits() as u64) << 20 ^ p.y.to_bits() as u64);
+            let kind = *r.pick(&[Auto::Car, Auto::Car, Auto::Car, Auto::Jeep, Auto::Van]);
+            vehicle(At { city, p: *p, yaw: *yaw, level: None }, out, &mut r, kind);
+        }
+        Outdoor::Street(t) => streets::build(t, city, out),
         Outdoor::Prop(p, solid) => {
             if let Some((half, h)) = solid {
                 out.shapes.push(Shape::Box { at: p.pos.xz(), half: *half, rot: yaw_rot(p.yaw), y0: p.pos.y - 0.3, y1: p.pos.y + h });

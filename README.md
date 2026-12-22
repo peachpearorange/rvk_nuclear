@@ -14,12 +14,14 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 | Key | |
 |---|---|
 | WASD, mouse, Space, Shift | move, look, jump, sprint |
+| Space while walking into something | climb it, or over it (up to about 2 m) |
 | E | search, take, talk, use workbench, sleep in a bed or on a mattress (saves the game) |
 | Left / right mouse, R | attack, aim, reload |
 | 1 2 3 | crowbar, pistol, rifle |
 | G | throw a grenade |
 | F | light |
 | Tab, M | items, map (Q switches between them) |
+| In lists | W/S or wheel to select (hold to keep going), A/D for the sections of the inventory |
 | On the map | drag or WASD to move, wheel to zoom, Space to find yourself |
 | Esc | close a menu, release the mouse |
 
@@ -50,7 +52,7 @@ Also draugar, foxes and sentry robots. Cairns with orange rags mark safe paths.
    building can be entered. Far ones are drawn simplified, and detail streams in around you.
 
 4. `src/details.rs` decides who has lived where since, and leaves about 8,900 small scenes behind: camps, toll barricades,
-   gardens, graves, shrines, wrecks, dead settlements, raider forts. `src/town.rs` builds Skrot. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read.
+   gardens, graves, shrines, wrecks, dead settlements, raider forts. `src/town.rs` builds Skrot, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read.
 
 ## How it is drawn
 

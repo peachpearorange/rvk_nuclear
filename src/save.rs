@@ -1,7 +1,7 @@
 //! One saved game, written by sleeping in a bed: a file in the home folder, or the browser's storage.
 use crate::Game;
 use crate::items::{Bag, Item};
-use crate::player::Mode;
+use crate::player::{Mode, OPENING};
 use crate::quest::Quest;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -53,6 +53,8 @@ pub fn load(g: &mut Game, s: Save) {
     g.pop.dead = s.dead;
     g.chunks.wait = 0.0;
     g.ready = false;
+    (pl.climb, pl.step, pl.blink) = (None, 0.0, OPENING);
+    pl.hits.clear();
     g.mode = Mode::Play;
 }
 

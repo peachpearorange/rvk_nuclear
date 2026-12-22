@@ -46,13 +46,39 @@ pub struct Player {
     stride: f32,
     /// Knees giving when you jump and land: height and speed.
     knees: Vec2,
+    /// The way you are going, metres a second.
+    pub vel: Vec2,
+    /// How far the eyes lag behind the feet after a step up or down.
+    pub step: f32,
+    pub climb: Option<Climb>,
+    /// Where recent attacks came from, and how long to show it.
+    pub hits: Vec<(Vec2, f32)>,
+    /// What is left of closing the eyes and opening them again, seconds.
+    pub blink: f32,
 }
+/// On the way up something: over the edge, then down to where you will stand.
+pub struct Climb {
+    from: Vec3,
+    over: Vec3,
+    to: Vec3,
+    /// 0 to 1.
+    t: f32,
+    long: f32,
+}
+/// The last part of a blink; the eyes stay shut for a while before it.
+pub const OPENING: f32 = 0.5;
+const BLINK: f32 = 1.3;
 impl Player {
+    /// How far the eyelids are down, 0 to 1.
+    pub fn shut(&self) -> f32 {
+        let s = ((BLINK - self.blink) / 0.3).min(self.blink / OPENING).max(1.0 - self.dead / 0.4 - if self.dead == 0.0 { 1.0 } else { 0.0 }).clamp(0.0, 1.0);
+        s * s * (3.0 - 2.0 * s)
+    }
     pub fn max_hp(&self) -> f32 {
         100.0 - self.rads / 10.0
     }
     pub fn eye(&self) -> Vec3 {
-        self.pos + Vec3::Y * (EYE + self.bob() + self.knees.x)
+        self.pos + Vec3::Y * (EYE + self.bob() + self.knees.x + self.step)
     }
     /// The head dips with every step: more, the faster you go.
     fn bob(&self) -> f32 {
@@ -78,7 +104,7 @@ impl Player {
     }
         Player {
             pos, vy: 0.0, grounded: true, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag,
-            weapon: Item::Pistol, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO,
+            weapon: Item::Pistol, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
         }
     }
 }
@@ -146,12 +172,52 @@ pub fn slide(city: &City, solids: &Solids, mut pos: Vec3, delta: Vec2, radius: f
     pos
 }
 
+/// What there is to climb in this direction: the edge to get over, and where to stand afterwards.
+fn ledge(city: &City, solids: &Solids, pos: Vec3, dir: Vec2) -> Option<(Vec3, Vec3)> {
+    let fits = |p: Vec2, y: f32, tall: f32, wide: f32| solids.push_out(p, y, tall, wide, 0.2).distance(p) < 0.02 && !solids.slab(p, y + 0.2, y + tall) && city.ground(p) < y + 0.2;
+    let (q, h) = [0.4, 0.55, 0.7, 0.85].into_iter().map(|d| pos.xz() + dir * d).map(|q| (q, solids.floor(city, q, pos.y + 2.1))).find(|(_, h)| *h > pos.y + 0.5)?;
+    if solids.slab(pos.xz(), pos.y + HEIGHT, h + 1.0) {
+        return None;
+    }
+    let over = up(q, h);
+    // Something wide enough to stand on.
+    let deep = q + dir * 0.35;
+    let y = solids.floor(city, deep, h + 0.3);
+    if (y - h).abs() < 0.3 && fits(deep, y, HEIGHT, RADIUS - 0.05) {
+        return Some((over, up(deep, y)));
+    }
+    // A low wall or a window: through to the other side.
+    if fits(q, h, 1.0, 0.2) {
+        for d in [0.6, 0.8, 1.0] {
+            let p = q + dir * d;
+            let y = solids.floor(city, p, h + 0.2);
+            if h - y < 2.5 && fits(p, y, HEIGHT, RADIUS - 0.02) {
+                return Some((over, up(p, y)));
+            }
+        }
+    }
+    fits(q, h, HEIGHT, 0.2).then_some((over, over))
+}
+
 pub fn walk(g: &mut Game) {
     let dt = g.dt;
     let Game { pl, city, solids, chunks, mode, input: keys, ready, .. } = g;
     // Wait for the ground to exist before falling onto it.
     *ready |= chunks.settled;
     if pl.dead > 0.0 || !*ready {
+        return;
+    }
+    if let Some(c) = &mut pl.climb {
+        // Up, then forward over the edge.
+        c.t += dt / c.long;
+        let (rise, on) = ((c.t / 0.6).min(1.0), ((c.t - 0.5) / 0.5).clamp(0.0, 1.0));
+        let p = if on < 0.5 { c.from.lerp(c.over, on * 2.0) } else { c.over.lerp(c.to, on * 2.0 - 1.0) };
+        pl.pos = if on < 0.5 { p.with_y(c.from.y + (c.over.y - c.from.y) * rise * rise * (3.0 - 2.0 * rise)) } else { p };
+        if c.t >= 1.0 {
+            pl.pos = c.to;
+            pl.climb = None;
+        }
+        (pl.vy, pl.grounded, pl.speed, pl.vel) = (0.0, true, 0.0, Vec2::ZERO);
         return;
     }
     let mut dir = Vec2::ZERO;
@@ -168,6 +234,10 @@ pub fn walk(g: &mut Game) {
         }
         pl.spent = keys.pressed(Key::ShiftLeft) && (pl.spent || pl.ap <= 0.0);
         run = keys.pressed(Key::ShiftLeft) && dir != Vec2::ZERO && !pl.spent;
+        if keys.just_pressed(Key::Space) && pl.grounded && let Some((over, to)) = (dir != Vec2::ZERO).then(|| ledge(city, solids, pl.pos, dir.normalize())).flatten() {
+            pl.climb = Some(Climb { from: pl.pos, over, to, t: 0.0, long: 0.45 + 0.3 * (over.y - pl.pos.y) });
+            return;
+        }
         if keys.just_pressed(Key::Space) && pl.grounded {
             pl.vy = 4.8;
             pl.knees.y = -0.7;
@@ -182,6 +252,7 @@ pub fn walk(g: &mut Game) {
     let speed = speed / (1.0 + 1.3 * rise);
     pl.ap = (pl.ap + if run { -11.0 } else { 14.0 } * dt).clamp(0.0, 100.0);
     let was = pl.pos.y;
+    let due = if pl.grounded { was } else { was + (pl.vy - 14.0 * dt) * dt };
     let mut p = slide(city, solids, pl.pos, dir * speed * dt, RADIUS, HEIGHT);
     // Stay on the map.
     let edge = Vec2::from(city.half) - 25.0;
@@ -216,6 +287,13 @@ pub fn walk(g: &mut Game) {
     }
     p.y = y;
     let gone = if pl.grounded { p.xz().distance(pl.pos.xz()) } else { 0.0 };
+    // The feet jump up a step at once; the eyes follow.
+    let jolt = y - due;
+    if jolt.abs() > gone * 1.2 + 0.02 {
+        pl.step = (pl.step - jolt).clamp(-0.6, 0.6);
+    }
+    pl.step *= (-dt * 9.0).exp();
+    pl.vel = (p.xz() - pl.pos.xz()) / dt.max(1e-4);
     pl.speed += (gone / dt.max(1e-4) - pl.speed) * (dt * 10.0).min(1.0);
     pl.stride += gone / if run { 2.1 } else { 1.5 } * std::f32::consts::PI;
     for _ in 0..4 {
@@ -271,11 +349,17 @@ pub fn health(g: &mut Game) {
     if g.pl.dead > 0.0 && g.pl.dead <= dt && let Some(s) = g.save.clone() {
         return crate::save::load(g, s);
     }
-    let Game { pl, mode, log, church, hurt, .. } = g;
+    let Game { pl, mode, log, church, hurt, ready, .. } = g;
     for l in &mut log.0 {
         l.1 -= dt;
     }
     log.0.retain(|l| l.1 > 0.0);
+    pl.hits.iter_mut().for_each(|h| h.1 -= dt);
+    pl.hits.retain(|h| h.1 > 0.0);
+    // The eyes stay shut until there is something to see.
+    if *ready || pl.blink > OPENING {
+        pl.blink = (pl.blink - dt).max(0.0);
+    }
     // Flash red when hit.
     if pl.hp < hurt.0 - 1.0 {
         hurt.1 = 0.25;
@@ -289,6 +373,7 @@ pub fn health(g: &mut Game) {
         if pl.dead <= 0.0 {
             // Someone drags you home.
             pl.dead = 0.0;
+            pl.blink = OPENING;
             pl.pos = pl.safe;
             pl.rads = pl.rads.min(300.0);
             pl.hp = pl.max_hp() * 0.6;
@@ -300,6 +385,7 @@ pub fn health(g: &mut Game) {
     if pl.hp <= 0.0 {
         pl.hp = 0.0;
         pl.dead = 4.0;
+        pl.climb = None;
         *mode = Mode::Play;
     }
 }
@@ -367,6 +453,7 @@ fn container_name(m: &str) -> &'static str {
 pub fn interact(g: &mut Game) {
     if g.mode == Mode::Play && g.input.just_pressed(Key::KeyE) && matches!(&g.target.what, Some(Hovered::Prop(p)) if p.kind == PropKind::Bed) {
         let ok = crate::save::save(g);
+        g.pl.blink = BLINK;
         g.log.say(if ok { "You sleep. Game saved." } else { "You sleep, but the game could not be saved." });
         return;
     }
@@ -512,12 +599,29 @@ pub fn fight(g: &mut Game) {
 /// Point the camera and draw what the player holds.
 pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, bool) -> usize, bare: bool) {
     let Game { pl, input, mode, lamp_on, t, .. } = g;
-    s.eye = if pl.dead > 0.0 { pl.pos + Vec3::Y * 0.3 } else { pl.eye() };
-    s.turn = pl.turn() * Quat::from_rotation_z(if pl.dead > 0.0 { 1.3 } else { 0.0 });
+    s.eye = pl.eye();
+    s.turn = pl.turn();
+    let mut low = 0.0;
+    if pl.dead > 0.0 {
+        // Knees go first, then over sideways; the head bounces once.
+        let t = 4.0 - pl.dead;
+        let (sink, tip) = ((t / 0.5).min(1.0), ((t - 0.25) / 0.75).clamp(0.0, 1.0).powi(2));
+        let bounce = if t > 1.0 { ((t - 1.0) * 11.0).sin().max(0.0) * (-(t - 1.0) * 9.0).exp() * 0.12 } else { 0.0 };
+        let side = Vec3::new(pl.yaw.cos(), 0.0, -pl.yaw.sin());
+        s.eye += side * tip * -0.9 - Vec3::Y * (0.45 * sink * (2.0 - sink) + 0.98 * tip - bounce);
+        s.turn = Quat::from_rotation_y(pl.yaw) * Quat::from_rotation_z(1.4 * tip - bounce) * Quat::from_rotation_x(pl.pitch * (1.0 - tip) - 0.25 * sink * (1.0 - tip) + 0.1 * tip);
+        low = sink + tip;
+    } else if let Some(c) = &pl.climb {
+        // Head down over the edge, one shoulder first, hands off the gun.
+        let k = (c.t * std::f32::consts::PI).sin();
+        s.turn *= Quat::from_rotation_z(-0.09 * k) * Quat::from_rotation_x(-0.22 * k);
+        s.eye.y -= 0.35 * k * c.t;
+        low = k * 0.7;
+    }
     let zoom = input.button[1] && *mode == Mode::Play;
     s.fov = if !zoom { 65f32 } else if pl.weapon == Item::Rifle { 22.0 } else { 42.0 }.to_radians();
     let swing = if pl.weapon == Item::Crowbar { pl.cooldown / 0.55 } else { 0.0 };
-    let m = Mat4::from_rotation_translation(s.turn, s.eye) * Mat4::from_translation(Vec3::Y * pl.bob() * 0.3) * hold(pl.weapon, swing, pl.reload, pl.kick);
+    let m = Mat4::from_rotation_translation(s.turn, s.eye) * Mat4::from_translation(Vec3::Y * (pl.bob() * 0.3 - low * 0.6)) * hold(pl.weapon, swing, pl.reload, pl.kick);
     if !bare {
         s.add(model(pl.weapon.def().model, false), s.eye, 2.0, &[m], Vec3::ONE);
         // Your own body is only ever seen as a shadow.
@@ -545,5 +649,46 @@ fn hold(w: Item, swing: f32, reload: f32, kick: f32) -> Mat4 {
         }
         Item::Rifle => Mat4::from_rotation_translation(Quat::from_euler(EulerRot::XYZ, dip, 90f32.to_radians(), 0.0), Vec3::new(0.17, -0.19, -0.42 + back)),
         _ => Mat4::from_rotation_translation(Quat::from_euler(EulerRot::XYZ, dip, 90f32.to_radians(), 0.0), Vec3::new(0.17, -0.17, -0.45 + back)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geo::Shape;
+
+    /// What happens at something this high and deep, two metres up in the air on a floor of its own.
+    fn climb(high: f32, deep: f32, sill: Option<f32>) -> Option<(Vec3, Vec3)> {
+        let city = City::load();
+        let mut s = Solids::default();
+        let y = 60.0;
+        let q = |a: f32, b: f32| vec![Vec2::new(a, -9.0), Vec2::new(b, -9.0), Vec2::new(b, 9.0), Vec2::new(a, 9.0)];
+        s.add(1, Shape::Tile { p: q(-9.0, 9.0), c: y, g: Vec2::ZERO });
+        if deep > 0.0 {
+            s.add(1, Shape::Box { at: Vec2::new(0.5 + deep / 2.0, 0.0), half: Vec2::new(deep / 2.0, 5.0), rot: Vec2::X, y0: y, y1: y + high });
+        } else {
+            s.add(1, Shape::Wall { a: Vec2::new(0.5, -5.0), b: Vec2::new(0.5, 5.0), y0: y, y1: y + high });
+        }
+        if let Some(top) = sill {
+            s.add(1, Shape::Wall { a: Vec2::new(0.5, -5.0), b: Vec2::new(0.5, 5.0), y0: y + top, y1: y + 3.0 });
+        }
+        ledge(&city, &s, Vec3::new(0.0, y, 0.0), Vec2::X).map(|(a, b)| (a - Vec3::Y * y, b - Vec3::Y * y))
+    }
+    #[test]
+    fn climbs_what_arms_can_reach() {
+        // Over a low wall and through a window: down on the other side.
+        for (h, top) in [(1.1, None), (1.8, None), (0.95, Some(2.3))] {
+            let (over, to) = climb(h, 0.0, top).expect("over");
+            assert!((over.y - h).abs() < 0.05 && to.y < 0.05 && to.x > 0.9, "{h}: {over} {to}");
+        }
+        // Onto a car or a container's worth of crates.
+        for h in [0.9, 1.4, 2.0] {
+            let (_, to) = climb(h, 2.0, None).expect("onto");
+            assert!((to.y - h).abs() < 0.05, "{h}: {to}");
+        }
+        // Not up a house, not through a slit, and steps need no climbing.
+        assert!(climb(3.0, 0.0, None).is_none() && climb(3.0, 2.0, None).is_none());
+        assert!(climb(0.95, 0.0, Some(1.5)).is_none());
+        assert!(climb(0.3, 2.0, None).is_none());
     }
 }

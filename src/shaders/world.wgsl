@@ -395,7 +395,7 @@ struct SkyOut { @builtin(position) clip: vec4<f32>, @location(0) far: vec4<f32> 
         n += blobs(p * o + o * 17.0) * 0.5 / o;
     }
     let sun = max(dot(d, SUN), 0.0);
-    let blue = mix(vec3(0.30, 0.36, 0.38), vec3(0.07, 0.14, 0.24), sqrt(max(d.y, 0.0))) + F.air.sun * (pow(sun, 900.0) * 3.0 + pow(sun, 12.0) * 0.04);
+    let blue = mix(vec3(0.27, 0.37, 0.45), vec3(0.045, 0.14, 0.33), sqrt(max(d.y, 0.0))) + F.air.sun * (pow(sun, 900.0) * 3.0 + pow(sun, 12.0) * 0.04);
     let cloud = mix(F.air.dark, F.air.pale, clamp((n - 0.32) * 2.6, 0.0, 1.0));
     let c = mix(blue, cloud, smoothstep(0.62, 0.9, n + F.air.cover * 0.9));
     return grade(mix(F.air.fog, c, clamp(d.y * 4.5 - 0.1, 0.0, 1.0)) + F.air.flash * F.air.pale);

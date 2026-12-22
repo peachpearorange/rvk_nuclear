@@ -105,6 +105,19 @@ impl Item {
     }
 }
 
+/// The sections of the inventory.
+pub const SECTIONS: [&str; 4] = ["WEAPONS", "CONSUMABLES", "GEAR", "MISC"];
+impl Item {
+    pub fn section(self) -> usize {
+        match self.def().usage {
+            Use::Weapon(_) | Use::Thrown(_) | Use::Ammo => 0,
+            Use::Aid(..) => 1,
+            _ if self == Item::ArmourPlate => 2,
+            _ => 3,
+        }
+    }
+}
+
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Bag(pub BTreeMap<Item, u32>);
 impl Bag {

@@ -1,7 +1,7 @@
 //! Scripted play for automated checks. Set RVK_TEST to a `;`-separated script, e.g.
 //!   RVK_TEST="go 0 0 90 -5; shot out/a; key KeyE; wait 5; state"
 //! go X Z YAW PITCH (degrees) | at PLACE YAW PITCH [back metres] | scene KIND METRES [ANGLE] | fly Y | key/hold/release NAME | click
-//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | gallery METRES MODEL... | shot PATH | state. The game exits at the end.
+//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | gallery METRES MODEL... | shot PATH | hurt HP DX DZ (from there) | state. The game exits at the end.
 use crate::player::*;
 use crate::Game;
 use crate::npc::*;
@@ -154,6 +154,10 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             }
             s.bare = true;
             return Do::Still;
+        }
+        "hurt" => {
+            pl.hurt(f(1));
+            pl.hits.push((pl.pos.xz() + Vec2::new(f(2), f(3)), 1.5));
         }
         "wait" => s.wait = f(1) as u32,
         "shot" => {

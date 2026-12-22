@@ -21,6 +21,7 @@ mod quest;
 mod save;
 mod sculpt;
 mod sound;
+mod streets;
 #[cfg(not(target_arch = "wasm32"))]
 mod testdrive;
 mod town;
@@ -66,6 +67,10 @@ pub struct Game {
     pub last_mode: Mode,
     /// Highlighted row in whichever list is open.
     pub cur: usize,
+    /// Section of the inventory on show.
+    pub tab: usize,
+    /// How long W or S has been held in a list.
+    pub hold: f32,
     pub target: player::Target,
     pub map: ui::MapView,
     pub log: player::Log,
@@ -102,7 +107,7 @@ impl Game {
         let save = save::last();
         Game {
             input: default(), city, blast, cover, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), boxes: default(), found: default(),
-            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, target: default(), map: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
+            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, tab: 0, hold: 0.0, target: default(), map: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
             lamp_on: false, placed: false, ready: false, busy: false, tick: 0.0, t: 0.0, dt: 0.0,
         }
     }

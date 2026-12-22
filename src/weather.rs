@@ -53,7 +53,7 @@ impl Sky {
         let a = Air { sun: v(6.5, 5.15, 3.05), light: 1.0, fog: v(0.243, 0.243, 0.162), thick: 0.0011, dark: srgb(0.36, 0.37, 0.33), pale: srgb(0.72, 0.7, 0.58), cover: 1.0, wind: v(1.5, 0.0, 0.6), ..default() };
         match self {
             Overcast => a,
-            Clear => Air { sun: v(8.6, 7.1, 5.0), fog: v(0.29, 0.33, 0.32), thick: 0.0007, dark: srgb(0.55, 0.56, 0.54), pale: srgb(0.88, 0.86, 0.79), cover: 0.25, ..a },
+            Clear => Air { sun: v(8.6, 7.1, 5.0), fog: v(0.29, 0.36, 0.4), thick: 0.0007, dark: srgb(0.55, 0.56, 0.54), pale: srgb(0.88, 0.86, 0.79), cover: 0.25, ..a },
             Fog => Air { sun: v(1.1, 1.0, 0.8), light: 0.9, fog: v(0.27, 0.28, 0.25), thick: 0.016, dark: v(0.25, 0.26, 0.23), pale: v(0.29, 0.3, 0.27), wind: v(0.4, 0.0, 0.2), ..a },
             Rain => Air { sun: v(0.8, 0.8, 0.75), light: 0.62, fog: v(0.13, 0.145, 0.14), thick: 0.0035, dark: srgb(0.24, 0.26, 0.27), pale: srgb(0.44, 0.47, 0.47), wind: v(3.0, 0.0, 1.0), rain: 1.0, wet: 1.0, ..a },
             Snow => Air { sun: v(1.3, 1.3, 1.25), light: 0.9, fog: v(0.36, 0.39, 0.41), thick: 0.0065, dark: srgb(0.5, 0.53, 0.55), pale: srgb(0.68, 0.7, 0.72), wind: v(1.2, 0.0, 0.8), snow: 1.0, white: 1.0, ..a },

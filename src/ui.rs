@@ -6,6 +6,7 @@ use crate::gfx::Pixels;
 use crate::input::{Input, Key};
 use crate::items::*;
 use crate::notes::NOTES;
+use crate::npc::Kind;
 use crate::player::*;
 use crate::prelude::*;
 use crate::quest::*;
@@ -16,6 +17,7 @@ use std::collections::{BTreeSet, HashMap};
 
 const GREEN: [u8; 4] = [26, 255, 128, 255];
 const DIM: [u8; 4] = [26, 255, 128, 64];
+const RED: [u8; 4] = [255, 60, 45, 255];
 
 // ------------------------------------------------------------------------------ drawing
 
@@ -98,6 +100,11 @@ impl Ui<'_> {
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, col: [u8; 4]) {
         let k = self.k;
         self.quad((x * k).round(), (y * k).round(), (w * k).round(), (h * k).round(), [0.0; 4], col, 0);
+    }
+    /// Four corners in order.
+    fn shape(&mut self, p: [Vec2; 4], col: [u8; 4]) {
+        let c = |i: usize| UiVert { pos: (p[i] * self.k).to_array(), uv: [0.0; 2], col, kind: 0 };
+        self.v.extend([c(0), c(1), c(2), c(0), c(2), c(3)]);
     }
     /// Width of one letter; the font is monospaced.
     fn cell(&self, size: f32) -> f32 {
@@ -230,13 +237,14 @@ pub fn discover(g: &mut Game) {
 }
 
 /// Rows of the open list.
-fn rows(mode: Mode, pl: &Player, boxes: &HashMap<u64, Bag>, quest: Quest) -> Vec<String> {
+fn rows(mode: Mode, tab: usize, pl: &Player, boxes: &HashMap<u64, Bag>, quest: Quest) -> Vec<String> {
     let count = |i: &Item, n: &u32| if *n > 1 { format!("{} ({n})", i.def().name) } else { i.def().name.to_string() };
     match mode {
         Mode::Items => pl
             .bag
             .0
             .iter()
+            .filter(|(i, _)| i.section() == tab)
             .map(|(i, n)| {
                 let d = i.def();
                 let info = match d.usage {
@@ -275,7 +283,7 @@ pub fn menus(g: &mut Game) {
         }
         return;
     }
-    let Game { input: keys, mode, cur, pl, boxes, quest, log, snd, last_mode: last, map, city, dt, .. } = g;
+    let Game { input: keys, mode, cur, tab, hold, pl, boxes, quest, log, snd, last_mode: last, map, city, dt, .. } = g;
     if *mode != Mode::Start && keys.just_pressed(Key::Tab) || keys.just_pressed(Key::Escape) && !matches!(*mode, Mode::Play | Mode::Start) {
         *mode = if *mode == Mode::Play && pl.dead == 0.0 { Mode::Items } else { Mode::Play };
         *cur = 0;
@@ -303,9 +311,29 @@ pub fn menus(g: &mut Game) {
     if *mode == Mode::Play {
         return;
     }
-    let n = rows(*mode, pl, boxes, *quest).len();
-    let up = keys.just_pressed(Key::ArrowUp) || keys.just_pressed(Key::KeyW) || keys.wheel > 0.0;
-    let down = keys.just_pressed(Key::ArrowDown) || keys.just_pressed(Key::KeyS) || keys.wheel < 0.0;
+    if *mode == Mode::Items {
+        let step = [(Key::KeyD, 1), (Key::ArrowRight, 1), (Key::KeyA, 3), (Key::ArrowLeft, 3)].iter().filter(|(k, _)| keys.just_pressed(*k)).map(|k| k.1).sum::<usize>();
+        if step > 0 {
+            *tab = (*tab + step) % 4;
+            *cur = 0;
+        }
+    }
+    let n = rows(*mode, *tab, pl, boxes, *quest).len();
+    // Holding the key keeps the list moving.
+    let mut go = |a: Key, b: Key| {
+        if keys.just_pressed(a) || keys.just_pressed(b) {
+            *hold = -0.35;
+            return true;
+        }
+        if keys.pressed(a) || keys.pressed(b) {
+            *hold += *dt;
+        }
+        let again = (keys.pressed(a) || keys.pressed(b)) && *hold > 0.0;
+        *hold -= if again { 0.07 } else { 0.0 };
+        again
+    };
+    let up = go(Key::ArrowUp, Key::KeyW) || keys.wheel > 0.0;
+    let down = go(Key::ArrowDown, Key::KeyS) || keys.wheel < 0.0;
     if up {
         *cur = cur.saturating_sub(1);
     }
@@ -316,7 +344,7 @@ pub fn menus(g: &mut Game) {
     let ok = keys.just_pressed(Key::KeyE) || keys.just_pressed(Key::Enter);
     match *mode {
         Mode::Items => {
-            let Some(i) = pl.bag.0.keys().nth(*cur).copied() else { return };
+            let Some(i) = pl.bag.0.keys().filter(|i| i.section() == *tab).nth(*cur).copied() else { return };
             if keys.just_pressed(Key::KeyX) && !matches!(i.def().usage, Use::Quest) {
                 let n = pl.bag.count(i);
                 let lone = pl.weapon == i;
@@ -394,6 +422,11 @@ pub fn menus(g: &mut Game) {
     }
 }
 
+/// How far to the right of straight ahead something is, radians.
+fn off(pl: &Player, p: Vec2) -> f32 {
+    let d = p - pl.pos.xz();
+    (d.x.atan2(-d.y) + pl.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+}
 /// One line of compass: heading letters, plus a marker for the quest and found places.
 fn compass(pl: &Player, city: &City, found: &BTreeSet<String>, quest: Option<&str>) -> String {
     const N: i32 = 33;
@@ -450,6 +483,23 @@ fn hud(g: &Game, u: &mut Ui) {
     let rate = if pl.rad_rate > 0.05 { format!("  +{:.1}/s", pl.rad_rate) } else { String::new() };
     u.text(40.0, h - 78.0, 20.0, 0.0, &format!("HP {:.0}/{:.0}   RADS {:.0}{rate}", pl.hp.max(0.0), pl.max_hp(), pl.rads));
     u.text(40.0, h - 104.0, 20.0, 0.0, &compass(pl, &g.city, &g.found, g.quest.marker(&pl.bag)));
+    // Enemies nearby, in red along the compass.
+    let cell = u.cell(20.0);
+    for n in g.npcs.iter().filter(|n| n.hp > 0.0 && !matches!(n.kind, Kind::Survivor(_)) && n.pos.distance(pl.pos) < 50.0) {
+        let d = off(pl, n.pos.xz()) / 1.7;
+        if d.abs() < 1.0 {
+            u.rect(40.0 + cell * (17.5 + d * 16.5) - 3.5, h - 97.0, 7.0, 7.0, RED);
+        }
+    }
+    // Where the last blows came from, on a ring round the crosshair.
+    for (p, left) in &pl.hits {
+        let a = off(pl, *p);
+        for i in -4..4 {
+            let at = |i: i32, r: f32| Vec2::new(w, h) / 2.0 + Vec2::new((a + i as f32 * 0.07).sin(), -(a + i as f32 * 0.07).cos()) * r;
+            let thick = |i: i32| 18.0 - 3.5 * i.abs() as f32;
+            u.shape([at(i, 150.0), at(i + 1, 150.0), at(i + 1, 150.0 + thick(i + 1)), at(i, 150.0 + thick(i))], [255, 40, 30, (left.min(1.0) * 220.0) as u8]);
+        }
+    }
     let ammo = match pl.weapon.weapon().and_then(|w| w.ammo) {
         Some(_) if pl.reload > 0.0 => "RELOADING".into(),
         Some(a) => format!("{} / {}", pl.clip.get(&pl.weapon).copied().unwrap_or(0), pl.bag.count(a)),
@@ -468,6 +518,12 @@ fn hud(g: &Game, u: &mut Ui) {
         u.text(w / 2.0, h * 0.42, 40.0, 0.5, "YOU ARE DEAD");
     } else {
         u.rect(w / 2.0 - 2.5, h / 2.0 - 2.5, 5.0, 5.0, GREEN);
+    }
+    // Eyelids.
+    let shut = pl.shut();
+    if shut > 0.0 {
+        u.rect(0.0, 0.0, w, h / 2.0 * shut + 1.0, [0, 0, 0, 255]);
+        u.rect(0.0, h - h / 2.0 * shut - 1.0, w, h / 2.0 * shut + 2.0, [0, 0, 0, 255]);
     }
 }
 
@@ -503,7 +559,7 @@ fn panel(g: &Game, u: &mut Ui) {
     };
     u.text(x, y + 14.0, 26.0, 0.0, &title);
     let help = match mode {
-        Mode::Items => "W/S or wheel: select   E: use/equip   X: discard   Q: map   TAB: close",
+        Mode::Items => "W/S or wheel: select   A/D: section   E: use/equip   X: discard   Q: map   TAB: close",
         Mode::Map => "Drag or WASD: move   Wheel: zoom   SPACE: find me   Q: items   TAB: close",
         Mode::Craft => "W/S or wheel: select   E: make   TAB: close",
         Mode::Loot(_) => "W/S or wheel: select   E: take   R: take all   TAB: close",
@@ -520,7 +576,7 @@ fn panel(g: &Game, u: &mut Ui) {
     let size = 24.0;
     // What the chosen item breaks down into, in a column of its own.
     let chosen = match mode {
-        Mode::Items => pl.bag.0.keys().nth(g.cur).copied(),
+        Mode::Items => pl.bag.0.keys().filter(|i| i.section() == g.tab).nth(g.cur).copied(),
         Mode::Loot(id) => g.boxes.get(&id).and_then(|b| b.0.keys().nth(g.cur).copied()),
         _ => None,
     };
@@ -531,12 +587,16 @@ fn panel(g: &Game, u: &mut Ui) {
         let t = format!("{}\n\nBREAKS DOWN INTO\n{}", wrap(&chosen.unwrap().def().name.to_uppercase(), (side / u.cell(size)) as usize), parts.iter().map(|(i, n)| format!("  {n} {}", i.def().name)).collect::<Vec<_>>().join("\n"));
         u.text(sx, top, size, 0.0, &t);
     }
-    let show = ((h - head - foot - 30.0) / (size * 1.2)) as usize;
+    let show = ((h - head - foot - 30.0) / (size * 1.2)) as usize - if mode == Mode::Items { 2 } else { 0 };
     let n = ((w - side) / u.cell(size)) as usize;
-    let list = rows(mode, pl, &g.boxes, quest);
+    let list = rows(mode, g.tab, pl, &g.boxes, quest);
     let from = g.cur.saturating_sub(show - 4).min(list.len().saturating_sub(show));
     let list = list.iter().enumerate().skip(from).take(show).map(|(i, r)| format!("{} {r}", if i == g.cur { ">" } else { " " })).collect::<Vec<_>>().join("\n");
     let body = match mode {
+        Mode::Items => {
+            let tabs = SECTIONS.iter().enumerate().map(|(i, s)| if i == g.tab { format!("[{s}]") } else { format!(" {s} ") }).collect::<Vec<_>>().join("  ");
+            format!("{tabs}\n\n{}", if list.is_empty() { "  Nothing." } else { &list })
+        }
         Mode::Talk(w, n) => format!("{}\n\n{list}", line(w, n, quest, &pl.bag).0),
         Mode::Note(n) => NOTES[n].body.into(),
         Mode::Loot(_) if list.is_empty() => "Empty.".into(),

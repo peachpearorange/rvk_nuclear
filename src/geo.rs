@@ -259,6 +259,11 @@ impl Solids {
                     let l = rot.conj_mul(p - *at);
                     if l.x.abs() < half.x && l.y.abs() < half.y { *y1 } else { continue }
                 }
+                // Walls have a top too.
+                Shape::Wall { a, b, y1, .. } if *y1 <= top && *y1 > y => {
+                    let t = ((p - *a).dot(*b - *a) / a.distance_squared(*b).max(1e-6)).clamp(0.0, 1.0);
+                    if p.distance(a.lerp(*b, t)) < WALL_R { *y1 } else { continue }
+                }
                 _ => continue,
             };
             if h <= top && h > y {

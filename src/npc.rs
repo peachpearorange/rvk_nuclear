@@ -151,6 +151,8 @@ pub struct Npc {
     wait: f32,
     cooldown: f32,
     windup: f32,
+    /// Where it reckons the player will be when it fires.
+    aim: Vec2,
     dodge: f32,
     stuck: f32,
     pub yaw: f32,
@@ -163,7 +165,7 @@ pub struct Npc {
 impl Npc {
     /// Standing at p, doing this.
     pub fn posed(kind: Kind, pos: Vec3, yaw: f32, act: Act, clock: f32) -> Npc {
-        Npc { id: 0, kind, pos, hp: 100.0, alert: 0.0, home: Vec2::ZERO, wander: Vec2::ZERO, wait: 0.0, cooldown: 0.0, windup: 0.0, dodge: 0.0, stuck: 0.0, yaw, act, clock, was: (act, clock) }
+        Npc { id: 0, kind, pos, hp: 100.0, alert: 0.0, home: Vec2::ZERO, wander: Vec2::ZERO, wait: 0.0, cooldown: 0.0, windup: 0.0, aim: Vec2::ZERO, dodge: 0.0, stuck: 0.0, yaw, act, clock, was: (act, clock) }
     }
     fn act(&mut self, a: Act) {
         if self.act != a {
@@ -392,17 +394,31 @@ pub fn think(g: &mut Game) {
                 if st.shoots > 0.0 {
                     snd.play(if n.kind == Kind::Robot { Sound::Laser } else { Sound::Shot }, vol);
                     let seed = now + n.id as f32 * 0.37;
-                    let hit = sees && fastrand(seed) < 0.75 - flat / st.shoots * 0.4;
-                    let miss = if hit { Vec3::ZERO } else { Vec3::new(fastrand(seed + 1.0) - 0.5, fastrand(seed + 2.0) * 0.8, fastrand(seed + 3.0) - 0.5) * 2.2 };
+                    // Every part of you behind something is a part it can't hit, moving makes it harder, and changing
+                    // course after it took aim harder still.
+                    let parts = [1.55, 1.25, 0.95, 0.6, 0.25].map(|y| pl.pos + Vec3::Y * y);
+                    let open: Vec<Vec3> = parts.into_iter().filter(|p| solids.sees(city, mouth, *p)).collect();
+                    let off = n.aim.distance(pl.pos.xz());
+                    let chance = (0.75 - flat / st.shoots * 0.4) * open.len() as f32 / 5.0 * (1.0 - pl.speed.min(7.0) * 0.05) * (-(off / 0.7).powi(2)).exp();
+                    let hit = fastrand(seed) < chance;
+                    let miss = Vec3::new(fastrand(seed + 1.0) - 0.5, fastrand(seed + 2.0) * 0.8, fastrand(seed + 3.0) - 0.5) * 2.2;
                     let gun = mouth - Vec3::Y * 0.2 + up(to.xz().normalize_or_zero() * 0.6, 0.0);
-                    let end = eye - Vec3::Y * 0.35 + miss;
+                    let mut end = if hit { open[open.len() / 2] } else { eye - Vec3::Y * 0.35 + miss };
+                    // What misses you hits the wall or car you are behind.
+                    let d = (end - mouth).normalize_or(Vec3::Z);
+                    if !hit && let Some(t) = solids.ray(city, mouth, d, 60.0) {
+                        end = mouth + d * t;
+                        fx.strike(end, solids.normal(city, mouth, d, t).unwrap_or(-d), false);
+                    }
                     if n.kind == Kind::Robot { fx.laser(gun, end) } else { fx.shot(gun, (end - gun).normalize_or(Vec3::Z), end, 1.3) }
                     if hit {
                         pl.hurt(st.damage);
+                        pl.hits.push((n.pos.xz(), 1.5));
                         snd.play(Sound::Hurt, 0.6);
                     }
                 } else if flat < reach + 0.5 && to.y.abs() < 1.8 {
                     pl.hurt(st.damage);
+                    pl.hits.push((n.pos.xz(), 1.5));
                     if matches!(n.kind, Kind::Draugur | Kind::Ember | Kind::Haugbui) {
                         pl.rads = (pl.rads + 9.0).min(1000.0);
                     }
@@ -416,6 +432,7 @@ pub fn think(g: &mut Game) {
             n.act(Act::Idle);
             if n.cooldown == 0.0 {
                 n.windup = 0.45;
+                n.aim = pl.pos.xz() + pl.vel * n.windup;
             }
             continue;
         }

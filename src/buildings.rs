@@ -370,6 +370,7 @@ impl<'a> Plan<'a> {
         // ---- walls
         for (ei, e) in self.edges.iter().enumerate() {
             let inn = -e.out * THICK;
+            let mut named = false;
             for i in 0..e.n {
                 let (a, b) = (e.at(i), e.at(i + 1));
                 let (ia, ib) = (if i == 0 { e.ina } else { inn }, if i + 1 == e.n { e.inb } else { inn });
@@ -434,6 +435,18 @@ impl<'a> Plan<'a> {
                                     let len = q.range(0.4, 1.0);
                                     crack(out.small(Mat::Paint), &mut q, up(c, y0 + y + yy) + n, u, Vec3::Y, Vec2::new(sx * 0.7, sy), len, 0.018);
                                 }
+                            }
+                        }
+                        if s == 0 && matches!(&*self.b.usage, "shop" | "food") && h >= STOREY && w > 1.8 && city.building_at(a.lerp(b, 0.5) + e.out * 2.5).is_none() {
+                            let mut q = Rng::new(self.seed * 83 + ei as u64 * 139 + i as u64 * 11);
+                            let (o, u, n) = (up(a, y0 + y), up((b - a) / w, 0.0), up(e.out, 0.0));
+                            if !named && w > 2.0 {
+                                let name = *q.pick(&crate::streets::SHOPS);
+                                crate::streets::shop_front(out, &mut q, o, u, n, w, Some(name));
+                                named = true;
+                            }
+                            if !door && !gone && q.chance(0.6) {
+                                crate::streets::shop_front(out, &mut q, o, u, n, w, None);
                             }
                         }
                         // head of the opening
@@ -663,31 +676,112 @@ impl<'a> Plan<'a> {
             details::fence(out, &mut fallen, city, cover, c, &fronts);
         }
 
-        // ---- inner walls
-        if self.b.area > 55.0 && self.b.usage != "workshop" && self.b.mat != "glass" {
-            for s in 0..levels {
-                let mut lines: Vec<(bool, i32)> = vec![];
-                let mut x = i0 + 3 + (r.u() % 2) as i32;
-                while x < i1 - 2 {
-                    lines.push((true, x));
-                    x += 3 + (r.u() % 3) as i32;
+        // ---- inner walls: the same rooms on every floor
+        let mut inner_walls: Vec<(i32, Vec2, Vec2)> = vec![];
+        if self.b.area > 40.0 && self.b.usage != "workshop" && self.b.mat != "glass" {
+            let mut parts = vec![];
+            let hall = matches!(&*self.b.usage, "shop" | "food" | "bar" | "church");
+            let big = if hall { 6 } else { 3 + (r.u() % 2) as i32 };
+            let (w, h) = (i1 - i0, j1 - j0);
+            if !hall && w.min(h) >= 6 && w.max(h) >= 8 {
+                // A corridor down the middle, with rooms off it.
+                let vert = h > w;
+                let (lo, hi, a, b) = if vert { (j0, j1, i0, i1) } else { (i0, i1, j0, j1) };
+                // Beside the stairs, when it can be.
+                let mut mid = (a + b) / 2;
+                if let Some((_, y)) = stairs && !vert {
+                    mid = if y + 2 <= b - 2 { y + 1 } else { y - 1 };
+                    mid = mid.clamp(a + 2, b - 3);
                 }
-                for (_, x) in lines {
-                    let doorway = r.u() as i32;
-                    for j in j0..j1 {
-                        let near_stairs = stairs.is_some_and(|(a, b)| (x - a) >= -1 && (x - a) <= 3 && (j - b).abs() <= 1);
-                        if (j - j0 - doorway).rem_euclid(4) == 1 || near_stairs || !whole(x, j) || !whole(x - 1, j) || !has(s, x, j) || !has(s, x - 1, j) || !has(s + 1, x, j) {
+                for (line, x, y) in [(mid, a, mid), (mid + 1, mid + 1, b)] {
+                    let mut at = lo;
+                    while at < hi {
+                        let mut to = at + 3 + (r.u() % 2) as i32;
+                        if hi - to < 3 {
+                            to = hi;
+                        }
+                        parts.push(Part { vert, line, lo: at, hi: to });
+                        if to < hi {
+                            parts.push(Part { vert: !vert, line: to, lo: x, hi: y });
+                        }
+                        let q = if vert { [x, y, at, to] } else { [at, to, x, y] };
+                        divide(&mut r, &mut parts, q, 5);
+                        at = to;
+                    }
+                }
+            } else {
+                divide(&mut r, &mut parts, [i0, i1, j0, j1], big);
+            }
+            let node = |vert: bool, line: i32, t: i32| {
+                let (x, y) = if vert { (line, t) } else { (t, line) };
+                self.world(Vec2::new(x as f32 * CELL, self.mid_w() + y as f32 * CELL))
+            };
+            for p in parts {
+                let side = |t: i32, k: i32| if p.vert { (p.line - k, t) } else { (t, p.line - k) };
+                let cells: Vec<i32> = (p.lo..p.hi).filter(|t| (0..2).all(|k| whole(side(*t, k).0, side(*t, k).1))).collect();
+                // Without room for a door there can be no wall.
+                let Some(&door) = cells.get(((r.f() * 0.6 + 0.2) * cells.len() as f32) as usize) else { continue };
+                for s in 0..levels {
+                    for t in p.lo..p.hi {
+                        let ((x, y), (x2, y2)) = (side(t, 0), side(t, 1));
+                        if !(has(s, x, y) && has(s, x2, y2) && has(s + 1, x, y) && has(s + 1, x2, y2)) || self.d.amount > 0.4 && r.chance(self.d.amount * 0.3) {
                             continue;
                         }
-                        if self.d.amount > 0.4 && r.chance(self.d.amount * 0.4) {
+                        // Room to get on and off the stairs.
+                        if stairs.is_some_and(|(a, b)| if p.vert { p.line >= a - 1 && p.line <= a + 3 && (t - b).abs() <= 1 } else { p.line >= b && p.line <= b + 1 && t >= a - 1 && t <= a + 2 || (p.line == b - 1 || p.line == b + 2) && (t == a - 1 || t == a + 2) }) {
                             continue;
                         }
-                        let k = self.corners(x, j);
-                        if self.mound(k[0]) > 0.3 {
+                        let (mut a, mut b) = (node(p.vert, p.line, t), node(p.vert, p.line, t + 1));
+                        let d = (b - a) / CELL;
+                        // The outer cells end inside the outer wall.
+                        match (inside(&self.b.poly, a), inside(&self.b.poly, b)) {
+                            (true, true) => {}
+                            (false, false) => continue,
+                            (left, _) => {
+                                let (mut x, mut y) = if left { (a, b) } else { (b, a) };
+                                for _ in 0..12 {
+                                    let m = x.lerp(y, 0.5);
+                                    if inside(&self.b.poly, m) { x = m } else { y = m }
+                                }
+                                let end = x - if left { d } else { -d } * 0.1;
+                                if left { b = end } else { a = end }
+                                if (b - a).dot(d) < 0.05 {
+                                    continue;
+                                }
+                            }
+                        }
+                        let m = a.lerp(b, 0.5);
+                        // Not right behind an outer wall, nor in front of a way in.
+                        let near = |p: Vec2, a: Vec2, b: Vec2| p.distance(a.lerp(b, ((p - a).dot(b - a) / a.distance_squared(b).max(1e-6)).clamp(0.0, 1.0)));
+                        if self.mound(m) > 0.3 && s == 0
+                            || !inside(&self.b.poly, m)
+                            || self.edges.iter().any(|e| e.out.dot(d).abs() < 0.7 && near(m, e.a, e.b) < 0.8)
+                            || s == 0 && open.iter().any(|&(ei, i)| [0.6, 1.3].iter().any(|k| near(self.edges[ei].at(i).lerp(self.edges[ei].at(i + 1), 0.5) - self.edges[ei].out * k, a, b) < 0.75))
+                        {
                             continue;
                         }
-                        let (a, b, t) = (k[0], k[3], -self.u * 0.1);
-                        self.wall(out, Mat::Plaster, b, a, [t; 2], s as f32 * STOREY, (s + 1) as f32 * STOREY - 0.2, inner, inner, inner);
+                        let (lo, hi) = (s as f32 * STOREY, (s + 1) as f32 * STOREY - 0.2);
+                        let n = d.perp() * 0.05;
+                        let col = inner * if self.b.usage == "office" { 1.0 } else { 0.85 };
+                        let mut bit = |a: Vec2, b: Vec2, lo: f32| self.wall(out, Mat::Plaster, a - n, b - n, [n * 2.0; 2], lo, hi, col, col, col);
+                        if t == door {
+                            bit(a, m - d * 0.55, lo);
+                            bit(m + d * 0.55, b, lo);
+                            bit(m - d * 0.55, m + d * 0.55, lo + 2.1);
+                            let g = out.g(Mat::Concrete);
+                            let (a, b, y) = (m - d * 0.55, m + d * 0.55, y0 + lo + 2.1);
+                            g.face(up(a + n, y), up(b + n, y), up(b - n, y), up(a - n, y), col);
+                            // casing
+                            let turn = Quat::from_rotation_y(-d.y.atan2(d.x));
+                            for x in [-0.55, 0.55] {
+                                out.small(Mat::Paint).block(up(m + d * x, y0 + lo + 1.05), Vec3::new(0.035, 1.05, 0.075), turn, Vec3::splat(0.3) * soot);
+                            }
+                            out.small(Mat::Paint).block(up(m, y), Vec3::new(0.62, 0.04, 0.075), turn, Vec3::splat(0.3) * soot);
+                        } else {
+                            // Corners overlap a little, so that none stays open.
+                            bit(a - d * 0.04, b + d * 0.04, lo);
+                        }
+                        inner_walls.push((s, a, b));
                     }
                 }
             }
@@ -718,6 +812,10 @@ impl<'a> Plan<'a> {
                     }
                     let f = r.pick(furniture(&self.b.usage));
                     if f.half.x * 2.0 > e.a.distance(e.b) {
+                        continue;
+                    }
+                    let c = m - e.out * (THICK + 0.06 + f.half.y);
+                    if inner_walls.iter().any(|(l, a, b)| *l == s && c.distance(a.lerp(*b, ((c - *a).dot(*b - *a) / a.distance_squared(*b)).clamp(0.0, 1.0))) < f.half.x + 0.1) {
                         continue;
                     }
                     count += 1;
@@ -773,6 +871,33 @@ impl<'a> Plan<'a> {
         g.face(up(a2, l), up(a, l), up(a, h), up(a2, h), cap);
         out.shapes.push(Shape::Wall { a: a + inn[0] / 2.0, b: b + inn[1] / 2.0, y0: l, y1: h });
     }
+}
+
+/// A wall between rooms, along a line of the grid of cells.
+struct Part {
+    vert: bool,
+    line: i32,
+    lo: i32,
+    hi: i32,
+}
+/// Split a block of cells (x from, to, y from, to) into rooms no more than `big` cells long.
+fn divide(r: &mut Rng, parts: &mut Vec<Part>, [x0, x1, y0, y1]: [i32; 4], big: i32) {
+    let (w, h) = (x1 - x0, y1 - y0);
+    if w.max(h) <= big || w.max(h) < 4 {
+        return;
+    }
+    let vert = w > h || w == h && r.chance(0.5);
+    let (lo, hi) = if vert { (x0, x1) } else { (y0, y1) };
+    let line = lo + 2 + (r.f() * (hi - lo - 3) as f32) as i32;
+    let (a, b) = if vert {
+        parts.push(Part { vert, line, lo: y0, hi: y1 });
+        ([x0, line, y0, y1], [line, x1, y0, y1])
+    } else {
+        parts.push(Part { vert, line, lo: x0, hi: x1 });
+        ([x0, x1, y0, line], [x0, x1, line, y1])
+    };
+    divide(r, parts, a, big);
+    divide(r, parts, b, big);
 }
 
 fn far_poly(g: &mut Geo, p: &[Vec2], y: impl Fn(Vec2) -> f32, c: Vec3) {
@@ -856,6 +981,7 @@ pub fn furniture(usage: &str) -> &'static [Furniture] {
 mod tests {
     use super::*;
     use crate::player::{HEIGHT, RADIUS, slide};
+    use std::collections::HashSet;
 
     /// Walk a body straight, following the ground, and return where it ends up.
     fn walk(city: &City, solids: &Solids, mut p: Vec3, dir: Vec2, dist: f32) -> Vec3 {
@@ -897,5 +1023,47 @@ mod tests {
         assert!(doors > 300 && stairs > 100);
         assert!(doors_ok * 100 >= doors * 95, "doors {doors_ok}/{doors}");
         assert!(stairs_ok * 100 >= stairs * 95, "stairs {stairs_ok}/{stairs}");
+    }
+
+    /// Every room can be walked into from the front door.
+    #[test]
+    fn rooms_have_ways_in() {
+        let (city, blast, cover) = crate::world::make();
+        let (mut all, mut reached, mut walls) = (0, 0, 0);
+        for i in (0..city.buildings.len()).step_by(11) {
+            if blast.damage[i].amount > 0.5 || city.buildings[i].area < 60.0 {
+                continue;
+            }
+            let mut b = Built::default();
+            let plan = Plan::new(&city, &blast, i);
+            plan.near(&city, &blast, &cover, &mut b);
+            let mut solids = Solids::default();
+            b.shapes.into_iter().for_each(|s| solids.add(1, s));
+            let Some((door, out)) = b.doors.first().copied() else { continue };
+            let (i0, i1, j0, j1) = plan.range(CELL);
+            let y = plan.y0;
+            let whole: HashSet<(i32, i32)> = (i0..i1).flat_map(|i| (j0..j1).map(move |j| (i, j))).filter(|&(i, j)| inside(&plan.b.poly, plan.cell_mid(i, j, CELL)) && solids.floor(&city, plan.cell_mid(i, j, CELL), y + 0.6) < y + 0.3).collect();
+            let start = door - out * 1.2;
+            let Some(&first) = whole.iter().min_by(|a, b| plan.cell_mid(a.0, a.1, CELL).distance(start).total_cmp(&plan.cell_mid(b.0, b.1, CELL).distance(start))) else { continue };
+            let (mut seen, mut todo) = (HashSet::from([first]), vec![first]);
+            while let Some(c) = todo.pop() {
+                for (x, z) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
+                    let n = (c.0 + x, c.1 + z);
+                    if whole.contains(&n) && !seen.contains(&n) {
+                        let (p, q) = (plan.cell_mid(c.0, c.1, CELL), plan.cell_mid(n.0, n.1, CELL));
+                        if walk(&city, &solids, up(p, y), (q - p).normalize(), CELL + 0.1).xz().distance(q) < 0.6 {
+                            seen.insert(n);
+                            todo.push(n);
+                        } else {
+                            walls += 1;
+                        }
+                    }
+                }
+            }
+            all += whole.len();
+            reached += seen.len();
+        }
+        println!("reached {reached} of {all} cells, {walls} blocked steps");
+        assert!(reached * 100 >= all * 93, "{reached}/{all}");
     }
 }

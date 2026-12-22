@@ -186,10 +186,10 @@ pub enum Auto {
 }
 /// Rusted-out vehicle, nose along +z.
 pub fn vehicle(at: At, out: &mut Built, r: &mut Rng, kind: Auto) {
-    const PAINT: [[f32; 3]; 7] = [[0.35, 0.09, 0.06], [0.1, 0.16, 0.26], [0.4, 0.4, 0.38], [0.1, 0.1, 0.1], [0.12, 0.2, 0.14], [0.36, 0.28, 0.12], [0.45, 0.43, 0.38]];
+    const PAINT: [[f32; 3]; 10] = [[0.45, 0.08, 0.05], [0.08, 0.2, 0.38], [0.07, 0.3, 0.3], [0.2, 0.36, 0.42], [0.5, 0.34, 0.09], [0.4, 0.4, 0.38], [0.1, 0.1, 0.1], [0.12, 0.2, 0.14], [0.36, 0.28, 0.12], [0.45, 0.43, 0.38]];
     let rust = Vec3::new(0.34, 0.17, 0.09);
     let burnt = r.chance(0.35);
-    let paint = if burnt { rust * r.range(0.5, 0.9) } else { Vec3::from(*r.pick(&PAINT)).lerp(rust, r.range(0.15, 0.55)) };
+    let paint = if burnt { rust * r.range(0.5, 0.9) } else { Vec3::from(*r.pick(&PAINT)).lerp(rust, r.range(0.0, 0.4)) };
     // half length, half width, belt height, roof height, cabin (back, front) along z
     let (l, w, belt, roof, cab) = match kind {
         Auto::Car => (2.1, 0.84, 0.88, 1.42, (-1.5f32, 0.75f32)),

@@ -8,6 +8,7 @@ mod details;
 mod effects;
 mod geo;
 mod gfx;
+mod handheld;
 mod input;
 mod items;
 mod kit;
@@ -67,6 +68,8 @@ pub struct Game {
     pub last_mode: Mode,
     /// Highlighted row in whichever list is open.
     pub cur: usize,
+    /// The container or body whose contents are on show.
+    pub looting: Option<u64>,
     /// Section of the inventory on show.
     pub tab: usize,
     /// How long W or S has been held in a list.
@@ -74,6 +77,7 @@ pub struct Game {
     pub target: player::Target,
     pub map: ui::MapView,
     pub holo: ui::Holo,
+    pub pad: handheld::Handheld,
     pub log: player::Log,
     pub fx: effects::Effects,
     pub sky: weather::Weather,
@@ -108,7 +112,7 @@ impl Game {
         let save = save::last();
         Game {
             input: default(), city, blast, cover, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), boxes: default(), found: default(),
-            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, tab: 0, hold: 0.0, target: default(), map: default(), holo: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
+            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, looting: None, tab: 0, hold: 0.0, target: default(), map: default(), holo: default(), pad: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
             lamp_on: false, placed: false, ready: false, busy: false, tick: 0.0, t: 0.0, dt: 0.0,
         }
     }
@@ -122,6 +126,7 @@ impl Game {
         player::health(self);
         player::target(self);
         player::interact(self);
+        self.pad.step(&self.input, self.mode, self.dt);
         ui::menus(self);
         ui::discover(self);
         npc::spawn(self);
@@ -131,9 +136,10 @@ impl Game {
         weather::change(self);
     }
     fn draw(&mut self, gfx: &mut Gfx, models: &mut models::Models, atlas: &mut Atlas, bare: bool) {
+        let (w, h) = gfx.size();
         let mut s = Scene { half: Vec2::from(self.city.half), air: self.sky.air, ..default() };
         let mut model = |n: &'static str, far: bool| models.get(gfx, n, far);
-        player::camera(self, &mut s, &mut model, bare);
+        player::camera(self, &mut s, &mut model, w as f32 / h as f32, bare);
         npc::show(self, &mut s, &mut model);
         effects::show(self, &mut s, model("grenade", false));
         for p in &self.chunks.props {
@@ -144,8 +150,7 @@ impl Game {
         let mut near: Vec<_> = self.chunks.lights().filter(|l| l.at.distance(s.eye) < 80.0).copied().collect();
         near.sort_by(|a, b| a.at.distance_squared(s.eye).total_cmp(&b.at.distance_squared(s.eye)));
         s.lights.extend(near.into_iter().take(MAX_LIGHTS - s.lights.len()));
-        let (w, h) = gfx.size();
-        let ui = if bare { vec![] } else { ui::draw(self, atlas, w, h) };
+        let ui = if bare { vec![] } else { ui::draw(self, atlas, w, h, s.fov) };
         gfx.render(&mut s, &ui, atlas);
     }
 }

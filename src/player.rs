@@ -33,6 +33,8 @@ pub struct Player {
     pub spent: bool,
     pub bag: Bag,
     pub weapon: Item,
+    /// Has the armour on.
+    pub worn: bool,
     pub clip: HashMap<Item, u32>,
     pub cooldown: f32,
     pub reload: f32,
@@ -90,8 +92,12 @@ impl Player {
     pub fn turn(&self) -> Quat {
         Quat::from_euler(EulerRot::YXZ, self.yaw, (self.pitch + self.kick).min(1.55), 0.0)
     }
+    /// Share of a blow that armour stops: more plates, more of it, up to three.
+    pub fn armour(&self) -> f32 {
+        if self.worn { 0.12 * self.bag.count(Item::ArmourPlate).min(3) as f32 } else { 0.0 }
+    }
     pub fn hurt(&mut self, dmg: f32) {
-        self.hp -= dmg * (1.0 - 0.12 * self.bag.count(Item::ArmourPlate).min(3) as f32);
+        self.hp -= dmg * (1.0 - self.armour());
     }
     pub fn new(city: &City) -> Player {
     // You crawl out by Landakot church, a kilometre from the survivors on the hill.
@@ -104,7 +110,7 @@ impl Player {
     }
         Player {
             pos, vy: 0.0, grounded: true, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag,
-            weapon: Item::Pistol, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
+            weapon: Item::Pistol, worn: false, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
         }
     }
 }
@@ -117,7 +123,6 @@ pub enum Mode {
     Items,
     Map,
     Craft,
-    Loot(u64),
     Talk(Who, u32),
     Note(usize),
     /// Continue or start again, when there is a saved game.
@@ -128,12 +133,14 @@ pub enum Mode {
 #[derive(Default, Clone)]
 pub struct Target {
     pub prompt: String,
+    /// Id of the container or body looked at.
+    pub loot: Option<u64>,
     pub what: Option<Hovered>,
 }
 #[derive(Clone)]
 pub enum Hovered {
     Prop(Prop),
-    Corpse(u64, Kind),
+    Corpse(Kind),
     Person(Who),
 }
 
@@ -392,7 +399,7 @@ pub fn health(g: &mut Game) {
 
 /// Find what the crosshair is on.
 pub fn target(g: &mut Game) {
-    let Game { pl, mode, chunks, npcs, boxes, city, solids, target, .. } = g;
+    let Game { pl, mode, chunks, npcs, city, solids, target, .. } = g;
     *target = Target::default();
     if *mode != Mode::Play || pl.dead > 0.0 {
         return;
@@ -420,19 +427,22 @@ pub fn target(g: &mut Game) {
                 PropKind::Note(n) => format!("E) LESA\n{}", NOTES[n].title),
                 PropKind::Bench => "E) NOTA\nVinnubekkur".into(),
                 PropKind::Bed => format!("E) SOFA OG VISTA\n{}", if p.model == "bed" { "Rúm" } else { "Dýna" }),
-                _ => format!("E) LEITA\n{}{}", container_name(p.model), if boxes.get(&p.id).is_some_and(|b| b.0.is_empty()) { " [Tómt]" } else { "" }),
+                _ => container_name(p.model).into(),
             };
+            target.loot = (p.kind == PropKind::Container).then_some(p.id);
             target.what = Some(Hovered::Prop(p.clone()));
         }
     }
     for n in npcs.iter() {
         if n.hp <= 0.0 && test(n.pos + Vec3::Y * 0.3, 0.8, 3.0) {
-            target.prompt = format!("E) LEITA\n{}{}", n.kind.name(), if boxes.get(&n.id).is_some_and(|b| b.0.is_empty()) { " [Tómt]" } else { "" });
-            target.what = Some(Hovered::Corpse(n.id, n.kind));
+            target.prompt = n.kind.name().into();
+            target.loot = Some(n.id);
+            target.what = Some(Hovered::Corpse(n.kind));
         } else if let Kind::Survivor(w) = n.kind
             && test(n.pos + Vec3::Y * 1.3, 0.6, 3.5)
         {
             target.prompt = format!("E) TALA\n{}", w.name());
+            target.loot = None;
             target.what = Some(Hovered::Person(w));
         }
     }
@@ -457,7 +467,33 @@ pub fn interact(g: &mut Game) {
         g.log.say(if ok { "Þú sefur. Leikurinn er vistaður." } else { "Þú sefur, en ekki tókst að vista leikinn." });
         return;
     }
-    let Game { input: keys, pl, mode, target, boxes, chunks, log, snd, .. } = g;
+    let Game { input: keys, pl, mode, target, boxes, chunks, log, snd, cur, looting, busy, .. } = g;
+    // What is in a container shows as soon as you look at it.
+    if *looting != target.loot {
+        *looting = target.loot;
+        *cur = 0;
+    }
+    if let Some(id) = target.loot {
+        let b = boxes.entry(id).or_insert_with(|| match &target.what {
+            Some(Hovered::Corpse(k)) => k.loot(&mut Rng::new(id)),
+            Some(Hovered::Prop(p)) => loot_bag(&p.usage, &mut Rng::new(id)),
+            _ => Bag::default(),
+        });
+        *cur = if keys.wheel > 0.0 { cur.saturating_sub(1) } else { *cur + (keys.wheel < 0.0) as usize }.min(b.0.len().saturating_sub(1));
+        let all = keys.just_pressed(Key::KeyR);
+        let take: Vec<(Item, u32)> = if all { b.0.iter().map(|(i, n)| (*i, *n)).collect() } else { b.0.iter().nth(*cur).filter(|_| keys.just_pressed(Key::KeyE)).map(|(i, n)| (*i, *n)).into_iter().collect() };
+        for (i, n) in &take {
+            b.take(*i, *n);
+            pl.bag.add(*i, *n);
+        }
+        if !take.is_empty() {
+            snd.play(Sound::Pick, 0.4);
+            // The same R must not reload as well.
+            *busy |= all;
+        }
+        *cur = (*cur).min(b.0.len().saturating_sub(1));
+        return;
+    }
     if *mode != Mode::Play || !keys.just_pressed(Key::KeyE) {
         return;
     }
@@ -473,17 +509,10 @@ pub fn interact(g: &mut Game) {
             }
             PropKind::Note(n) => *mode = Mode::Note(n),
             PropKind::Bench => *mode = Mode::Craft,
-            _ => {
-                boxes.entry(p.id).or_insert_with(|| loot_bag(&p.usage, &mut Rng::new(p.id)));
-                *mode = Mode::Loot(p.id);
-            }
+            _ => {}
         },
-        Some(Hovered::Corpse(id, kind)) => {
-            boxes.entry(*id).or_insert_with(|| kind.loot(&mut Rng::new(*id)));
-            *mode = Mode::Loot(*id);
-        }
         Some(Hovered::Person(w)) => *mode = Mode::Talk(*w, 0),
-        None => {}
+        _ => {}
     }
 }
 
@@ -597,8 +626,8 @@ pub fn fight(g: &mut Game) {
 }
 
 /// Point the camera and draw what the player holds.
-pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, bool) -> usize, bare: bool) {
-    let Game { pl, input, mode, lamp_on, t, .. } = g;
+pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, bool) -> usize, aspect: f32, bare: bool) {
+    let Game { pl, input, mode, lamp_on, t, pad, .. } = g;
     s.eye = pl.eye();
     s.turn = pl.turn();
     let mut low = 0.0;
@@ -620,10 +649,16 @@ pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, b
     }
     let zoom = input.button[1] && *mode == Mode::Play;
     s.fov = if !zoom { 65f32 } else if pl.weapon == Item::Rifle { 22.0 } else { 42.0 }.to_radians();
+    // The gun makes way for the console.
+    low += pad.raised();
     let swing = if pl.weapon == Item::Crowbar { pl.cooldown / 0.55 } else { 0.0 };
     let m = Mat4::from_rotation_translation(s.turn, s.eye) * Mat4::from_translation(Vec3::Y * (pl.bob() * 0.3 - low * 0.6)) * hold(pl.weapon, swing, pl.reload, pl.kick);
     if !bare {
         s.add(model(pl.weapon.def().model, false), s.eye, 2.0, &[m], Vec3::ONE);
+        if pad.up > 0.0 {
+            let at = Mat4::from_rotation_translation(s.turn, s.eye) * pad.place(s.fov, aspect);
+            s.add(model("handheld", false), s.eye, 1.0, &pad.bones().map(|b| at * b), Vec3::ONE);
+        }
         // Your own body is only ever seen as a shadow.
         let mut bones = vec![];
         let act = if pl.dead > 0.0 { Act::Die } else if pl.speed > 1.0 { Act::Run } else { Act::Idle };

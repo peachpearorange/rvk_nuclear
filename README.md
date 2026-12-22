@@ -15,12 +15,13 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 |---|---|
 | WASD, mouse, Space, Shift | move, look, jump, sprint |
 | Space while walking into something | climb it, or over it (up to about 2 m) |
-| E | search, take, talk, use workbench, sleep in a bed or on a mattress (saves the game) |
+| E | take, talk, use workbench, sleep in a bed or on a mattress (saves the game) |
 | Left / right mouse, R | attack, aim, reload |
+| Looking into a container or at a body | wheel to select, E to take, R to take everything |
 | 1 2 3 | crowbar, pistol, rifle |
 | G | throw a grenade |
 | F | light |
-| Tab, M | items, map (Q switches between them) |
+| Tab, M | items, map (Q switches between them), on a console that runs on plutonium |
 | In lists | W/S or wheel to select (hold to keep going), A/D for the sections of the inventory |
 | On the map | drag or WASD to move, wheel to zoom, Space to find yourself |
 | Esc | close a menu, release the mouse |

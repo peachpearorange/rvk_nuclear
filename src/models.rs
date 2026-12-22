@@ -22,6 +22,7 @@ impl Models {
             self.get(gfx, name, false);
             self.get(gfx, name, true);
         }
+        self.get(gfx, "handheld", false);
     }
     /// `far` gives a coarser version for things at a distance.
     pub fn get(&mut self, gfx: &mut Gfx, name: &'static str, far: bool) -> usize {
@@ -369,6 +370,85 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
             m.hose(Steel, &[[0.088, 0.02, -0.05], [0.14, 0.03, -0.06], [0.19, 0.012, 0.0], [0.15, 0.03, 0.06], [0.112, 0.02, 0.05]], 0.003, STEEL);
             m.hose(Plastic, &[[0.055, 0.01, 0.02], [0.075, 0.003, 0.05], [0.06, 0.003, 0.09], [0.1, 0.006, 0.07]], 0.0018, BLACK);
         }
+        "handheld" => {
+            use crate::handheld::{AT, SCREEN};
+            let (rubber, tablet) = (v3(0.03, 0.03, 0.032), v3(0.1, 0.105, 0.09));
+            // The middle: a steel tub with a thick rim round the screen.
+            m.b(Metal, [0.0, 0.0, -0.022], [0.224, 0.135, 0.017], 0.005, tablet);
+            m.b(Gloss, [0.0, 0.0, -0.006], [SCREEN.x + 0.004, SCREEN.y + 0.004, 0.005], 0.001, BLACK * 0.3);
+            for s in [-1.0, 1.0] {
+                m.b(Metal, [0.0, s * (SCREEN.y + 0.0125), -0.003], [0.224, 0.0105, 0.009], 0.003, tablet);
+                m.b(Metal, [s * (SCREEN.x + 0.013), 0.0, -0.003], [0.011, 0.114, 0.009], 0.003, tablet);
+                for x in [-0.212, -0.1, 0.0, 0.1, 0.212] {
+                    m.screw([x, s * (SCREEN.y + 0.0125), 0.006], Z, 0.0045);
+                }
+                // The controllers, one blue and one red, with rubber on the corners.
+                let paint = if s < 0.0 { v3(0.02, 0.27, 0.42) } else { v3(0.5, 0.06, 0.045) };
+                m.b(Metal, [s * 0.268, 0.0, -0.02], [0.043, 0.134, 0.02], 0.01, paint);
+                m.b(Steel, [s * 0.2255, 0.0, -0.012], [0.0025, 0.13, 0.014], 0.001, STEEL);
+                for y in [-0.118, 0.118] {
+                    m.b(Leather, [s * 0.3, y, -0.02], [0.018, 0.022, 0.026], 0.008, rubber);
+                    m.screw([s * 0.303, y, 0.006], Z, 0.004);
+                }
+            }
+            // Speaker slots, a lamp, and a strip of plaster where the paint came off for good.
+            for i in 0..5 {
+                m.b(Paint, [-0.266 + (i as f32 - 2.0) * 0.007, -0.098, 0.0002], [0.0016, 0.011, 0.0005], 0.0002, BLACK * 0.3);
+            }
+            m.b(Glow, [-0.234, 0.112, 0.0005], [0.003, 0.003, 0.001], 0.0005, v3(0.1, 1.4, 0.3));
+            m.slab(Cloth, v3(0.262, -0.128, -0.02), v3(0.02, 0.013, 0.0212), 0.004, rz(0.08), v3(0.4, 0.37, 0.28));
+            // The generator: a finned drum on brackets, hot at both ends.
+            let (y, z) = (0.18, -0.035);
+            let drum = v3(0.13, 0.125, 0.115);
+            m.cyl(Metal, [-0.18, y, z], X, 0.022, 0.36, drum);
+            for i in 0..12 {
+                let q = rx(i as f32 * TAU / 12.0);
+                for s in [-1.0, 1.0] {
+                    m.slab(Metal, v3(s * 0.084, y, z) + q * v3(0.0, 0.032, 0.0), v3(0.074, 0.013, 0.0012), 0.0004, q, drum * 0.8);
+                }
+            }
+            for s in [-1.0, 1.0] {
+                m.lathe(Glow, v3(s * 0.17 - 0.004, y, z), X, &[[0.0226, 0.0], [0.0226, 0.008]], 16, v3(1.5, 0.4, 0.06));
+                m.cyl(Steel, [s * 0.187 - 0.007, y, z], X, 0.027, 0.014, STEEL);
+                m.b(Steel, [s * 0.168, 0.148, z], [0.012, 0.022, 0.014], 0.002, STEEL);
+                m.hose(Plastic, &[[s * 0.194, y, z], [s * 0.222, y + 0.004, z], [s * 0.232, y - 0.022, z], [s * 0.226, 0.13, z]], 0.006, [rubber, v3(0.35, 0.05, 0.03)][(s > 0.0) as usize]);
+            }
+            // The warning on it.
+            let o = v3(0.0, y, z + 0.047);
+            m.b(Metal, [0.0, y, z + 0.043], [0.027, 0.027, 0.003], 0.001, v3(0.6, 0.42, 0.03));
+            for i in 0..3 {
+                let a = PI / 6.0 + i as f32 * TAU / 3.0;
+                m.geo.mat = Paint;
+                let at = |k: usize, r: f32| o + rz(a + (k as f32 / 6.0 - 0.5) * PI / 3.0) * X * r;
+                (0..6).for_each(|k| m.geo.face(at(k, 0.0075), at(k, 0.021), at(k + 1, 0.021), at(k + 1, 0.0075), BLACK));
+            }
+            m.cyl(Paint, (o - Z * 0.001).into(), Z, 0.0045, 0.0015, BLACK);
+            // Wells the sticks sit in.
+            for i in [1, 3] {
+                m.lathe(Steel, AT[i], Z, &[[0.03, -0.001], [0.029, 0.004], [0.025, 0.005], [0.023, 0.0005], [0.0, 0.0005]], 22, STEEL);
+            }
+            m.bind(0);
+            // Everything that moves.
+            for i in [1, 3] {
+                m.lathe(Plastic, AT[i], Z, &[[0.009, 0.0], [0.008, 0.004], [0.017, 0.005], [0.0185, 0.007], [0.0185, 0.01], [0.016, 0.012], [0.0135, 0.0112], [0.0, 0.01]], 20, rubber * 1.3);
+                m.bind(i as u8);
+            }
+            for h in [[0.026, 0.0085, 0.006], [0.0085, 0.026, 0.006]] {
+                m.b(Plastic, (AT[2] + Z * 0.004).into(), h, 0.002, rubber * 1.6);
+            }
+            m.bind(2);
+            for (i, c) in [(4, v3(0.5, 0.06, 0.04)), (5, v3(0.5, 0.36, 0.04)), (6, v3(0.05, 0.16, 0.5)), (7, v3(0.06, 0.36, 0.1))] {
+                m.cyl(Plastic, (AT[i] - Z * 0.002).into(), Z, 0.0105, 0.012, c);
+                m.bind(i as u8);
+            }
+            for i in [8, 9] {
+                m.b(Plastic, AT[i].into(), [0.026, 0.009, 0.016], 0.004, rubber * 1.6);
+                m.bind(i as u8);
+            }
+            m.cyl(Plastic, (AT[10] - Z * 0.002).into(), Z, 0.009, 0.007, v3(0.3, 0.3, 0.27));
+            m.bind(10);
+        }
+
         // What junk is broken down into.
         "steel_bits" => {
             for (i, a) in [(0, 0.3), (1, -0.5), (2, 0.1)] {
@@ -1383,7 +1463,7 @@ mod tests {
     fn creatures_face_outwards() {
         creatures::ALL.into_iter().for_each(check);
     }
-    const OBJECTS: [&str; 87] = ["steel_bits", "wood_bits", "plastic_bits", "glass_bits", "copper_coil", "chips", "glue", "rags", "oil_bottle", "screws", "armour_plate", "mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
+    const OBJECTS: [&str; 88] = ["handheld", "steel_bits", "wood_bits", "plastic_bits", "glass_bits", "copper_coil", "chips", "glue", "rags", "oil_bottle", "screws", "armour_plate", "mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
     #[test]
     fn objects_face_outwards() {
         OBJECTS.into_iter().for_each(check);

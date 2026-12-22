@@ -15,6 +15,8 @@ pub const STOREY: f32 = 3.0;
 const CELL: f32 = 1.7; // floor grid; two cells make a flight of stairs
 const PANEL: f32 = 2.6; // wall panel width
 const THICK: f32 = 0.24;
+/// Floors lie this far above the tops of the walls they rest on, so the two never flicker.
+const LIFT: f32 = 0.01;
 
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -23,6 +25,7 @@ pub enum PropKind {
     Container,
     Item(Item),
     Bench,
+    Bed,
     RadBarrel,
     Note(usize),
 }
@@ -62,6 +65,7 @@ impl Built {
     /// Solid box, visible and collidable. `yaw` turns about +y.
     pub fn solid(&mut self, m: Mat, c: Vec3, h: Vec3, yaw: f32, col: Vec3) {
         self.g(m).block(c, h, Quat::from_rotation_y(yaw), col);
+        self.g(m).blocks.pop();
         self.shapes.push(Shape::Box { at: c.xz(), half: h.xz(), rot: yaw_rot(yaw), y0: c.y - h.y, y1: c.y + h.y });
     }
 }
@@ -73,6 +77,9 @@ pub fn up(p: Vec2, y: f32) -> Vec3 {
 }
 
 struct Edge {
+    /// From the outer corner to the inner one, at either end.
+    ina: Vec2,
+    inb: Vec2,
     a: Vec2,
     b: Vec2,
     out: Vec2,
@@ -171,7 +178,14 @@ impl<'a> Plan<'a> {
                     if t > plan.full - 0.4 { plan.full } else { (t + r.range(-0.7, 0.7)).max(if r.chance(0.6) { r.range(0.2, 1.1) } else { 0.0 }) }
                 })
                 .collect();
-            plan.edges.push(Edge { a, b: c, out: Vec2::new(-dir.y, dir.x), n: m, tops });
+            plan.edges.push(Edge { ina: Vec2::ZERO, inb: Vec2::ZERO, a, b: c, out: Vec2::new(-dir.y, dir.x), n: m, tops });
+        }
+        // Walls meet on the diagonal, so that neither shows through the other.
+        let outs: Vec<Vec2> = plan.edges.iter().map(|e| e.out).collect();
+        let n = outs.len();
+        let corner = |a: Vec2, b: Vec2| -(a + b) * THICK / (1.0 + a.dot(b)).max(0.4);
+        for (k, e) in plan.edges.iter_mut().enumerate() {
+            (e.ina, e.inb) = (corner(outs[(k + n - 1) % n], e.out), corner(e.out, outs[(k + 1) % n]));
         }
         plan
     }
@@ -358,11 +372,12 @@ impl<'a> Plan<'a> {
             let inn = -e.out * THICK;
             for i in 0..e.n {
                 let (a, b) = (e.at(i), e.at(i + 1));
+                let (ia, ib) = (if i == 0 { e.ina } else { inn }, if i + 1 == e.n { e.inb } else { inn });
                 let w = a.distance(b);
                 let top = e.tops[i];
                 let door = open.contains(&(ei, i));
                 // foundation
-                self.wall(out, self.skin, a, b, inn, self.b.low - 0.6 - y0, 0.0, self.tint * 0.7, inner, grey, true);
+                self.wall(out, self.skin, a, b, [ia, ib], self.b.low - 0.6 - y0, 0.0, self.tint * 0.7, inner, grey);
                 let mut s = 0;
                 while (s as f32) * STOREY < top - 0.05 {
                     let y = s as f32 * STOREY;
@@ -383,10 +398,10 @@ impl<'a> Plan<'a> {
                     // Blown out: the opening swallows the whole panel.
                     let gone = self.d.amount > 0.35 && k > 1.0 - (self.d.amount - 0.3) * 0.35 && !door;
                     if gone && h >= STOREY {
-                        self.wall(out, self.skin, a, b, inn, y, y + 0.5 + k * 0.3, self.tint, inner, grey, true);
+                        self.wall(out, self.skin, a, b, [ia, ib], y, y + 0.5 + k * 0.3, self.tint, inner, grey);
                     } else if ww == 0.0 || h < head + 0.1 {
                         if !(door && s == 0) {
-                            self.wall(out, self.skin, a, b, inn, y, y + h, self.tint, inner, grey, h < STOREY);
+                            self.wall(out, self.skin, a, b, [ia, ib], y, y + h, self.tint, inner, grey);
                             if w > 1.6 && h > 1.4 {
                                 let (u, n) = (up((b - a) / w, 0.0), up(e.out, 0.0));
                                 let mut q = Rng::new(self.seed * 77 + ei as u64 * 131 + i as u64 * 7 + s as u64);
@@ -404,12 +419,12 @@ impl<'a> Plan<'a> {
                     } else {
                         let (p, q) = (a.lerp(b, 0.5 - ww / w / 2.0), a.lerp(b, 0.5 + ww / w / 2.0));
                         let q2 = q;
-                        self.wall(out, self.skin, a, p, inn, y, y + h, self.tint, inner, grey, h < STOREY);
-                        self.wall(out, self.skin, q, b, inn, y, y + h, self.tint, inner, grey, h < STOREY);
+                        self.wall(out, self.skin, a, p, [ia, inn], y, y + h, self.tint, inner, grey);
+                        self.wall(out, self.skin, q, b, [inn, ib], y, y + h, self.tint, inner, grey);
                         if sill > 0.0 {
-                            self.wall(out, self.skin, p, q, inn, y, y + sill, self.tint, inner, grey, true);
+                            self.wall(out, self.skin, p, q, [inn; 2], y, y + sill, self.tint, inner, grey);
                         }
-                        self.wall(out, self.skin, p, q, inn, y + head, y + h, self.tint, inner, grey, h < STOREY);
+                        self.wall(out, self.skin, p, q, [inn; 2], y + head, y + h, self.tint, inner, grey);
                         // cracks run from the corners of openings
                         if self.skin == Mat::Plaster && !tall_glass && h >= STOREY {
                             let mut q = Rng::new(self.seed * 79 + ei as u64 * 137 + i as u64 * 11 + s as u64);
@@ -421,11 +436,9 @@ impl<'a> Plan<'a> {
                                 }
                             }
                         }
-                        // sides and head of the opening
+                        // head of the opening
                         let g = out.g(Mat::Concrete);
                         let (l, t) = (y0 + y + sill, y0 + y + head);
-                        g.face(up(p, l), up(p + inn, l), up(p + inn, t), up(p, t), grey);
-                        g.face(up(q + inn, l), up(q, l), up(q, t), up(q + inn, t), grey);
                         g.face(up(p + inn, t), up(q + inn, t), up(q, t), up(p, t), grey);
                         if self.skin == Mat::Iron && !door && !gone {
                             // White wooden casings, and what is left of the sash.
@@ -466,7 +479,7 @@ impl<'a> Plan<'a> {
                 }
                 if self.gable && top >= self.full {
                     self.gable_end(out.g(self.skin), a, b, self.tint, false);
-                    self.gable_end(out.g(Mat::Planks), b + inn, a + inn, inner * 0.7, false);
+                    self.gable_end(out.g(Mat::Planks), b + ib, a + ia, inner * 0.7, false);
                 }
             }
         }
@@ -484,7 +497,7 @@ impl<'a> Plan<'a> {
                 let k = self.corners(i, j);
                 let hs = k.map(|p| if is_stair(i, j) { 0.0 } else { self.mound(p) });
                 if hs.iter().fold(0.0f32, |a, b| a.max(*b)) < 0.12 {
-                    out.g(floor_mat).poly(&q, |_| y0, true, Vec3::splat(0.7) * soot);
+                    out.g(floor_mat).poly(&q, |_| y0 + LIFT, true, Vec3::splat(0.7) * soot);
                     out.shapes.push(Shape::Tile { p: q.clone(), c: y0, g: Vec2::ZERO });
                 } else {
                     // two sloped triangles
@@ -551,7 +564,7 @@ impl<'a> Plan<'a> {
                         out.shapes.push(Shape::Tile { p: q.clone(), c: y + self.roof(c) - g.dot(c), g });
                         continue;
                     }
-                    out.g(if roof { Mat::Concrete } else { floor_mat }).poly(&q, |_| y, true, Vec3::splat(0.6) * soot);
+                    out.g(if roof { Mat::Concrete } else { floor_mat }).poly(&q, |_| y + LIFT, true, Vec3::splat(0.6) * soot);
                     out.g(Mat::Plaster).poly(&q, |_| y - 0.2, false, inner * 0.8);
                     out.shapes.push(Shape::Tile { p: q.clone(), c: y, g: Vec2::ZERO });
                     // broken edges
@@ -588,6 +601,11 @@ impl<'a> Plan<'a> {
                     let h = y + STOREY * t1;
                     let mid = p.lerp(q, 0.5) + side / 2.0;
                     let yaw = (-dir.y).atan2(dir.x);
+                    if n % 2 == 0 {
+                        for e in [Vec2::ZERO, side] {
+                            out.shapes.push(Shape::Wall { a: p + e, b: p + e + dir * run / 6.0, y0: h - 0.5, y1: h - 0.2 });
+                        }
+                    }
                     out.g(Mat::Planks).block(up(mid, h - 0.13), Vec3::new(run / 24.0, 0.13, CELL / 2.0 - 0.05), Quat::from_rotation_y(yaw), Vec3::splat(0.6) * soot);
                 }
                 let g = dir * STOREY / run;
@@ -669,7 +687,7 @@ impl<'a> Plan<'a> {
                             continue;
                         }
                         let (a, b, t) = (k[0], k[3], -self.u * 0.1);
-                        self.wall(out, Mat::Plaster, b, a, t, s as f32 * STOREY, (s + 1) as f32 * STOREY - 0.2, inner, inner, inner, false);
+                        self.wall(out, Mat::Plaster, b, a, [t; 2], s as f32 * STOREY, (s + 1) as f32 * STOREY - 0.2, inner, inner, inner);
                     }
                 }
             }
@@ -739,23 +757,21 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// Two-sided wall slab with collision. Heights are relative to the ground floor.
+    /// Wall slab with collision, `inn` thick at either end. Heights are relative to the ground floor.
     #[allow(clippy::too_many_arguments)]
-    fn wall(&self, out: &mut Built, m: Mat, a: Vec2, b: Vec2, inn: Vec2, lo: f32, hi: f32, co: Vec3, ci: Vec3, cap: Vec3, capped: bool) {
+    fn wall(&self, out: &mut Built, m: Mat, a: Vec2, b: Vec2, inn: [Vec2; 2], lo: f32, hi: f32, co: Vec3, ci: Vec3, cap: Vec3) {
         if hi - lo < 0.02 || a.distance_squared(b) < 1e-4 {
             return;
         }
         let (l, h) = (self.y0 + lo, self.y0 + hi);
         out.g(m).face(up(a, l), up(b, l), up(b, h), up(a, h), co);
-        let (a2, b2) = (a + inn, b + inn);
+        let (a2, b2) = (a + inn[0], b + inn[1]);
         out.g(Mat::Plaster).face(up(b2, l), up(a2, l), up(a2, h), up(b2, h), ci);
-        if capped {
-            let g = out.g(Mat::Concrete);
-            g.face(up(a, h), up(b, h), up(b2, h), up(a2, h), cap);
-            g.face(up(b, l), up(b2, l), up(b2, h), up(b, h), cap);
-            g.face(up(a2, l), up(a, l), up(a, h), up(a2, h), cap);
-        }
-        out.shapes.push(Shape::Wall { a: a + inn / 2.0, b: b + inn / 2.0, y0: l, y1: h });
+        let g = out.g(Mat::Concrete);
+        g.face(up(a, h), up(b, h), up(b2, h), up(a2, h), cap);
+        g.face(up(b, l), up(b2, l), up(b2, h), up(b, h), cap);
+        g.face(up(a2, l), up(a, l), up(a, h), up(a2, h), cap);
+        out.shapes.push(Shape::Wall { a: a + inn[0] / 2.0, b: b + inn[1] / 2.0, y0: l, y1: h });
     }
 }
 
@@ -787,7 +803,7 @@ pub struct Furniture {
 const fn f(model: &'static str, x: f32, z: f32, height: f32, surface: f32, kind: PropKind) -> Furniture {
     Furniture { model, half: Vec2::new(x, z), height, scale: 1.0, surface, kind }
 }
-use PropKind::{Bench, Container, Scenery};
+use PropKind::{Bed, Bench, Container, Scenery};
 const HOME: &[Furniture] = &[
     f("armchair", 0.42, 0.4, 1.0, 0.0, Scenery),
     f("sofa", 0.78, 0.35, 0.8, 0.0, Scenery),
@@ -798,6 +814,7 @@ const HOME: &[Furniture] = &[
     f("cabinet", 0.6, 0.35, 1.2, 0.0, Container),
     f("bookshelf", 0.69, 0.29, 2.06, 0.0, Scenery),
     f("stove", 0.36, 0.3, 0.86, 0.86, Container),
+    f("bed", 0.96, 0.43, 0.5, 0.0, Bed),
     f("television", 0.3, 0.24, 0.46, 0.0, Scenery),
     f("bin", 0.31, 0.28, 0.9, 0.0, Container),
 ];
@@ -861,6 +878,7 @@ mod tests {
             Plan::new(&city, &blast, i).near(&city, &blast, &cover, &mut b);
             let mut solids = Solids::default();
             b.shapes.into_iter().for_each(|s| solids.add(1, s));
+            solids.harden(&city, 1, b.geo.iter());
             no_door += b.doors.is_empty() as i32;
             for (m, out) in b.doors {
                 let p = m + out * 1.0;

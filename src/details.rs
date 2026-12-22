@@ -234,6 +234,9 @@ impl Kit<'_, '_> {
     pub fn deco(&mut self, model: &'static str, x: f32, z: f32, turn: f32) {
         self.prop(model, x, z, turn, PropKind::Scenery, Vec2::ZERO, 0.0);
     }
+    pub fn mattress(&mut self, x: f32, z: f32) {
+        self.prop("mattress", x, z, 0.0, PropKind::Bed, Vec2::ZERO, 0.0);
+    }
     pub fn item(&mut self, i: Item, x: f32, y: f32, z: f32) {
         self.id += 1;
         let (pos, yaw) = (self.at.g(x, y + 0.02, z), self.r.range(0.0, 6.28));
@@ -442,9 +445,7 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
             if k.r.chance(0.7) {
                 k.sheet([[1.1, 0.02, 3.8], [1.1, 0.02, 1.6], [0.0, 1.46, 1.6], [0.0, 1.46, 3.8]], c * 0.9);
             }
-            let bed = cloth(&mut k.r);
-            let p = k.at.g(0.0, 0.07, 2.7);
-            k.out.g(Mat::Paint).block(p, Vec3::new(0.38, 0.07, 0.95), yaw(s.yaw), bed);
+            k.mattress(0.0, 2.7);
             k.prop("plastic_chair", -1.5, -0.6, 1.1, Scenery, NONE, 0.0);
             k.prop("crate", 1.6, 0.3, 0.7, Container, Vec2::new(0.41, 0.21), 0.34);
             k.item(Item::TinCan, 0.8, 0.0, -0.7);
@@ -665,7 +666,7 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
             }
             k.sheet([[-3.6, 2.2, 2.9], [-0.7, 0.9, 2.9], [-0.7, 2.0, 5.7], [-3.6, 2.1, 5.7]], c);
             k.sheet([[-3.6, 0.1, 5.7], [-0.7, 0.1, 5.7], [-0.7, 2.0, 5.7], [-3.6, 2.1, 5.7]], c * 0.8);
-            k.prop("bed", -2.2, 5.1, 0.0, Scenery, Vec2::new(0.95, 0.4), 0.5);
+            k.prop("bed", -2.2, 5.1, 0.0, PropKind::Bed, Vec2::new(0.95, 0.4), 0.5);
             k.bones(-2.2, 4.0, 1.4, Pose::Lying);
             k.prop("military_crate", -3.0, 3.6, 0.2, Container, Vec2::new(0.35, 0.25), 0.4);
             k.prop("med_kit", -1.4, 3.9, 0.2, Scenery, NONE, 0.0);
@@ -760,7 +761,7 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
                 container(c, k.out, &mut k.r, 2.62, false);
             }
             if open {
-                k.prop("bed", -1.95, -1.6, 1.57, Scenery, Vec2::new(0.95, 0.4), 0.5);
+                k.prop("bed", -1.95, -1.6, 1.57, PropKind::Bed, Vec2::new(0.95, 0.4), 0.5);
                 k.prop("military_crate", -1.0, -2.4, 0.0, Container, Vec2::new(0.35, 0.25), 0.4);
                 k.prop("tool_chest", -0.7, -0.9, -1.57, Container, Vec2::new(0.36, 0.18), 0.4);
                 if k.r.chance(0.5) {
@@ -923,7 +924,7 @@ fn shack(k: &mut Kit, words: &str, lived_in: bool) {
         let c = k.at.g(i as f32 * 0.9 - 1.4, 2.4, (i % 2) as f32 - 0.6);
         chunk(k.out.g(Mat::Concrete), &mut k.r, c, Vec3::splat(0.14), Vec3::splat(0.4));
     }
-    k.prop("bed", -0.5, -0.95, 0.0, Scenery, Vec2::new(0.95, 0.4), 0.5);
+    k.prop("bed", -0.5, -0.95, 0.0, PropKind::Bed, Vec2::new(0.95, 0.4), 0.5);
     k.prop("barrel_stove", 1.15, 0.6, -1.57, Scenery, Vec2::splat(0.3), 0.86);
     k.bar(Mat::Rust, [1.15, 0.8, 0.6], [1.15, 3.1, 0.6], 0.06, Vec3::splat(0.25));
     k.prop("military_crate", 1.1, -0.9, -1.57, Container, Vec2::new(0.35, 0.25), 0.4);
@@ -1123,9 +1124,7 @@ pub fn indoors(out: &mut Built, city: &City, r: &mut Rng, p: Vec3, id: u64, who:
         2 => {
             // somebody camped here
             k.fire(0.0, 0.0, false);
-            let c = k.at.g(-1.1, 0.07, 0.0);
-            let q = yaw(at.yaw);
-            k.out.g(Mat::Paint).block(c, Vec3::new(0.38, 0.07, 0.9), q, Vec3::new(0.13, 0.12, 0.09));
+            k.mattress(-1.1, 0.0);
             k.item(Item::CannedFish, 0.9, 0.0, 0.4);
             k.deco("plastic_chair", 1.1, -0.5, -1.2);
         }

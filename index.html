@@ -13,6 +13,8 @@
   <body>
     <p id="status">LOADING</p>
     <script>
+      // Browsers only go fullscreen in answer to a click.
+      addEventListener("click", () => document.fullscreenElement || document.documentElement.requestFullscreen?.());
       if (!navigator.gpu) document.getElementById("status").textContent = "This game needs WebGPU. Use a current Chrome, Edge, Firefox or Safari.";
     </script>
   </body>

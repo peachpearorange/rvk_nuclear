@@ -14,7 +14,7 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 | Key | |
 |---|---|
 | WASD, mouse, Space, Shift | move, look, jump, sprint |
-| E | search, take, talk, use workbench |
+| E | search, take, talk, use workbench, sleep in a bed or on a mattress (saves the game) |
 | Left / right mouse, R | attack, aim, reload |
 | 1 2 3 | crowbar, pistol, rifle |
 | G | throw a grenade |
@@ -22,6 +22,8 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 | Tab, M | items, map (Q switches between them) |
 | On the map | drag or WASD to move, wheel to zoom, Space to find yourself |
 | Esc | close a menu, release the mouse |
+
+Dying takes you back to where you last slept. The game keeps one save, in `~/.rvk_nuclear.json` or the browser's storage.
 
 Junk breaks down into components at a workbench. Radiation lowers your maximum health until you flush it.
 The clicking gets faster where it is worse: the crater, and downwind to the east.

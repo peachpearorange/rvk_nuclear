@@ -29,6 +29,8 @@ pub struct Player {
     pub rads: f32,
     pub rad_rate: f32,
     pub ap: f32,
+    /// Out of breath: no sprinting until Shift is let go.
+    pub spent: bool,
     pub bag: Bag,
     pub weapon: Item,
     pub clip: HashMap<Item, u32>,
@@ -50,12 +52,11 @@ impl Player {
         100.0 - self.rads / 10.0
     }
     pub fn eye(&self) -> Vec3 {
-        let b = self.bob();
-        self.pos + Vec3::new(self.yaw.cos() * b.x, EYE + b.y + self.knees.x, -self.yaw.sin() * b.x)
+        self.pos + Vec3::Y * (EYE + self.bob() + self.knees.x)
     }
-    /// The head swings aside with every step and dips with every other: more, the faster you go.
-    fn bob(&self) -> Vec2 {
-        Vec2::new(self.stride.sin() * 0.7, (self.stride * 2.0).cos()) * 0.045 * (self.speed / 6.8).powi(2)
+    /// The head dips with every step: more, the faster you go.
+    fn bob(&self) -> f32 {
+        (self.stride * 2.0).cos() * 0.045 * (self.speed / 6.8).powi(2)
     }
     pub fn look(&self) -> Vec3 {
         self.turn() * Vec3::NEG_Z
@@ -76,7 +77,7 @@ impl Player {
         bag.add(i, n);
     }
         Player {
-            pos, vy: 0.0, grounded: true, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, bag,
+            pos, vy: 0.0, grounded: true, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag,
             weapon: Item::Pistol, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO,
         }
     }
@@ -93,6 +94,8 @@ pub enum Mode {
     Loot(u64),
     Talk(Who, u32),
     Note(usize),
+    /// Continue or start again, when there is a saved game.
+    Start,
 }
 
 /// Thing under the crosshair.
@@ -129,6 +132,11 @@ pub fn slide(city: &City, solids: &Solids, mut pos: Vec3, delta: Vec2, radius: f
         if city.ground(p) > pos.y + 0.6 {
             break;
         }
+        // Head or chest against the edge of a floor or the underside of stairs.
+        let hits = |q: Vec2| solids.slab(q, pos.y + 0.55, pos.y + height);
+        if hits(p + delta.normalize_or_zero() * radius) && !hits(pos.xz()) {
+            break;
+        }
         (pos.x, pos.z) = (p.x, p.y);
         let f = solids.floor(city, p, pos.y + 0.5);
         if f > pos.y {
@@ -158,7 +166,8 @@ pub fn walk(g: &mut Game) {
                 dir += d;
             }
         }
-        run = keys.pressed(Key::ShiftLeft) && dir != Vec2::ZERO && pl.ap > 1.0;
+        pl.spent = keys.pressed(Key::ShiftLeft) && (pl.spent || pl.ap <= 0.0);
+        run = keys.pressed(Key::ShiftLeft) && dir != Vec2::ZERO && !pl.spent;
         if keys.just_pressed(Key::Space) && pl.grounded {
             pl.vy = 4.8;
             pl.knees.y = -0.7;
@@ -259,6 +268,9 @@ pub fn fastrand(t: f32) -> f32 {
 
 pub fn health(g: &mut Game) {
     let dt = g.dt;
+    if g.pl.dead > 0.0 && g.pl.dead <= dt && let Some(s) = g.save.clone() {
+        return crate::save::load(g, s);
+    }
     let Game { pl, mode, log, church, hurt, .. } = g;
     for l in &mut log.0 {
         l.1 -= dt;
@@ -313,7 +325,7 @@ pub fn target(g: &mut Game) {
     for p in &chunks.props {
         let (c, r) = match p.kind {
             PropKind::Item(_) | PropKind::Note(_) => (p.pos + Vec3::Y * 0.1, 0.3),
-            PropKind::Container | PropKind::Bench => (p.pos + Vec3::Y * 0.4, 0.65),
+            PropKind::Container | PropKind::Bench | PropKind::Bed => (p.pos + Vec3::Y * 0.4, 0.65),
             _ => continue,
         };
         if p.pos.distance_squared(pl.pos) < 14.0 && test(c, r, 2.9) {
@@ -321,6 +333,7 @@ pub fn target(g: &mut Game) {
                 PropKind::Item(i) => format!("E) TAKE\n{}", i.def().name),
                 PropKind::Note(n) => format!("E) READ\n{}", NOTES[n].title),
                 PropKind::Bench => "E) USE\nWorkbench".into(),
+                PropKind::Bed => format!("E) SLEEP AND SAVE\n{}", if p.model == "bed" { "Bed" } else { "Mattress" }),
                 _ => format!("E) SEARCH\n{}{}", container_name(p.model), if boxes.get(&p.id).is_some_and(|b| b.0.is_empty()) { " [Empty]" } else { "" }),
             };
             target.what = Some(Hovered::Prop(p.clone()));
@@ -352,6 +365,11 @@ fn container_name(m: &str) -> &'static str {
 }
 
 pub fn interact(g: &mut Game) {
+    if g.mode == Mode::Play && g.input.just_pressed(Key::KeyE) && matches!(&g.target.what, Some(Hovered::Prop(p)) if p.kind == PropKind::Bed) {
+        let ok = crate::save::save(g);
+        g.log.say(if ok { "You sleep. Game saved." } else { "You sleep, but the game could not be saved." });
+        return;
+    }
     let Game { input: keys, pl, mode, target, boxes, chunks, log, snd, .. } = g;
     if *mode != Mode::Play || !keys.just_pressed(Key::KeyE) {
         return;
@@ -362,6 +380,7 @@ pub fn interact(g: &mut Game) {
                 let n = stack(i, &mut Rng::new(p.id));
                 pl.bag.add(i, n);
                 chunks.taken.insert(p.id);
+                chunks.props.retain(|q| q.id != p.id);
                 log.say(if n > 1 { format!("{} ({n}) added.", i.def().name) } else { format!("{} added.", i.def().name) });
                 snd.play(Sound::Pick, 0.4);
             }
@@ -498,7 +517,7 @@ pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, b
     let zoom = input.button[1] && *mode == Mode::Play;
     s.fov = if !zoom { 65f32 } else if pl.weapon == Item::Rifle { 22.0 } else { 42.0 }.to_radians();
     let swing = if pl.weapon == Item::Crowbar { pl.cooldown / 0.55 } else { 0.0 };
-    let m = Mat4::from_rotation_translation(s.turn, s.eye) * Mat4::from_translation((pl.bob() * Vec2::new(-0.35, 0.3)).extend(0.0)) * hold(pl.weapon, swing, pl.reload, pl.kick);
+    let m = Mat4::from_rotation_translation(s.turn, s.eye) * Mat4::from_translation(Vec3::Y * pl.bob() * 0.3) * hold(pl.weapon, swing, pl.reload, pl.kick);
     if !bare {
         s.add(model(pl.weapon.def().model, false), s.eye, 2.0, &[m], Vec3::ONE);
         // Your own body is only ever seen as a shadow.
@@ -512,7 +531,7 @@ pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, b
         s.items.last_mut().unwrap().ghost = true;
     }
     if *lamp_on {
-        s.lights.push(Light { at: s.eye + s.turn * Vec3::new(-0.15, -0.2, 0.0), color: srgb(0.95, 1.0, 0.85) * 34.0, range: 32.0, torch: true });
+        s.lights.push(Light { at: s.eye + s.turn * Vec3::new(-0.15, -0.2, 0.0), color: srgb(0.95, 1.0, 0.85) * 60.0, range: 45.0, torch: true });
     }
 }
 /// Where the weapon sits in view. Guns are modelled pointing along +x.

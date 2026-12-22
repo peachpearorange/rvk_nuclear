@@ -1,8 +1,9 @@
 //! Items, what junk breaks down into, loot tables and crafting recipes. All plain data.
 use crate::city::Rng;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 pub enum Item {
     // components
     Steel, Wood, Plastic, Glass, Copper, Circuitry, Adhesive, Cloth, Oil, Screws,
@@ -104,7 +105,7 @@ impl Item {
     }
 }
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Bag(pub BTreeMap<Item, u32>);
 impl Bag {
     pub fn add(&mut self, i: Item, n: u32) {

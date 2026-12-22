@@ -197,8 +197,8 @@ pub struct Spawn {
 #[derive(Default)]
 pub struct Population {
     pub spawns: Vec<Spawn>,
-    live: HashSet<u64>,
-    dead: HashSet<u64>,
+    pub live: HashSet<u64>,
+    pub dead: HashSet<u64>,
 }
 
 pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites: &Sites, scenes: &[Placed], start: Vec2) -> Population {
@@ -368,7 +368,13 @@ pub fn think(g: &mut Game) {
         let sees = pl.dead == 0.0 && flat < if n.alert > 0.0 { st.sight * 1.6 } else { st.sight } && solids.sees(city, mouth, eye);
         if sees {
             if n.alert == 0.0 {
-                snd.play(if n.kind == Kind::Robot { Sound::Beep } else { Sound::Growl }, (1.0 - flat / 40.0).max(0.1) * 0.6);
+                let call = match n.kind {
+                    Kind::Robot => Sound::Beep,
+                    Kind::Draugur | Kind::Haugbui => Sound::Growl((fastrand(now + n.id as f32) * 3.0) as u8 % 3),
+                    Kind::Fox => Sound::Yap,
+                    _ => Sound::Shout,
+                };
+                snd.play(call, (1.0 - flat / 40.0).max(0.1) * 0.6);
             }
             n.alert = n.alert.max(7.0);
         }
@@ -393,13 +399,14 @@ pub fn think(g: &mut Game) {
                     if n.kind == Kind::Robot { fx.laser(gun, end) } else { fx.shot(gun, (end - gun).normalize_or(Vec3::Z), end, 1.3) }
                     if hit {
                         pl.hurt(st.damage);
+                        snd.play(Sound::Hurt, 0.6);
                     }
                 } else if flat < reach + 0.5 && to.y.abs() < 1.8 {
                     pl.hurt(st.damage);
                     if matches!(n.kind, Kind::Draugur | Kind::Ember | Kind::Haugbui) {
                         pl.rads = (pl.rads + 9.0).min(1000.0);
                     }
-                    snd.play(Sound::Hit, vol + 0.2);
+                    snd.play(Sound::Hurt, 0.6);
                 }
             }
             continue;

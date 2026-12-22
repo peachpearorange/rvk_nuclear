@@ -4,7 +4,9 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Sound {
-    Click, Shot, Rifle, Laser, Reload, Swing, Hit, Clang, Boom, Thunder, Pick, Growl, Beep,
+    Click, Shot, Rifle, Laser, Reload, Swing, Hit, Hurt, Clang, Boom, Thunder, Pick, Beep, Shout, Yap,
+    /// One of three, so that a crowd of draugar doesn't chant.
+    Growl(u8),
     // these play over and over
     Wind, Rain, Music,
 }
@@ -36,6 +38,77 @@ fn band(hz: f32, narrow: f32) -> impl FnMut(f32, f32) -> f32 {
         b
     }
 }
+/// Make the loudest moment `peak`.
+fn level(mut v: Vec<f32>, peak: f32) -> Vec<f32> {
+    let top = v.iter().fold(1e-6f32, |a, b| a.max(b.abs()));
+    v.iter_mut().for_each(|x| *x *= peak / top);
+    v
+}
+/// A shot outdoors: the crack, the blast, the push of air, then the street throwing it back.
+fn gun(seed: u64, len: f32, pitch: f32) -> Vec<f32> {
+    let mut r = Rng::new(seed);
+    let (mut blast, mut low, mut air) = (band(1100.0 * pitch, 0.7), band(260.0 * pitch, 0.8), band(480.0, 0.6));
+    let mut turn = 0.0;
+    let dry = wav(len, |t| {
+        let n = r.range(-1.0, 1.0);
+        turn += (45.0 + 130.0 * (-t * 38.0).exp()) * pitch / RATE;
+        let crack = n * (-t * 260.0).exp() * 2.0;
+        let body = blast(n, 1.0) * (-t * 30.0 * pitch).exp() * 3.0 + low(n, 1.0) * (-t * 15.0 * pitch).exp() * 4.0;
+        let push = (turn * std::f32::consts::TAU).sin() * (-t * 34.0 * pitch).exp() * 0.9;
+        let tail = air(n, 1.0) * (t * 30.0).min(1.0) * (-t * 5.5 * pitch).exp() * 0.5;
+        ((crack + body + push) * 1.6).tanh() * 0.8 + tail
+    });
+    // Echoes off the houses, each duller than the last.
+    let mut v = dry.clone();
+    for (late, loud, dull) in [(0.061, 0.22, 0.35), (0.117, 0.17, 0.22), (0.203, 0.13, 0.14), (0.34, 0.08, 0.09)] {
+        let (d, mut y) = ((late * RATE) as usize, 0.0);
+        for i in d..v.len() {
+            y += (dry[i - d] - y) * dull;
+            v[i] += y * loud * 2.0;
+        }
+    }
+    let n = v.len() as f32;
+    v.iter_mut().enumerate().for_each(|(i, x)| *x *= ((1.0 - i as f32 / n) * 6.0).min(1.0));
+    level(v, 0.98)
+}
+/// Something hard going into something soft.
+fn thud(seed: u64, len: f32) -> Vec<f32> {
+    let mut r = Rng::new(seed);
+    let (mut slap, mut wet) = (band(1500.0, 0.8), band(380.0, 1.0));
+    let mut turn = 0.0;
+    wav(len, |t| {
+        let n = r.range(-1.0, 1.0);
+        turn += (55.0 + 90.0 * (-t * 45.0).exp()) / RATE;
+        ((slap(n, 1.0) * (-t * 75.0).exp() * 2.2 + wet(n, 1.0) * (-t * 24.0).exp() * 1.6 + (turn * std::f32::consts::TAU).sin() * (-t * 48.0).exp()) * 1.2).tanh()
+    })
+}
+/// A throat: pulses of air, uneven by `rough`, mixed with breath, shaped by a mouth with three resonances.
+/// `mouth` gives the pitch and the resonances, `loud` the volume, both from 0 to 1 along the sound.
+fn voice(seed: u64, len: f32, air: f32, rough: f32, mouth: impl Fn(f32) -> (f32, [f32; 3]), loud: impl Fn(f32) -> f32) -> Vec<f32> {
+    let mut r = Rng::new(seed);
+    let mut res = [band(1000.0, 5.0), band(1000.0, 7.0), band(1000.0, 8.0)];
+    let (mut at, mut speed, mut push, mut last, mut soft) = (0.0f32, 1.0, 1.0, 0.0, 0.0);
+    let v = wav(len, |t| {
+        let x = t / len;
+        let (hz, f) = mouth(x);
+        at += hz * speed / RATE;
+        if at >= 1.0 {
+            at -= 1.0;
+            speed = 1.0 + rough * r.range(-0.35, 0.35);
+            push = 1.0 - rough * r.range(0.0, 0.75);
+        }
+        // The throat opens slowly and slaps shut; the ear hears the change in flow.
+        let flow = if at < 0.6 { (at / 0.6 * 1.57).sin().powi(2) } else { (1.0 - (at - 0.6) / 0.12).max(0.0) } * push;
+        let pulse = (flow - last) * 9.0;
+        last = flow;
+        let s = pulse * (1.0 - air * 0.5) + r.range(-1.0, 1.0) * air * (0.25 + flow) * 0.6;
+        let y: f32 = res.iter_mut().zip(f).zip([1.0, 0.7, 0.4]).map(|((b, hz), k)| b(s, hz / 1000.0) * k).sum();
+        // Lips and flesh take the hiss off.
+        soft += (y - soft) * 0.45;
+        (soft * 0.35).tanh() * loud(x)
+    });
+    level(v, 0.9)
+}
 fn synth() -> HashMap<Sound, Vec<f32>> {
     let mut r = Rng::new(3);
     let mut n = move || r.range(-1.0, 1.0);
@@ -47,14 +120,28 @@ fn synth() -> HashMap<Sound, Vec<f32>> {
     };
     let mut m: HashMap<Sound, Vec<f32>> = HashMap::new();
     m.insert(Sound::Click, wav(0.012, |t| n() * (-t * 500.0).exp()));
-    m.insert(Sound::Shot, wav(0.35, |t| lp(n(), 0.5) * (-t * 16.0).exp() * 1.4 + sin(t, 90.0) * (-t * 22.0).exp() * 0.7));
-    m.insert(Sound::Rifle, wav(0.8, |t| lp(n(), 0.35) * (-t * 7.0).exp() * 1.7 + sin(t, 60.0) * (-t * 12.0).exp()));
+    m.insert(Sound::Shot, gun(1, 0.9, 1.0));
+    m.insert(Sound::Rifle, gun(2, 1.6, 0.6));
+    m.insert(Sound::Hit, level(thud(3, 0.25), 0.8));
+    // The bullet lands, and the breath is knocked out of you.
+    let grunt = voice(4, 0.34, 0.25, 0.35, |x| (150.0 - 60.0 * x, [560.0 - 160.0 * x, 1050.0 - 200.0 * x, 2400.0]), |x| (x * 14.0).min(1.0) * (1.0 - x).powf(1.3));
+    let mut hurt = thud(5, 0.42);
+    grunt.iter().enumerate().for_each(|(i, x)| hurt[i + (0.05 * RATE) as usize] += x * 0.6);
+    m.insert(Sound::Hurt, level(hurt, 0.9));
+    m.insert(Sound::Shout, voice(6, 0.4, 0.05, 0.15, |x| (165.0 + 60.0 * (x * 3.1).sin(), [480.0 - 130.0 * x, 1750.0 + 350.0 * x, 2700.0]), |x| (x * 9.0).min(1.0) * (1.0 - x).sqrt()));
+    m.insert(Sound::Yap, voice(7, 0.17, 0.2, 0.3, |x| (620.0 - 260.0 * x, [900.0, 1700.0, 3200.0]), |x| (x * 12.0).min(1.0) * (1.0 - x)));
+    for k in 0..3 {
+        // A dead throat: slow, uneven pulses, a lot of air, the jaw opening and closing.
+        let (deep, gape, len) = ([62.0, 48.0, 74.0][k], [1.0, 0.7, 1.3][k], [1.3, 1.7, 1.0][k]);
+        m.insert(Sound::Growl(k as u8), voice(20 + k as u64, len, 0.55, 0.9, move |x| {
+            let open = (x * 3.14).sin() * gape;
+            (deep * (1.15 - 0.4 * x + 0.12 * (x * 11.0).sin()), [330.0 + 330.0 * open, 780.0 + 380.0 * open, 2300.0 + 200.0 * open])
+        }, |x| (x * 5.0).min(1.0) * ((1.0 - x) * 2.5).min(1.0)));
+    }
     m.insert(Sound::Laser, wav(0.25, |t| sin(t, 1400.0 - t * 4200.0) * (-t * 12.0).exp() * 0.7));
     m.insert(Sound::Reload, wav(0.9, |t| n() * ((-(t - 0.1).abs() * 90.0).exp() + (-(t - 0.75).abs() * 90.0).exp()) * 0.6));
     m.insert(Sound::Swing, wav(0.25, |t| lp(n(), 0.12) * (t * 12.6).sin().max(0.0) * 1.3));
-    m.insert(Sound::Hit, wav(0.16, |t| (sin(t, 110.0 - t * 300.0) + lp(n(), 0.3)) * (-t * 26.0).exp()));
     m.insert(Sound::Pick, wav(0.09, |t| sin(t, if t < 0.04 { 660.0 } else { 990.0 }) * 0.4));
-    m.insert(Sound::Growl, wav(0.9, |t| (sin(t, 62.0 + 9.0 * sin(t, 5.0)).signum() * 0.35 + lp(n(), 0.2) * 0.5) * (t * 3.4).sin().max(0.0)));
     m.insert(Sound::Beep, wav(0.3, |t| if (t * 10.0) as i32 % 2 == 0 { sin(t, 880.0) * 0.4 } else { 0.0 }));
     // An iron bar on something hard: a knock, then the bar rings at pitches that don't agree.
     m.insert(Sound::Clang, wav(0.5, |t| n() * (-t * 140.0).exp() * 0.8 + [(523.0, 15.0), (1370.0, 11.0), (2210.0, 17.0), (3480.0, 24.0)].iter().map(|(f, d)| sin(t, *f) * (-t * d).exp() * 0.24).sum::<f32>()));

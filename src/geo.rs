@@ -59,6 +59,8 @@ pub struct Geo {
     pub v: Vec<Vertex>,
     pub idx: Vec<u32>,
     pub mat: Mat,
+    /// Every block, bar and boulder: centre, half-size, rotation. `Solids::harden` makes them bump into you.
+    pub blocks: Vec<(Vec3, Vec3, Quat)>,
 }
 
 impl Geo {
@@ -106,6 +108,7 @@ impl Geo {
     }
     /// Box from centre, half-size and rotation.
     pub fn block(&mut self, c: Vec3, h: Vec3, r: Quat, col: Vec3) {
+        self.blocks.push((c, h, r));
         let p = |x: f32, y: f32, z: f32| c + r * (h * Vec3::new(x, y, z));
         let (o, i) = (1.0, -1.0);
         self.face(p(i, i, o), p(o, i, o), p(o, o, o), p(i, o, o), col);
@@ -176,6 +179,8 @@ pub enum Shape {
     Tile { p: Vec<Vec2>, c: f32, g: Vec2 },
     /// Upright box, rotated by `rot` (cos, sin).
     Box { at: Vec2, half: Vec2, rot: Vec2, y0: f32, y1: f32 },
+    /// The same, but only for bodies: too rough a fit to stop bullets and glances.
+    Loose { at: Vec2, half: Vec2, rot: Vec2, y0: f32, y1: f32 },
 }
 
 const CELL: f32 = 4.0;
@@ -192,7 +197,7 @@ impl Solids {
         let (lo, hi) = match &s {
             Shape::Wall { a, b, .. } => (a.min(*b), a.max(*b)),
             Shape::Tile { p, .. } => p.iter().fold((p[0], p[0]), |(l, h), v| (l.min(*v), h.max(*v))),
-            Shape::Box { at, half, .. } => (*at - half.length(), *at + half.length()),
+            Shape::Box { at, half, .. } | Shape::Loose { at, half, .. } => (*at - half.length(), *at + half.length()),
         };
         let (lo, hi) = (((lo - 0.2) / CELL).floor().as_ivec2(), ((hi + 0.2) / CELL).floor().as_ivec2());
         for x in lo.x..=hi.x {
@@ -202,6 +207,34 @@ impl Solids {
                 self.chunks.entry(chunk).or_default().push(c);
             }
         }
+    }
+    /// Collision for loose blocks and beams that stand in the way between knee and head. Tilted ones are cut into
+    /// short upright boxes. Call this once the chunk's floors are in.
+    pub fn harden<'a>(&mut self, city: &City, chunk: u32, geo: impl Iterator<Item = &'a Geo>) {
+        let mut new = vec![];
+        for (c, h, r) in geo.flat_map(|g| &g.blocks) {
+            // Nails, wires and paper don't stop anyone.
+            if h.max_element() < 0.3 || h.element_sum() - h.max_element() - h.min_element() < 0.02 {
+                continue;
+            }
+            let n = if (*r * Vec3::Y).y.abs() > 0.999 { glam::IVec3::ONE } else { (*h * 2.0 / 0.5).ceil().as_ivec3().max(glam::IVec3::ONE) };
+            let axes = [*r * Vec3::X, *r * Vec3::Y, *r * Vec3::Z];
+            let part = *h / n.as_vec3();
+            let long = (0..3).max_by(|a, b| (axes[*a].xz().length() * h[*a]).total_cmp(&(axes[*b].xz().length() * h[*b]))).unwrap();
+            let u = axes[long].xz().normalize_or(Vec2::X);
+            let size = |d: Vec3| (0..3).map(|k| axes[k].dot(d).abs() * part[k]).sum::<f32>();
+            let half = Vec2::new(size(Vec3::new(u.x, 0.0, u.y)), size(Vec3::new(-u.y, 0.0, u.x)));
+            let tall = size(Vec3::Y);
+            for i in 0..n.x * n.y * n.z {
+                let k = glam::IVec3::new(i % n.x, i / n.x % n.y, i / n.x / n.y);
+                let p = *c + *r * (part * (k * 2 + 1 - n).as_vec3());
+                let floor = self.floor(city, p.xz(), p.y + tall + 0.1);
+                if p.y + tall - floor > 0.5 && p.y - tall - floor < 1.8 {
+                    new.push(Shape::Loose { at: p.xz(), half, rot: u, y0: p.y - tall, y1: p.y + tall });
+                }
+            }
+        }
+        new.into_iter().for_each(|s| self.add(chunk, s));
     }
     pub fn remove_chunk(&mut self, chunk: u32) {
         for c in self.chunks.remove(&chunk).unwrap_or_default() {
@@ -222,7 +255,7 @@ impl Solids {
         for s in self.at((p / CELL).floor().as_ivec2()) {
             let h = match s {
                 Shape::Tile { p: poly, c, g } if inside(poly, p) => c + g.dot(p),
-                Shape::Box { at, half, rot, y1, .. } => {
+                Shape::Box { at, half, rot, y1, .. } | Shape::Loose { at, half, rot, y1, .. } => {
                     let l = rot.conj_mul(p - *at);
                     if l.x.abs() < half.x && l.y.abs() < half.y { *y1 } else { continue }
                 }
@@ -233,6 +266,10 @@ impl Solids {
             }
         }
         y
+    }
+    /// A floor, stair or ramp somewhere between `y0` and `y1` at p.
+    pub fn slab(&self, p: Vec2, y0: f32, y1: f32) -> bool {
+        self.at((p / CELL).floor().as_ivec2()).any(|s| matches!(s, Shape::Tile { p: poly, c, g } if (y0..y1 + 0.2).contains(&(c + g.dot(p))) && inside(poly, p)))
     }
     /// Lowest ceiling above `y` at p.
     pub fn ceiling(&self, p: Vec2, y: f32) -> f32 {
@@ -266,7 +303,7 @@ impl Solids {
                                     moved = true;
                                 }
                             }
-                            Shape::Box { at, half, rot, y0, y1 } if *y0 < feet + height && *y1 > feet + step => {
+                            Shape::Box { at, half, rot, y0, y1 } | Shape::Loose { at, half, rot, y0, y1 } if *y0 < feet + height && *y1 > feet + step => {
                                 let l = rot.conj_mul(p - *at);
                                 let c = l.clamp(-*half, *half);
                                 let d = l - c;
@@ -322,6 +359,7 @@ impl Solids {
                     *best = t;
                 }
             }
+            Shape::Loose { .. } => {}
             Shape::Box { at, half, rot, y0, y1 } => {
                 let (lo, ld) = (rot.conj_mul(o2 - *at), rot.conj_mul(d2));
                 let (ro, rd) = (Vec3::new(lo.x, o.y - (y0 + y1) / 2.0, lo.y), Vec3::new(ld.x, d.y, ld.y));

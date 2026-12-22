@@ -1,0 +1,82 @@
+//! One saved game, written by sleeping in a bed: a file in the home folder, or the browser's storage.
+use crate::Game;
+use crate::items::{Bag, Item};
+use crate::player::Mode;
+use crate::quest::Quest;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Save {
+    pos: [f32; 3],
+    yaw: f32,
+    hp: f32,
+    rads: f32,
+    bag: Bag,
+    weapon: Item,
+    clip: HashMap<Item, u32>,
+    quest: Quest,
+    boxes: HashMap<u64, Bag>,
+    found: BTreeSet<String>,
+    taken: HashSet<u64>,
+    dead: HashSet<u64>,
+}
+
+/// What was saved last time, if anything.
+pub fn last() -> Option<Save> {
+    serde_json::from_str(&disk::read()?).ok()
+}
+
+/// Remember everything that matters. False if it could not be written down.
+pub fn save(g: &mut Game) -> bool {
+    let pl = &g.pl;
+    let s = Save {
+        pos: pl.pos.into(), yaw: pl.yaw, hp: pl.hp, rads: pl.rads, bag: pl.bag.clone(), weapon: pl.weapon, clip: pl.clip.clone(), quest: g.quest,
+        boxes: g.boxes.clone(), found: g.found.clone(), taken: g.chunks.taken.clone(),
+        dead: g.pop.dead.iter().copied().chain(g.npcs.iter().filter(|n| n.hp <= 0.0).map(|n| n.id)).collect(),
+    };
+    let ok = serde_json::to_string(&s).is_ok_and(|t| disk::write(&t));
+    g.save = Some(s);
+    ok
+}
+
+pub fn load(g: &mut Game, s: Save) {
+    let pl = &mut g.pl;
+    (pl.pos, pl.yaw, pl.pitch, pl.vy) = (s.pos.into(), s.yaw, 0.0, 0.0);
+    (pl.hp, pl.rads, pl.ap, pl.dead) = (s.hp, s.rads, 100.0, 0.0);
+    (pl.bag, pl.weapon, pl.clip, pl.reload, pl.cooldown) = (s.bag, s.weapon, s.clip, 0.0, 0.0);
+    (g.quest, g.boxes, g.found, g.chunks.taken) = (s.quest, s.boxes, s.found, s.taken);
+    g.hurt = (s.hp, 0.0);
+    // Everyone else comes back to where they live, except the dead.
+    g.npcs.clear();
+    g.pop.live.clear();
+    g.pop.dead = s.dead;
+    g.chunks.wait = 0.0;
+    g.ready = false;
+    g.mode = Mode::Play;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod disk {
+    fn path() -> Option<std::path::PathBuf> {
+        Some(std::env::home_dir()?.join(".rvk_nuclear.json"))
+    }
+    pub fn read() -> Option<String> {
+        std::fs::read_to_string(path()?).ok()
+    }
+    pub fn write(s: &str) -> bool {
+        path().is_some_and(|p| std::fs::write(p, s).is_ok())
+    }
+}
+#[cfg(target_arch = "wasm32")]
+mod disk {
+    fn store() -> Option<web_sys::Storage> {
+        web_sys::window()?.local_storage().ok()?
+    }
+    pub fn read() -> Option<String> {
+        store()?.get_item("rvk_nuclear").ok()?
+    }
+    pub fn write(s: &str) -> bool {
+        store().is_some_and(|d| d.set_item("rvk_nuclear", s).is_ok())
+    }
+}

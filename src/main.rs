@@ -18,6 +18,7 @@ mod notes;
 mod npc;
 mod player;
 mod quest;
+mod save;
 mod sculpt;
 mod sound;
 #[cfg(not(target_arch = "wasm32"))]
@@ -70,6 +71,8 @@ pub struct Game {
     pub log: player::Log,
     pub fx: effects::Effects,
     pub sky: weather::Weather,
+    /// Where dying takes you back to.
+    pub save: Option<save::Save>,
     pub snd: sound::Sounds,
     /// Health last frame, and how red the screen is.
     pub hurt: (f32, f32),
@@ -96,9 +99,10 @@ impl Game {
         let mut log = player::Log::default();
         log.say("Thirty-one years under Landakot. The air scrubbers are dead. Time to go.");
         log.say("Someone lights a fire in Hallgrímskirkja every night. Follow the tower.");
+        let save = save::last();
         Game {
             input: default(), city, blast, cover, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), boxes: default(), found: default(),
-            mode: default(), last_mode: default(), cur: 0, target: default(), map: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
+            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, target: default(), map: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
             lamp_on: false, placed: false, ready: false, busy: false, tick: 0.0, t: 0.0, dt: 0.0,
         }
     }
@@ -195,7 +199,7 @@ impl ApplicationHandler for App {
         }
         let attr = Window::default_attributes().with_title("Reykjavík Nuclear");
         #[cfg(not(target_arch = "wasm32"))]
-        let attr = attr.with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
+        let attr = attr.with_inner_size(winit::dpi::LogicalSize::new(1280, 720)).with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
         #[cfg(target_arch = "wasm32")]
         let attr = winit::platform::web::WindowAttributesExtWebSys::with_append(attr, true);
         let w = Arc::new(el.create_window(attr).expect("window"));

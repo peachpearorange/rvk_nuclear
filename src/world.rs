@@ -39,7 +39,7 @@ pub struct Chunks {
     pub taken: HashSet<u64>,
     /// Furniture and loot close enough to draw and use.
     pub props: Vec<Prop>,
-    wait: f32,
+    pub wait: f32,
     /// Lights of the landmarks, which are never unloaded.
     lights: Vec<Light>,
     /// True once everything near the player is built.
@@ -202,6 +202,7 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
         build(&mut b);
         gfx.add_static([&b.geo[0], &b.geo[1], &b.small[0], &b.small[1]], false, true);
         b.shapes.into_iter().for_each(|s| solids.add(0, s));
+        solids.harden(city, 0, b.geo.iter());
         chunks.lights.extend(b.lights.into_iter().map(lamp));
         for p in b.props {
             chunks.map.entry(chunk_of(p.pos.xz())).or_default().props.push(p);
@@ -384,6 +385,7 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
         }
         details::clutter(c, city, blast, cover, &mut b);
         b.shapes.into_iter().for_each(|s| solids.add(chunk_id(c), s));
+        solids.harden(city, chunk_id(c), b.geo.iter());
         let s = gfx.add_static([&b.geo[0], &b.geo[1], &b.small[0], &b.small[1]], false, true);
         info.near = Some((s, b.lights.into_iter().map(lamp).collect()));
         info.props.extend(b.props);

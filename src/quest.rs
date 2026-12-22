@@ -3,7 +3,7 @@ use crate::items::*;
 use crate::npc::Who;
 use crate::player::*;
 
-#[derive(Default, PartialEq, Clone, Copy, Debug)]
+#[derive(Default, PartialEq, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Quest {
     #[default]
     FindHill,

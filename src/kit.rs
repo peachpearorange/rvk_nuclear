@@ -95,6 +95,7 @@ pub fn chunk(g: &mut Geo, r: &mut Rng, c: Vec3, h: Vec3, col: Vec3) {
         let s = |b: usize| if i >> b & 1 == 1 { 1.0 } else { -1.0 };
         *k = c + q * (h * Vec3::new(s(0) * r.range(0.55, 1.1), s(1) * r.range(0.55, 1.1), s(2) * r.range(0.55, 1.1)));
     }
+    g.blocks.push((c, h * 0.8, q));
     let col = col * r.range(0.75, 1.15);
     for f in [[4, 5, 7, 6], [1, 0, 2, 3], [5, 1, 3, 7], [0, 4, 6, 2], [6, 7, 3, 2], [0, 1, 5, 4]] {
         g.face(k[f[0]], k[f[1]], k[f[2]], k[f[3]], col);
@@ -104,6 +105,7 @@ pub fn chunk(g: &mut Geo, r: &mut Rng, c: Vec3, h: Vec3, col: Vec3) {
 pub fn boulder(g: &mut Geo, r: &mut Rng, c: Vec3, h: Vec3, col: Vec3) {
     let seed = r.u();
     let q = yaw(r.range(0.0, 6.3));
+    g.blocks.push((c, h * 0.75, q));
     let p = |i: usize, j: usize| {
         let (a, e) = (i as f32 / 8.0 * 6.2832, (j as f32 / 5.0 - 0.5) * 3.1416);
         let d = Vec3::new(a.cos() * e.cos(), e.sin(), a.sin() * e.cos());

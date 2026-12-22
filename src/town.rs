@@ -431,7 +431,7 @@ fn furnish(k: &mut Kit, i: usize, w: f32) {
             }
         }
         _ => {
-            k.prop("bed", -x + 1.1, -1.0, 0.0, Scenery, Vec2::new(0.95, 0.4), 0.5);
+            k.prop("bed", -x + 1.1, -1.0, 0.0, PropKind::Bed, Vec2::new(0.95, 0.4), 0.5);
             if i % 2 == 0 {
                 k.prop("cabinet", x - 0.5, -0.9, -1.57, Container, Vec2::new(0.4, 0.25), 1.0);
             } else {

@@ -197,8 +197,8 @@ fn light(world: vec3<f32>, flat_n: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, r
         if q < 1.0 {
             let dir = d / sqrt(r2);
             var w = (1.0 - q * q) * (1.0 - q * q) / max(r2, 0.04);
-            // The torch: a wide cone that starts beyond your own hands.
-            if l.color.w > 0.0 { w *= smoothstep(0.45, 0.92, dot(F.ahead.xyz, -dir)) * smoothstep(0.3, 2.5, distance(l.pos.xyz, world)); }
+            // The torch: a cone that starts beyond your own hands.
+            if l.color.w > 0.0 { w *= smoothstep(0.8, 0.975, dot(F.ahead.xyz, -dir)) * smoothstep(0.3, 2.5, distance(l.pos.xyz, world)); }
             c += l.color.rgb * max(dot(n, dir), 0.0) * w * (base + ggx(n, v, dir, max(rough, 0.2), f0));
         }
     }

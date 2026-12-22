@@ -257,6 +257,7 @@ fn rows(mode: Mode, pl: &Player, boxes: &HashMap<u64, Bag>, quest: Quest) -> Vec
                 format!("{} {:<30}{}", if ok { "+" } else { "-" }, count(&r.makes.0, &r.makes.1), r.needs.iter().map(|(i, n)| format!("{} {}/{n}", i.def().name, pl.bag.count(*i))).collect::<Vec<_>>().join("  "))
             }))
             .collect(),
+        Mode::Start => vec!["CONTINUE".into(), "NEW GAME".into()],
         Mode::Talk(w, n) => line(w, n, quest, &pl.bag).1.iter().map(|x| x.0.to_string()).collect(),
         _ => vec![],
     }
@@ -264,8 +265,18 @@ fn rows(mode: Mode, pl: &Player, boxes: &HashMap<u64, Bag>, quest: Quest) -> Vec
 
 /// Keys and clicks for whichever menu is open.
 pub fn menus(g: &mut Game) {
+    if g.mode == Mode::Start && (g.input.just_pressed(Key::KeyE) || g.input.just_pressed(Key::Enter)) {
+        match g.save.take() {
+            Some(s) if g.cur == 0 => {
+                g.save = Some(s.clone());
+                crate::save::load(g, s);
+            }
+            _ => g.mode = Mode::Play,
+        }
+        return;
+    }
     let Game { input: keys, mode, cur, pl, boxes, quest, log, snd, last_mode: last, map, city, dt, .. } = g;
-    if keys.just_pressed(Key::Tab) || keys.just_pressed(Key::Escape) && *mode != Mode::Play {
+    if *mode != Mode::Start && keys.just_pressed(Key::Tab) || keys.just_pressed(Key::Escape) && !matches!(*mode, Mode::Play | Mode::Start) {
         *mode = if *mode == Mode::Play && pl.dead == 0.0 { Mode::Items } else { Mode::Play };
         *cur = 0;
         *last = *mode;
@@ -487,6 +498,7 @@ fn panel(g: &Game, u: &mut Ui) {
         Mode::Loot(_) => "CONTENTS".into(),
         Mode::Talk(w, _) => w.name().to_uppercase(),
         Mode::Note(n) => NOTES[n].title.into(),
+        Mode::Start => "REYKJAVÍK NUCLEAR".into(),
         Mode::Play => String::new(),
     };
     u.text(x, y + 14.0, 26.0, 0.0, &title);
@@ -497,6 +509,7 @@ fn panel(g: &Game, u: &mut Ui) {
         Mode::Loot(_) => "W/S or wheel: select   E: take   R: take all   TAB: close",
         Mode::Note(_) => "E: put it back",
         Mode::Talk(..) => "W/S or wheel: select   E: say   TAB: leave",
+        Mode::Start => "W/S or wheel: select   E: start",
         Mode::Play => "",
     };
     u.text(x, y + h - 32.0, 18.0, 0.0, help);

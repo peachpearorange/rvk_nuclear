@@ -203,6 +203,7 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
     var rough = 0.95;
     var metal = 0.0;
     let p = i.own;
+    let next = Next(dpdx(i.world), dpdy(i.world), dpdx(p), dpdy(p));
     if i.mat < 7u {
         col *= tex * 1.5;
         let t = normalize(i.tan - n * dot(i.tan, n) + vec3(1e-5));
@@ -229,8 +230,9 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
         rough = mix(0.5, 0.9, chip);
         metal = 0.2;
     } else if i.mat == 12u { // cloth
+        n = dent(n, p, next);
         let weave = sin(p.x * 900.0) * sin(p.y * 900.0 + p.z * 700.0);
-        col *= (0.62 + 0.6 * cloud(p * 7.0)) * (0.94 + 0.12 * weave * smoothstep(0.004, 0.0005, length(fwidth(p))));
+        col *= (0.62 + 0.6 * cloud(p * 7.0)) * (0.94 + 0.12 * weave * smoothstep(0.004, 0.0005, length(abs(next.px) + abs(next.py))));
         col = mix(col, vec3(0.07, 0.055, 0.04), 0.45 * smoothstep(0.5, 0.75, cloud(p * 4.0 + 7.0)));
     } else if i.mat == 13u { // skin
         col *= 0.8 + 0.35 * cloud(p * 26.0) - 0.12 * cloud(p * 110.0);
@@ -247,11 +249,26 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
         metal = 0.75;
     } else if i.mat == 17u { // leather
         col *= 0.65 + 0.6 * cloud(p * 18.0);
-        rough = 0.55;
+        rough = 0.65;
+        n = dent(n, p, next);
     }
     return finish(light(i.world, flat_n, n, col, rough, metal), i.world);
 }
 
+/// Steps to the next pixel, in the world and on the model.
+struct Next { wx: vec3<f32>, wy: vec3<f32>, px: vec3<f32>, py: vec3<f32> }
+/// Tilt a normal by the slope of the creases.
+fn dent(n: vec3<f32>, p: vec3<f32>, d: Next) -> vec3<f32> {
+    let a = cross(d.wy, n);
+    let det = dot(d.wx, a);
+    let h = crease(p);
+    return normalize(abs(det) * n - sign(det) * ((crease(p + d.px) - h) * a + (crease(p + d.py) - h) * cross(n, d.wx)));
+}
+/// Creases in worn cloth: sharp valleys, mostly running across the body.
+fn crease(p: vec3<f32>) -> f32 {
+    let q = p + 0.09 * vec3(cloud(p * 5.0), cloud(p * 5.0 + 9.0), cloud(p * 5.0 + 5.0));
+    return 0.03 * sqrt(pow(cloud(q * vec3(6.0, 13.0, 6.0)) - 0.5, 2.0) + 0.0025) + 0.006 * abs(cloud(q * vec3(19.0, 27.0, 19.0)) - 0.5);
+}
 @fragment fn fs_ground(i: Out) -> @location(0) vec4<f32> {
     let p = i.world.xz;
     let grey = vec3(0.333);

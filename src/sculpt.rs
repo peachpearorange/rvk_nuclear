@@ -254,9 +254,13 @@ impl Rigged {
     pub fn bind(&mut self, bone: u8) {
         self.bone.resize(self.geo.v.len(), [bone, 0, 0, 0]);
     }
+    fn sides(&self, n: usize) -> usize {
+        ((n as f32 / self.detail.max(1.0)) as usize).max(n.min(4))
+    }
     /// Turned on a lathe: (radius, distance along the axis from `o`). Smooth unless two points share a place.
     pub fn lathe(&mut self, mat: Mat, o: Vec3, axis: Vec3, prof: &[[f32; 2]], n: usize, col: Vec3) {
         let q = Quat::from_rotation_arc(Vec3::Y, axis.normalize());
+        let n = self.sides(n);
         self.geo.mat = mat;
         let seg = |i: usize| (Vec2::from(prof[i + 1]) - Vec2::from(prof[i])).normalize_or_zero();
         let out = |t: Vec2| Vec2::new(t.y, -t.x);
@@ -287,6 +291,7 @@ impl Rigged {
     /// Round pipe through points.
     pub fn pipe(&mut self, mat: Mat, path: &[Vec3], r: f32, n: usize, col: Vec3) {
         self.geo.mat = mat;
+        let n = self.sides(n);
         let k0 = self.geo.v.len() as u32;
         let mut side = Vec3::ZERO;
         for (i, p) in path.iter().enumerate() {
@@ -320,7 +325,8 @@ impl Rigged {
     /// Box with bevelled edges.
     pub fn slab(&mut self, mat: Mat, c: Vec3, h: Vec3, bevel: f32, q: Quat, col: Vec3) {
         self.geo.mat = mat;
-        let b = bevel.min(h.min_element() * 0.99);
+        let far = self.detail > 1.5;
+        let b = if far { 0.0 } else { bevel.min(h.min_element() * 0.99) };
         let i = h - b;
         // Point near corner `s`, pushed out to the face along axis `a`.
         let p = |s: Vec3, a: usize| {
@@ -350,7 +356,7 @@ impl Rigged {
                 n[a] = s;
                 face(&[p(k(-1.0, -1.0), a), p(k(1.0, -1.0), a), p(k(1.0, 1.0), a), p(k(-1.0, 1.0), a)], n, col);
                 // Bevels, shared with the next axis. Worn lighter.
-                for t in [-1.0f32, 1.0] {
+                for t in [-1.0f32, 1.0].into_iter().filter(|_| !far) {
                     let e = |w: f32| k(t, w);
                     let mut n = Vec3::ZERO;
                     (n[a], n[u]) = (s, t);
@@ -358,7 +364,7 @@ impl Rigged {
                 }
             }
         }
-        for s in 0..8 {
+        for s in 0..if far { 0 } else { 8 } {
             let s = Vec3::new((s & 1) as f32, (s >> 1 & 1) as f32, (s >> 2) as f32) * 2.0 - 1.0;
             face(&[p(s, 0), p(s, 1), p(s, 2)], s, col * 1.15);
         }

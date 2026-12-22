@@ -311,8 +311,10 @@ impl Gfx {
             *e = idx.len() as u32;
         }
         let (lo, hi) = v.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), v| (l.min(v.pos.into()), h.max(v.pos.into())));
+        // Never in view when there is nothing to draw.
+        let radius = if v.is_empty() { f32::NEG_INFINITY } else { (hi - lo).length() / 2.0 };
         let make = |contents: &[u8], usage| self.device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents, usage });
-        Buffers { v: make(bytemuck::cast_slice(&v), BufferUsages::VERTEX), i: make(bytemuck::cast_slice(&idx), BufferUsages::INDEX), ends, centre: (lo + hi) / 2.0, radius: (hi - lo).length() / 2.0 }
+        Buffers { v: make(bytemuck::cast_slice(&v), BufferUsages::VERTEX), i: make(bytemuck::cast_slice(&idx), BufferUsages::INDEX), ends, centre: (lo + hi) / 2.0, radius }
     }
     /// Upload world geometry: closed and two-sided surfaces, then those that cast no shadow. Returns a handle.
     pub fn add_static(&mut self, parts: [&Geo; 4], ground: bool, shadow: bool) -> usize {
@@ -404,7 +406,7 @@ impl Gfx {
         let view_planes = planes(&clip, true);
         let main_runs = plan(&view_planes, 0.0);
         let shadow_planes = shadow.map(|m| planes(&m, false));
-        let shadow_runs = [plan(&shadow_planes[0], 0.0), plan(&shadow_planes[1], 0.15), plan(&shadow_planes[2], 0.6)];
+        let shadow_runs = [plan(&shadow_planes[0], 0.0), plan(&shadow_planes[1], 0.25), plan(&shadow_planes[2], 0.7)];
         let bytes: &[u8] = bytemuck::cast_slice(&mats);
         if bytes.len() as u64 > self.insts.size() {
             self.insts = self.device.create_buffer(&BufferDescriptor { label: None, size: bytes.len() as u64 * 3 / 2 / 64 * 64, usage: BufferUsages::STORAGE | BufferUsages::COPY_DST, mapped_at_creation: false });

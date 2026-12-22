@@ -18,6 +18,7 @@ mod player;
 mod quest;
 mod sculpt;
 mod sound;
+#[cfg(not(target_arch = "wasm32"))]
 mod testdrive;
 mod ui;
 mod world;
@@ -117,7 +118,7 @@ impl Game {
         player::camera(self, &mut s, &mut model, bare);
         npc::show(self, &mut s, &mut model);
         for p in &self.chunks.props {
-            let m = model(p.model, false);
+            let m = model(p.model, p.pos.distance(s.eye) > 12.0);
             let lie = if models::LYING.contains(&p.model) { Quat::from_rotation_x(std::f32::consts::FRAC_PI_2) } else { Quat::IDENTITY };
             s.props.push((m, Mat4::from_scale_rotation_translation(Vec3::splat(p.scale), Quat::from_rotation_y(p.yaw) * lie, p.pos)));
         }
@@ -154,6 +155,7 @@ impl App {
         if !self.started {
             self.started = true;
             world::setup(g, gfx);
+            self.models.warm(gfx);
             self.last = Instant::now();
         }
         if g.input.just_pressed(input::Key::Escape) && g.mode == Mode::Play {

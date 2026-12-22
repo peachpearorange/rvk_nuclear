@@ -16,14 +16,21 @@ pub const LYING: [&str; 4] = ["wrench", "crowbar", "pistol", "rifle"];
 #[derive(Default)]
 pub struct Models(HashMap<(&'static str, bool), usize>);
 impl Models {
-    /// `far` gives a coarser body for creatures at a distance.
+    /// Creatures take a moment each to sculpt, so do it before play starts.
+    pub fn warm(&mut self, gfx: &mut Gfx) {
+        for name in creatures::ALL {
+            self.get(gfx, name, false);
+            self.get(gfx, name, true);
+        }
+    }
+    /// `far` gives a coarser version for things at a distance.
     pub fn get(&mut self, gfx: &mut Gfx, name: &'static str, far: bool) -> usize {
         *self.0.entry((name, far)).or_insert_with(|| gfx.add_model(&build(name, if far { 2.2 } else { 1.0 })))
     }
 }
 pub fn build(name: &str, detail: f32) -> [Rigged; 2] {
     creatures::build(name, detail).unwrap_or_else(|| {
-        let (mut m, mut open) = <(Rigged, Rigged)>::default();
+        let (mut m, mut open) = (Rigged { detail, ..default() }, Rigged::default());
         object(name, &mut m, &mut open);
         [m, open]
     })
@@ -126,12 +133,12 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
             m.b(Steel, [0.115, 0.025, 0.0], [0.03, 0.006, 0.009], 0.002, frame);
             // Grip, raked back, with checkered plates.
             let q = rz(-0.28);
-            m.slab(Steel, v3(-0.028, -0.018, 0.0), v3(0.0205, 0.052, 0.0125), 0.005, q, frame);
+            m.slab(Steel, v3(-0.0265, -0.012, 0.0), v3(0.0205, 0.046, 0.0125), 0.005, q, frame);
             for s in [-1.0, 1.0] {
-                m.slab(Planks, v3(-0.028, -0.018, s * 0.013), v3(0.0165, 0.041, 0.0032), 0.0025, q, v3(0.2, 0.11, 0.06));
+                m.slab(Planks, v3(-0.0265, -0.012, s * 0.013), v3(0.0165, 0.036, 0.0032), 0.0025, q, v3(0.2, 0.11, 0.06));
                 m.screw([-0.026, -0.008, s * 0.0162], Z * s, 0.003);
             }
-            m.slab(Steel, v3(-0.0435, -0.072, 0.0), v3(0.022, 0.004, 0.012), 0.002, q, frame * 1.4);
+            m.slab(Steel, v3(-0.0405, -0.06, 0.0), v3(0.022, 0.004, 0.012), 0.002, q, frame * 1.4);
             m.pipe(Steel, &arc(v3(0.027, 0.009, 0.0), X, Y, 0.021, 0.5, -PI * 0.92, 10), 0.0028, 6, frame);
             m.pipe(Steel, &[v3(0.016, 0.026, 0.0), v3(0.0205, 0.014, 0.0), v3(0.017, 0.003, 0.0)], 0.0028, 6, STEEL * 0.6);
             m.slab(Steel, v3(-0.049, 0.058, 0.0), v3(0.007, 0.011, 0.004), 0.002, rz(0.4), frame * 1.3);
@@ -223,10 +230,10 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
         "boombox" => {
             let c = v3(0.085, 0.085, 0.09);
             m.b(Plastic, [0.0, 0.15, 0.0], [0.33, 0.14, 0.075], 0.02, c);
-            m.b(Plastic, [0.0, 0.215, 0.076], [0.31, 0.055, 0.005], 0.003, v3(0.3, 0.3, 0.28));
+            m.b(Plastic, [0.0, 0.246, 0.076], [0.31, 0.03, 0.005], 0.003, v3(0.3, 0.3, 0.28));
             for s in [-1.0, 1.0] {
-                m.lathe(Metal, v3(s * 0.205, 0.13, 0.074), Z, &[[0.105, 0.0], [0.1, 0.012], [0.09, 0.012], [0.084, 0.002]], 24, v3(0.35, 0.35, 0.33));
-                m.lathe(Leather, v3(s * 0.205, 0.13, 0.074), Z, &[[0.084, 0.004], [0.07, 0.008], [0.03, -0.006], [0.026, 0.0], [0.0, 0.004]], 24, BLACK);
+                m.lathe(Metal, v3(s * 0.205, 0.111, 0.074), Z, &[[0.105, 0.0], [0.1, 0.012], [0.09, 0.012], [0.084, 0.002]], 24, v3(0.35, 0.35, 0.33));
+                m.lathe(Leather, v3(s * 0.205, 0.111, 0.074), Z, &[[0.084, 0.004], [0.07, 0.008], [0.03, -0.006], [0.026, 0.0], [0.0, 0.004]], 24, BLACK);
                 m.rod(Metal, &[[s * 0.3, 0.27, 0.0], [s * 0.3, 0.4, 0.0]], 0.01, c);
             }
             m.rod(Plastic, &[[-0.31, 0.4, 0.0], [0.31, 0.4, 0.0]], 0.015, c);
@@ -237,10 +244,10 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
             for i in 0..6 {
                 m.b(Plastic, [-0.065 + i as f32 * 0.026, 0.035, 0.078], [0.01, 0.007, 0.006], 0.002, if i == 0 { v3(0.4, 0.05, 0.03) } else { Vec3::splat(0.3) });
             }
-            m.b(Paint, [-0.06, 0.232, 0.0815], [0.15, 0.016, 0.001], 0.0004, v3(0.5, 0.45, 0.3));
-            m.b(Paint, [-0.1, 0.232, 0.083], [0.0015, 0.016, 0.001], 0.0004, v3(0.5, 0.05, 0.03));
+            m.b(Paint, [-0.06, 0.246, 0.0815], [0.15, 0.014, 0.001], 0.0004, v3(0.5, 0.45, 0.3));
+            m.b(Paint, [-0.1, 0.246, 0.083], [0.0015, 0.014, 0.001], 0.0004, v3(0.5, 0.05, 0.03));
             for x in [0.15, 0.2, 0.25] {
-                m.cyl(Metal, [x, 0.225, 0.08], Z, 0.016, 0.014, STEEL);
+                m.cyl(Metal, [x, 0.246, 0.08], Z, 0.016, 0.014, STEEL);
             }
             m.rod(Steel, &[[0.28, 0.29, -0.05], [0.33, 0.52, -0.05]], 0.003, STEEL);
         }
@@ -789,7 +796,7 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
                 m.b(Glow, [-0.07 + i as f32 * 0.035, 0.36, 0.306], [0.007, 0.05, 0.001], 0.0005, v3(1.6, 0.4, 0.04));
             }
             m.rod(Steel, &[[0.09, 0.44, 0.31], [0.09, 0.44, 0.34], [0.05, 0.44, 0.34]], 0.006, STEEL);
-            m.rod(Rust, &[[0.0, 0.84, -0.12], [0.0, 1.3, -0.12], [0.04, 2.0, -0.14]], 0.055, Vec3::splat(0.4));
+            m.rod(Metal, &[[0.0, 0.84, -0.12], [0.0, 1.3, -0.12], [0.04, 2.0, -0.14]], 0.055, v3(0.12, 0.08, 0.06));
         }
         "crate" => {
             let c = v3(0.44, 0.34, 0.21);
@@ -897,9 +904,9 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
         }
         "tyre" => tyre(m, Vec3::ZERO, Z, 0.3, 0.085),
         "wheel_rim" => {
-            m.lathe(Rust, Z * -0.08, Z, &[[0.17, 0.0], [0.2, 0.0], [0.2, 0.01], [0.17, 0.03], [0.17, 0.13], [0.2, 0.15], [0.2, 0.16], [0.17, 0.16], [0.155, 0.12], [0.15, 0.09]], 26, Vec3::splat(0.5));
-            m.lathe(Rust, Z * 0.0, Z, &[[0.16, 0.0], [0.12, 0.025], [0.06, 0.03], [0.04, 0.045], [0.0, 0.045]], 26, Vec3::splat(0.45));
-            m.lathe(Rust, Z * -0.0, -Z, &[[0.155, 0.0], [0.0, -0.01]], 26, Vec3::splat(0.3));
+            m.lathe(Metal, Z * -0.08, Z, &[[0.17, 0.0], [0.2, 0.0], [0.2, 0.01], [0.17, 0.03], [0.17, 0.13], [0.2, 0.15], [0.2, 0.16], [0.17, 0.16], [0.155, 0.12], [0.15, 0.09]], 26, v3(0.16, 0.09, 0.06));
+            m.lathe(Metal, Vec3::ZERO, Z, &[[0.16, 0.0], [0.12, 0.025], [0.06, 0.03], [0.04, 0.045], [0.0, 0.045]], 26, v3(0.18, 0.1, 0.065));
+            m.lathe(Metal, Vec3::ZERO, -Z, &[[0.155, 0.0], [0.0, -0.01]], 26, v3(0.1, 0.06, 0.04));
             for i in 0..5 {
                 let (s, c) = (i as f32 * TAU / 5.0).sin_cos();
                 m.cyl(Steel, [c * 0.085, s * 0.085, 0.025], Z, 0.011, 0.015, DARK * 2.0);
@@ -1036,7 +1043,7 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
                 let c = Vec3::splat(r.range(0.28, 0.45));
                 kit::boulder(&mut m.geo, r, v3(a.cos() * 0.56, 0.0, a.sin() * 0.56), v3(s, s * 0.8, s), c);
             }
-            m.lathe(Rubble, v3(0.0, -0.05, 0.0), Y, &[[0.55, 0.0], [0.3, 0.05], [0.0, 0.07]], 16, Vec3::splat(0.12));
+            m.lathe(Cloth, v3(0.0, -0.05, 0.0), Y, &[[0.55, 0.0], [0.3, 0.05], [0.0, 0.07]], 16, Vec3::splat(0.04));
             for i in 0..7 {
                 let a = i as f32 * 0.9;
                 let d = v3(a.cos(), 0.0, a.sin());
@@ -1125,22 +1132,14 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
         "covered_car" => {
             // Car under a tarpaulin roped down for a winter that never ended.
             let mut k = Clay::new(v3(0.17, 0.19, 0.16));
-            k.rough = (0.035, v3(5.0, 3.0, 3.5));
-            k.k = 0.22;
-            k.slab([0.0, 0.52, 0.0], [0.86, 0.42, 2.12], 0.2, I);
-            k.slab([0.0, 1.02, -0.2], [0.7, 0.34, 1.0], 0.2, I);
-            for s in [-1.0, 1.0] {
-                for z in [-1.35, 1.4] {
-                    k.ball([s * 0.8, 0.4, z], [0.15, 0.36, 0.4]);
-                }
-                for i in 0..9 {
-                    // Folds reaching the ground.
-                    let z = -2.0 + i as f32 * 0.5;
-                    k.cap([s * 0.86, 0.6, z], [s * 0.93, 0.02, z + 0.06], 0.05, 0.09).k(0.09);
-                }
-            }
+            k.rough = (0.055, v3(6.0, 0.7, 6.0));
+            k.k = 0.2;
+            k.slab([0.0, 0.5, 0.0], [0.84, 0.36, 2.08], 0.2, I);
+            k.slab([0.0, 1.02, -0.2], [0.68, 0.34, 0.95], 0.2, I);
+            // The hem spreads on the ground.
+            k.slab([0.0, 0.2, 0.0], [0.93, 0.3, 2.16], 0.12, I);
             k.slab([0.0, -0.3, 0.0], [2.0, 0.3, 3.0], 0.01, I).cut().k(0.02);
-            k.mesh(m, 0.05, Cloth, &|p, c| c * (0.7 + 0.5 * noise3(p * 2.5)) * if p.y < 0.2 { v3(0.75, 0.65, 0.5) } else { Vec3::ONE });
+            k.mesh(m, 0.04, Cloth, &|p, c| c * (0.7 + 0.5 * noise3(p * 2.5)) * if p.y < 0.2 { v3(0.75, 0.65, 0.5) } else { Vec3::ONE });
             for z in [-1.0, 0.75] {
                 let top = if z < 0.0 { 1.37 } else { 1.12 };
                 m.hose(Cloth, &[[-0.98, 0.05, z], [-0.93, 0.65, z], [-0.72, top - 0.12, z], [0.0, top + 0.02, z], [0.72, top - 0.12, z], [0.93, 0.65, z], [0.98, 0.05, z]], 0.014, v3(0.3, 0.24, 0.14));

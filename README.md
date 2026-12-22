@@ -1,6 +1,6 @@
 # RVK Nuclear
 
-A first-person scavenging game in the ruins of Reykjavík, in the spirit of Fallout 3 and 4. Rust and Bevy.
+A first-person scavenging game in the ruins of Reykjavík, in the spirit of Fallout 3 and 4. Rust, wgpu and winit.
 
 One 15 kiloton bomb hit the city airport thirty-one years ago. You crawl out of a shelter under Landakot.
 Someone lights a fire in Hallgrímskirkja every night.
@@ -9,7 +9,7 @@ Play in a browser with WebGPU: https://peachpearorange.github.io/rvk_nuclear/
 
     cargo run --release
 
-On Linux you need the usual Bevy packages (`libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev`).
+On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 
 | Key | |
 |---|---|
@@ -46,10 +46,17 @@ Also draugar, foxes and sentry robots. Cairns with orange rags mark safe paths.
 4. `src/details.rs` decides who has lived where since, and leaves about 8,900 small scenes behind: camps, toll barricades,
    gardens, graves, shrines, wrecks. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read.
 
-`tools/fetch_assets.py` and `tools/pack_characters.py` rebuild the models and textures. None of the tools are needed to play.
+## How it is drawn
+
+- `src/gfx.rs` and `src/shaders/`: the renderer. Three shadow maps, fog, a few point lights, one vertex format.
+- `src/creatures.rs`: people and creatures. Bodies are blobs of clay melted together and meshed (`src/sculpt.rs`), then moved by
+  two-bone limbs and stepping cycles written in code.
+- `src/models.rs`: weapons, furniture and junk, from boxes, lathed shapes, pipes and clay.
+
+`tools/fetch_assets.py` rebuilds the textures. None of the tools are needed to play.
 
 `cargo test` checks the blast curve, that doors and stairs are walkable, that no hill comes up
-through a floor, that scenes are dense, clear of walls and cheap enough to draw, and crafting. `src/testdrive.rs` plays the game
+through a floor, that scenes are dense, clear of walls and cheap enough to draw, and crafting, and that every model can be built. `src/testdrive.rs` plays the game
 from a script in `RVK_TEST`.
 
 Every push builds the web version and puts it on GitHub Pages (`.github/workflows/pages.yml`). To try it locally: `trunk serve --release`.
@@ -58,8 +65,5 @@ Every push builds the web version and puts it on GitHub Pages (`.github/workflow
 
 - Map data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). `assets/city/` is derived from it and stays under ODbL.
 - Elevation: ArcticDEM v4.1, Polar Geospatial Center, CC BY 4.0.
-- Models and textures: [Poly Haven](https://polyhaven.com), CC0.
-- People: Kenney, "Animated Characters Protagonists", CC0. Repainted.
-- Fox: mesh by PixelMannen, CC0; rig and animation by tomkranis, CC BY 4.0; glTF conversion by @AsoboStudio and @scurest, CC BY 4.0. Repainted.
-- Robot: Tomás Laulhé (Quaternius), CC0, modified by Don McCurdy. Repainted.
+- Textures: [Poly Haven](https://polyhaven.com), CC0.
 - Font: Share Tech Mono, SIL Open Font License.

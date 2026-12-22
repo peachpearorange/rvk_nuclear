@@ -344,8 +344,8 @@ fn face(f: Face) -> Clay {
     for s in [-1.0, 1.0] {
         c.cap([s * (0.05 + h * 0.006), -0.045, 0.002], [s * 0.02, -0.09, 0.062], 0.017, 0.015).k(0.025);
         c.ball([s * 0.043, -0.024, 0.054], [0.022, 0.015, 0.02]).k(0.02);
-        if f.old > 0.0 {
-            c.ball([s * 0.047, -0.052, 0.052], [0.014, 0.02, 0.018]).cut().k(0.03);
+        if f.old > 0.5 {
+            c.ball([s * 0.047, -0.052, 0.052], [0.009, 0.016, 0.012]).cut().k(0.03);
         }
         c.cap([s * 0.046, 0.017, 0.066], [s * 0.012, 0.0155, 0.082], 0.0085 + h * 0.002, 0.009 + h * 0.002).k(0.014);
         c.ball([s * 0.031, -0.001, 0.094], [0.019, 0.0125, 0.018]).cut().k(0.012);
@@ -365,10 +365,10 @@ fn face(f: Face) -> Clay {
         c.cap([s * 0.021, -0.0595, 0.083], [0.0, -0.0555, 0.0935], 0.0035, 0.0055).k(0.006).col(lip);
         c.cap([s * 0.019, -0.0635, 0.083], [0.0, -0.067, 0.0915], 0.0035, 0.0062).k(0.006).col(lip);
         // Lids.
-        c.cap([s * 0.0465, 0.0, 0.077], [s * 0.031, 0.0085, 0.0862], 0.0036, 0.004).k(0.005);
-        c.cap([s * 0.031, 0.0085, 0.0862], [s * 0.0165, 0.0, 0.083], 0.004, 0.0034).k(0.005);
-        c.cap([s * 0.0465, -0.002, 0.077], [s * 0.031, -0.0095, 0.0835], 0.0036, 0.0038).k(0.006);
-        c.cap([s * 0.031, -0.0095, 0.0835], [s * 0.0165, -0.002, 0.0815], 0.0038, 0.0034).k(0.006);
+        c.cap([s * 0.0465, 0.0, 0.077], [s * 0.031, 0.0062, 0.0868], 0.0036, 0.004).k(0.005);
+        c.cap([s * 0.031, 0.0062, 0.0868], [s * 0.0165, 0.0, 0.083], 0.004, 0.0034).k(0.005);
+        c.cap([s * 0.0465, -0.002, 0.077], [s * 0.031, -0.0078, 0.085], 0.0036, 0.0038).k(0.006);
+        c.cap([s * 0.031, -0.0078, 0.085], [s * 0.0165, -0.002, 0.0815], 0.0038, 0.0034).k(0.006);
     }
     c
 }
@@ -415,7 +415,7 @@ fn eyes(m: &mut Rigged, at: Vec3, f: f32, white: Vec3, iris: Vec3) {
         let o = at + v3(s * 0.031, -0.001, 0.074) * f;
         let r = 0.0126 * f;
         let ring = |a: f32| [r * a.sin(), r * a.cos()];
-        for (a, b, c) in [(0.0001, 0.19, Vec3::splat(0.004)), (0.19, 0.44, iris), (0.44, 1.7, white)] {
+        for (a, b, c) in [(0.0001, 0.21, Vec3::splat(0.004)), (0.21, 0.52, iris * 0.7), (0.52, 1.7, white)] {
             let prof: Vec<[f32; 2]> = (0..=4).map(|i| ring(b + (a - b) * i as f32 / 4.0)).collect();
             m.lathe(Mat::Gloss, o, v3(s * 0.05, 0.0, 1.0), &prof, 12, c);
         }
@@ -511,7 +511,7 @@ fn boots(m: &mut Rigged, f: &Frame, col: Vec3, high: f32) {
         c.cap(p(0.0, -0.01, 0.0), p(0.004, -0.04, 0.09), 0.045, 0.036).k(0.03);
         c.slab(p(0.003, -0.115, 0.05), [0.2, 0.031, 0.3], 0.004, Quat::IDENTITY).cut().k(0.004);
     }
-    c.mesh(m, 0.012, Mat::Leather, &|p, c| if p.y < 0.026 { c * 0.35 } else { c });
+    c.mesh(m, 0.0162, Mat::Leather, &|p, c| if p.y < 0.026 { c * 0.35 } else { c });
 }
 /// Strap or belt: a band around an ellipse.
 fn band(m: &mut Rigged, bone: u8, mat: Mat, o: Vec3, r: Vec2, h: f32, tilt: Quat, col: Vec3) {
@@ -532,7 +532,7 @@ const PALE: Vec3 = v3(0.52, 0.34, 0.25);
 fn person(m: &mut Rigged, f: Face, stubble: f32, curl: f32, gloves: Option<Vec3>) -> Vec3 {
     let at = v3(0.0, 1.652, 0.008);
     face(f).placed(1.0, at, HEAD).mesh(m, 0.0048, Mat::Skin, &skin_paint(at, 1.0, f.old, stubble));
-    eyes(m, at, 1.0, v3(0.5, 0.46, 0.42), f.eye);
+    eyes(m, at, 1.0, v3(0.3, 0.27, 0.24), f.eye);
     let mut c = Clay::new(gloves.unwrap_or(f.skin * 0.92));
     c.bend = 0.03;
     for i in 0..2 {
@@ -553,10 +553,10 @@ fn sigrun(detail: f32) -> [Rigged; 2] {
     // Lopapeysa: grey wool with a patterned yoke.
     let mut c = cloth(v3(0.2, 0.185, 0.165));
     trunk(&mut c, 0.02, 0.0, 0.012);
-    c.cap([-0.06, 0.88, 0.0], [0.06, 0.88, 0.0], 0.115, 0.12).on(HIPS);
+    c.cap([-0.06, 0.88, 0.0], [0.06, 0.88, 0.0], 0.128, 0.13).on(HIPS);
     sleeves(&mut c, &MAN, 0.016);
     c.cap([0.0, 1.49, -0.018], [0.0, 1.53, -0.012], 0.07, 0.068).on(CHEST).k(0.02);
-    c.mesh(&mut m, 0.012, Mat::Cloth, &|p, c| {
+    c.mesh(&mut m, 0.0162, Mat::Cloth, &|p, c| {
         let d = v3(p.x, (p.y - 1.5) * 0.9, p.z).length();
         let a = p.z.atan2(p.x) * 11.0 / std::f32::consts::PI;
         let zig = (a.rem_euclid(1.0) - 0.5).abs() * 0.022;
@@ -573,7 +573,7 @@ fn sigrun(detail: f32) -> [Rigged; 2] {
     });
     let mut c = cloth(v3(0.06, 0.055, 0.05));
     trousers(&mut c, &MAN, 0.012);
-    c.mesh(&mut m, 0.015, Mat::Cloth, &|_, c| c);
+    c.mesh(&mut m, 0.0203, Mat::Cloth, &|_, c| c);
     boots(&mut m, &MAN, v3(0.07, 0.045, 0.03), 0.16);
     // Grey hair drawn back into a braid over the shoulder.
     let grey = v3(0.36, 0.34, 0.31);
@@ -604,7 +604,7 @@ fn bjarki(detail: f32) -> [Rigged; 2] {
     let mut c = cloth(v3(0.09, 0.1, 0.11));
     trunk(&mut c, 0.01, 0.02, 0.0);
     c.cap([0.0, 1.49, -0.018], [0.0, 1.55, -0.01], 0.066, 0.064).on(CHEST).k(0.02);
-    c.mesh(&mut m, 0.014, Mat::Cloth, &|_, c| c);
+    c.mesh(&mut m, 0.0189, Mat::Cloth, &|_, c| c);
     let mut c = cloth(v3(0.42, 0.4, 0.35));
     trunk(&mut c, 0.028, 0.02, 0.0);
     sleeves(&mut c, &MAN, 0.018);
@@ -612,7 +612,7 @@ fn bjarki(detail: f32) -> [Rigged; 2] {
     c.slab([0.0, 1.1, 0.26], [0.035, 0.5, 0.2], 0.01, Quat::IDENTITY).cut().k(0.015);
     c.slab([0.0, 1.46, 0.17], [0.075, 0.16, 0.1], 0.01, rz(0.78)).cut().k(0.015);
     let red = v3(0.4, 0.03, 0.02);
-    c.mesh(&mut m, 0.011, Mat::Cloth, &|p, c| {
+    c.mesh(&mut m, 0.0149, Mat::Cloth, &|p, c| {
         // Armband with a cross.
         let l = (p - MAN.shoulder).dot((MAN.elbow - MAN.shoulder).normalize());
         let blood = noise3(p * 9.0) > 0.7 && p.z > 0.05 && p.y < 1.2;
@@ -623,7 +623,7 @@ fn bjarki(detail: f32) -> [Rigged; 2] {
     });
     let mut c = cloth(v3(0.07, 0.075, 0.09));
     trousers(&mut c, &MAN, 0.012);
-    c.mesh(&mut m, 0.015, Mat::Cloth, &|_, c| c);
+    c.mesh(&mut m, 0.0203, Mat::Cloth, &|_, c| c);
     boots(&mut m, &MAN, v3(0.05, 0.04, 0.035), 0.12);
     let dark = v3(0.075, 0.05, 0.03);
     let mut h = Clay::new(dark);
@@ -661,10 +661,10 @@ fn una(detail: f32) -> [Rigged; 2] {
     c.cap([-0.05, 1.5, -0.08], [0.05, 1.5, -0.08], 0.06, 0.06).on(CHEST).k(0.03);
     c.cap([-0.075, 1.5, -0.03], [-0.03, 1.46, 0.075], 0.032, 0.028).on(CHEST).k(0.03);
     c.cap([0.075, 1.5, -0.03], [0.03, 1.46, 0.075], 0.032, 0.028).on(CHEST).k(0.03);
-    c.mesh(&mut m, 0.012, Mat::Plastic, &|p, c| if p.z > 0.05 && p.x.abs() < 0.007 { c * 0.4 } else if (p.y - 1.2).abs() < 0.018 && p.x.abs() < 0.3 { v3(0.45, 0.45, 0.42) } else { c });
+    c.mesh(&mut m, 0.0162, Mat::Plastic, &|p, c| if p.z > 0.05 && p.x.abs() < 0.007 { c * 0.4 } else if (p.y - 1.2).abs() < 0.018 && p.x.abs() < 0.3 { v3(0.45, 0.45, 0.42) } else { c });
     let mut c = cloth(orange * v3(0.75, 0.75, 0.9));
     trousers(&mut c, &MAN, 0.018);
-    c.mesh(&mut m, 0.015, Mat::Plastic, &|_, c| c);
+    c.mesh(&mut m, 0.0203, Mat::Plastic, &|_, c| c);
     boots(&mut m, &MAN, v3(0.03, 0.05, 0.03), 0.26);
     let red = v3(0.24, 0.085, 0.03);
     let mut h = Clay::new(red);
@@ -690,20 +690,18 @@ fn stella(detail: f32) -> [Rigged; 2] {
     let mut c = cloth(v3(0.03, 0.045, 0.085));
     trunk(&mut c, 0.012, 0.0, 0.014);
     c.cap([0.0, 1.49, -0.018], [0.0, 1.56, -0.01], 0.07, 0.068).on(CHEST).k(0.015);
-    c.mesh(&mut m, 0.012, Mat::Cloth, &|p, c| c * (0.8 + 0.4 * ((p.x * 260.0).sin() * 0.5 + 0.5)));
+    c.mesh(&mut m, 0.0162, Mat::Cloth, &|p, c| c * (0.8 + 0.4 * ((p.x * 260.0).sin() * 0.5 + 0.5)));
     let mut c = cloth(v3(0.1, 0.095, 0.085));
     trunk(&mut c, 0.032, 0.0, 0.012);
     sleeves(&mut c, &MAN, 0.022);
     skirt(&mut c, 0.7, 0.16);
     c.slab([0.0, 1.1, 0.27], [0.05, 0.5, 0.2], 0.01, Quat::IDENTITY).cut().k(0.015);
     c.slab([0.0, 1.46, 0.17], [0.085, 0.18, 0.1], 0.01, rz(0.78)).cut().k(0.015);
-    c.cap([-0.09, 1.49, -0.05], [-0.075, 1.36, 0.13], 0.022, 0.018).on(CHEST).k(0.012);
-    c.cap([0.09, 1.49, -0.05], [0.075, 1.36, 0.13], 0.022, 0.018).on(CHEST).k(0.012);
     c.cap([-0.09, 1.49, -0.05], [0.09, 1.49, -0.05], 0.03, 0.03).on(CHEST).k(0.012);
-    c.mesh(&mut m, 0.011, Mat::Cloth, &|_, c| c);
+    c.mesh(&mut m, 0.0149, Mat::Cloth, &|_, c| c);
     let mut c = cloth(v3(0.05, 0.05, 0.06));
     trousers(&mut c, &MAN, 0.012);
-    c.mesh(&mut m, 0.015, Mat::Cloth, &|_, c| c);
+    c.mesh(&mut m, 0.0203, Mat::Cloth, &|_, c| c);
     boots(&mut m, &MAN, v3(0.035, 0.035, 0.03), 0.24);
     let mut h = Clay::new(v3(0.3, 0.24, 0.15));
     hair(&mut h);
@@ -742,7 +740,7 @@ fn gunnar(detail: f32) -> [Rigged; 2] {
     trunk(&mut c, 0.014, 0.05, 0.0);
     sleeves(&mut c, &MAN, 0.012);
     c.cap([0.0, 1.48, -0.018], [0.0, 1.525, -0.01], 0.068, 0.066).on(CHEST).k(0.02);
-    c.mesh(&mut m, 0.0105, Mat::Cloth, &|p, c| {
+    c.mesh(&mut m, 0.0142, Mat::Cloth, &|p, c| {
         let on = |x: f32| x.rem_euclid(0.05) < 0.022;
         c * if on(p.x + p.z * 0.3) { 0.35 } else { 1.0 } * if on(p.y) { 0.4 } else { 1.0 }
     });
@@ -754,14 +752,14 @@ fn gunnar(detail: f32) -> [Rigged; 2] {
     c.cap([0.0, 0.98, 0.01], [0.0, 0.62, 0.02], 0.14, 0.15).s(1.1, 1.0, 0.95).on(HIPS);
     c.slab([0.0, 1.0, -0.1], [0.4, 0.7, 0.13], 0.01, Quat::IDENTITY).cut().k(0.01);
     c.slab([0.0, 0.42, 0.0], [0.4, 0.15, 0.4], 0.01, Quat::IDENTITY).cut().k(0.01);
-    c.mesh(&mut m, 0.012, Mat::Cloth, &|p, c| if p.y < 0.85 { c.lerp(v3(0.06, 0.045, 0.03), 0.6 * noise3(p * 12.0)) } else { c });
+    c.mesh(&mut m, 0.0162, Mat::Cloth, &|p, c| if p.y < 0.85 { c.lerp(v3(0.06, 0.045, 0.03), 0.6 * noise3(p * 12.0)) } else { c });
     for s in [-1.0, 1.0] {
         m.pipe(Mat::Leather, &curve(&[v3(s * 0.09, 1.36, 0.125), v3(s * 0.085, 1.45, 0.075), v3(s * 0.075, 1.5, 0.0), v3(s * 0.05, 1.49, -0.1)], 4), 0.008, 5, v3(0.09, 0.055, 0.03));
     }
     m.bind(CHEST);
     let mut c = cloth(v3(0.1, 0.085, 0.06));
     trousers(&mut c, &MAN, 0.018);
-    c.mesh(&mut m, 0.015, Mat::Cloth, &|_, c| c);
+    c.mesh(&mut m, 0.0203, Mat::Cloth, &|_, c| c);
     boots(&mut m, &MAN, v3(0.04, 0.06, 0.035), 0.24);
     let white = v3(0.42, 0.4, 0.36);
     let mut h = Clay::new(white);
@@ -842,10 +840,10 @@ fn raider(detail: f32) -> [Rigged; 2] {
     c.cap([-0.085, 1.5, -0.04], [-0.05, 1.45, 0.09], 0.028, 0.024).on(CHEST).k(0.015);
     c.cap([0.085, 1.5, -0.04], [0.05, 1.45, 0.09], 0.028, 0.024).on(CHEST).k(0.015);
     c.cap([-0.085, 1.5, -0.05], [0.085, 1.5, -0.05], 0.034, 0.034).on(CHEST).k(0.015);
-    c.mesh(&mut m, 0.0115, Mat::Leather, &|p, c| if p.z > 0.05 && (p.x - 0.02).abs() < 0.006 { c * 0.3 } else { c * (0.7 + 0.6 * noise3(p * 6.0)) });
+    c.mesh(&mut m, 0.0155, Mat::Leather, &|p, c| if p.z > 0.05 && (p.x - 0.02).abs() < 0.006 { c * 0.3 } else { c * (0.7 + 0.6 * noise3(p * 6.0)) });
     let mut c = cloth(v3(0.075, 0.075, 0.055));
     trousers(&mut c, &MAN, 0.016);
-    c.mesh(&mut m, 0.015, Mat::Cloth, &|_, c| c);
+    c.mesh(&mut m, 0.0203, Mat::Cloth, &|_, c| c);
     boots(&mut m, &MAN, v3(0.04, 0.03, 0.022), 0.2);
     let mut c = Clay::new(v3(0.06, 0.04, 0.026));
     c.bend = 0.03;
@@ -957,7 +955,7 @@ fn draugur(detail: f32) -> [Rigged; 2] {
         let vein = 1.0 - ((noise3(p * 16.0 + 5.0) - 0.5).abs() * 26.0).min(1.0);
         c.lerp(raw, ((n - 0.6) * 7.0).clamp(0.0, 0.85).max(gash.min(1.0))) * (1.0 - 0.45 * vein)
     };
-    c.mesh(&mut m, 0.0105, Mat::Skin, &wound);
+    c.mesh(&mut m, 0.0142, Mat::Skin, &wound);
     let mut c = Clay::new(dead * 0.85);
     c.bend = 0.03;
     for i in 0..2 {
@@ -991,7 +989,7 @@ fn draugur(detail: f32) -> [Rigged; 2] {
         }
     }
     c.ball([0.1, 0.72, 0.09], [0.03, 0.05, 0.05]).cut().k(0.01);
-    c.mesh(&mut m, 0.0125, Mat::Cloth, &|p, c| if noise3(p * 8.0) > 0.62 { c.lerp(v3(0.07, 0.03, 0.02), 0.7) } else { c });
+    c.mesh(&mut m, 0.0169, Mat::Cloth, &|p, c| if noise3(p * 8.0) > 0.62 { c.lerp(v3(0.07, 0.03, 0.02), 0.7) } else { c });
     // Strips of a jacket hanging from the shoulders.
     let rag = v3(0.1, 0.07, 0.045);
     open.geo.m(Mat::Paint);
@@ -1123,7 +1121,7 @@ fn ember(detail: f32) -> [Rigged; 2] {
     }
     c.slab([0.0, 0.0, 0.0], [0.6, 0.2, 0.6], 0.01, Quat::IDENTITY).cut().k(0.01);
     c.bend = 0.12;
-    c.mesh(&mut m, 0.0135, Mat::Cloth, &move |p, c| {
+    c.mesh(&mut m, 0.0182, Mat::Cloth, &move |p, c| {
         let hem = p.y - 0.2 + 0.09 * noise3(p * 14.0);
         let l = (p - side(MAN.wrist, (p.x < 0.0) as usize)).length();
         if hem < 0.07 || l < 0.05 + 0.03 * noise3(p * 20.0) { edge } else if p.z > 0.06 && p.x.abs() < 0.028 && p.y > 0.98 { edge * 0.55 } else { c * (0.7 + 0.6 * noise3(p * 5.0)) }
@@ -1204,7 +1202,7 @@ fn haugbui(detail: f32) -> [Rigged; 2] {
         c.ball(p, [r; 3]).k(0.05);
     }
     c.slab([0.0, -0.2, 0.0], [2.0, 0.205, 2.0], 0.01, Quat::IDENTITY).cut().k(0.02);
-    c.mesh(&mut m, 0.03, Mat::Skin, &move |p, c| {
+    c.mesh(&mut m, 0.0405, Mat::Skin, &move |p, c| {
         let n = noise3(p * 4.0) * 0.65 + noise3(p * 13.0) * 0.35;
         // Turf from the mound still grows on the shoulders and back.
         let top = ((p.y - 1.75) * 1.3 - p.z * 1.6 + (n - 0.5) * 2.2).clamp(0.0, 1.0);
@@ -1216,7 +1214,7 @@ fn haugbui(detail: f32) -> [Rigged; 2] {
     hand(&mut c, f, 0, 2.6, 0.2, 1.0);
     hand(&mut c, f, 1, 3.6, 0.25, 1.0);
     c.rough = (0.006, Vec3::splat(26.0));
-    c.mesh(&mut m, 0.02, Mat::Skin, &move |p, c| c * (0.6 + 0.7 * noise3(p * 15.0)));
+    c.mesh(&mut m, 0.027, Mat::Skin, &move |p, c| c * (0.6 + 0.7 * noise3(p * 15.0)));
     // Grave goods and stones grown into the hide.
     for (i, p) in [[0.16, 2.44, -0.38], [-0.12, 2.5, -0.33], [-0.4, 2.42, -0.22], [0.36, 2.36, -0.3], [0.02, 2.25, -0.5]].into_iter().enumerate() {
         let i = i as f32;
@@ -1501,7 +1499,7 @@ fn fox(detail: f32) -> [Rigged; 2] {
         c.cap(l[1].to_array(), l[2].to_array(), 0.031, 0.022).on(b + 1).k(0.02);
         c.cap((l[2] + v3(0.0, -0.018, -0.005)).to_array(), (l[2] + v3(0.0, -0.022, 0.05)).to_array(), 0.028, 0.028).on(b + 2).k(0.015).col(dark);
     }
-    c.mesh(&mut m, 0.0125, Mat::Cloth, &coat);
+    c.mesh(&mut m, 0.0169, Mat::Cloth, &coat);
     let mut c = Clay::new(fur);
     c.rough = (0.003, v3(90.0, 90.0, 30.0));
     c.k = 0.03;
@@ -1582,5 +1580,4 @@ pub fn build(name: &str, detail: f32) -> Option<[Rigged; 2]> {
         _ => return None,
     })
 }
-#[cfg(test)]
 pub const ALL: [&str; 11] = ["sigrun", "bjarki", "una", "stella", "gunnar", "raider", "draugur", "ember", "haugbui", "robot", "fox"];

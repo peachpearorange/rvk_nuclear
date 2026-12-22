@@ -3,6 +3,7 @@ use crate::Game;
 use crate::city::Rng;
 use crate::gfx::{Light, Scene, Sprite};
 use crate::npc::Kind;
+use crate::perks::Perk;
 use crate::prelude::*;
 use crate::sound::Sound;
 use std::collections::VecDeque;
@@ -216,15 +217,18 @@ pub fn step(g: &mut Game) {
         fx.blast(at);
         snd.play(Sound::Boom, (1.1 - at.distance(pl.pos) / 70.0).clamp(0.15, 1.0));
         // Walls stop it; half as strong at half the distance.
-        let hurt = |p: Vec3| if p.distance(at) < BLAST && solids.sees(city, at + Vec3::Y * 0.2, p) { BLAST_DAMAGE * (1.0 - p.distance(at) / BLAST) } else { 0.0 };
-        pl.hurt(hurt(pl.pos + Vec3::Y));
+        let (most, reach) = pl.blast();
+        let hurt = |p: Vec3| if p.distance(at) < reach && solids.sees(city, at + Vec3::Y * 0.2, p) { most * (1.0 - p.distance(at) / reach) } else { 0.0 };
+        if pl.perk(Perk::Explosives) < 3 {
+            pl.hurt(hurt(pl.pos + Vec3::Y));
+        }
         for n in npcs.iter_mut().filter(|n| n.hp > 0.0) {
             let d = hurt(n.pos + Vec3::Y);
             if d > 0.0 {
-                n.hurt(d);
+                n.hurt(d * pl.ambush(n));
                 fx.wound(n.kind, n.pos + Vec3::Y, (n.pos - at).normalize_or(Vec3::Y));
                 if n.hp <= 0.0 {
-                    log.say(format!("{} liggur í valnum.", n.kind.name()));
+                    pl.fell(n.kind, log);
                 }
             }
             if n.pos.distance(at) < 60.0 {

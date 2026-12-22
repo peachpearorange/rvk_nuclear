@@ -21,8 +21,8 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 | 1 2 3 | crowbar, pistol, rifle |
 | G | throw a grenade |
 | F | light |
-| Tab, M | items, map (Q switches between them), on a console that runs on plutonium |
-| In lists | W/S or wheel to select (hold to keep going), A/D for the sections of the inventory |
+| Tab, M, P | items, map, perks (Q switches between them), on a console that runs on plutonium |
+| In lists | W/S or wheel to select (hold to keep going), A/D for the sections of items and perks |
 | On the map | drag or WASD to move, wheel to zoom, Space to find yourself |
 | Esc | close a menu, release the mouse |
 
@@ -32,6 +32,12 @@ Dying takes you back to where you last slept. The game keeps one save, in `~/.rv
 
 Junk breaks down into components at a workbench: raider forts, dead hamlets and old workshops have them. Old food heals slowly and adds radiation. Radiation lowers your maximum health until you flush it.
 The clicking gets faster where it is worse: the crater, and downwind to the east.
+
+## Perks
+
+Killing things, finding named places and finishing quests give experience. Every level gives one perk to choose, on the P page. There are no skills or attributes besides.
+You can do nearly everything from the start. Perks make you better at it or let you do more: climb higher, take junk apart anywhere, switch off robots, walk past foxes.
+Some have several levels and some need others first. All 26 are in one table in `src/perks.rs`, with what they do to numbers right below it.
 
 ## Who is out there
 

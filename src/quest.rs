@@ -1,6 +1,7 @@
 //! The quests and everyone's lines.
 use crate::items::*;
 use crate::npc::Who;
+use crate::perks::QUEST;
 use crate::player::*;
 use crate::timemachine::Rig;
 use std::collections::BTreeSet;
@@ -268,6 +269,14 @@ pub fn line(who: Who, node: u32, q: Quest, m: Machine, marks: &Marks, bag: &Bag)
     }
 }
 
+/// The fifth record can be settled twice, but counts once.
+fn record(pl: &mut Player, log: &mut Log, first: bool) {
+    if first {
+        log.say(format!("VERKEFNI LOKIÐ: Fimmta platan. +{QUEST} reynsla"));
+        pl.learn(QUEST, log);
+    }
+}
+
 /// Apply a dialogue choice.
 pub fn choose(act: Act, who: Who, q: &mut Quest, m: &mut Machine, rig: &mut Rig, pl: &mut Player, log: &mut Log) -> Mode {
     match act {
@@ -284,7 +293,8 @@ pub fn choose(act: Act, who: Who, q: &mut Quest, m: &mut Machine, rig: &mut Rig,
                 log.say(format!("Bætt við: {} ({n})", i.def().name));
             }
             *q = Quest::Done;
-            log.say("VERKEFNI LOKIÐ: Heitt vatn");
+            log.say(format!("VERKEFNI LOKIÐ: Heitt vatn. +{QUEST} reynsla"));
+            pl.learn(QUEST, log);
             return Mode::Talk(who, 0);
         }
         Act::Seek => {
@@ -300,6 +310,8 @@ pub fn choose(act: Act, who: Who, q: &mut Quest, m: &mut Machine, rig: &mut Rig,
             PARTS.iter().for_each(|(i, _)| _ = pl.bag.take(*i, 1));
             *m = Machine::Gone;
             rig.t = Some(0.0);
+            log.say(format!("VERKEFNI LOKIÐ: Morguninn áður. +{QUEST} reynsla"));
+            pl.learn(QUEST, log);
             log.say("Ísleifur: Farðu frá. Lengra. Og takk.");
         }
         Act::WantRecord => {
@@ -309,17 +321,16 @@ pub fn choose(act: Act, who: Who, q: &mut Quest, m: &mut Machine, rig: &mut Rig,
         }
         Act::Play => {
             pl.bag.take(Item::Record, 1);
-            pl.marks.remove(&Mark::Dance);
+            let first = !pl.marks.remove(&Mark::Dance);
             pl.marks.insert(Mark::Played);
-            log.say("VERKEFNI LOKIÐ: Fimmta platan");
+            record(pl, log, first);
         }
         Act::Dance | Act::Shelve => {
             if matches!(act, Act::Shelve) {
                 pl.bag.take(Item::Record, 1);
             }
-            if pl.marks.insert(Mark::Dance) {
-                log.say("VERKEFNI LOKIÐ: Fimmta platan");
-            }
+            let first = pl.marks.insert(Mark::Dance);
+            record(pl, log, first);
         }
         Act::TellOtto => {
             pl.marks.insert(Mark::Third);

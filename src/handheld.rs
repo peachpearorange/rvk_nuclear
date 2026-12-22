@@ -1,4 +1,4 @@
-//! The games console that shows your items and the map. It runs on plutonium.
+//! The games console that shows your items, the map and your perks. It runs on plutonium.
 use crate::input::{Input, Key};
 use crate::player::Mode;
 use crate::prelude::*;
@@ -43,7 +43,7 @@ pub struct Handheld {
 impl Handheld {
     /// Whatever you press, the console's own controls do too.
     pub fn step(&mut self, keys: &Input, mode: Mode, dt: f32) {
-        let open = matches!(mode, Mode::Items | Mode::Map);
+        let open = matches!(mode, Mode::Items | Mode::Map | Mode::Perks);
         if open {
             self.page = mode;
         }

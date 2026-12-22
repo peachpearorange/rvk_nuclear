@@ -2,10 +2,11 @@
 use crate::Game;
 use crate::items::{Bag, Item};
 use crate::npc::{Kind, Who};
+use crate::perks::Perk;
 use crate::player::{Mode, OPENING};
 use crate::quest::{Machine, Mark, Quest};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Save {
@@ -29,6 +30,10 @@ pub struct Save {
     #[serde(default)]
     marks: BTreeSet<Mark>,
     dead: HashSet<u64>,
+    #[serde(default)]
+    xp: u32,
+    #[serde(default)]
+    perks: BTreeMap<Perk, u8>,
 }
 
 /// What was saved last time, if anything.
@@ -41,7 +46,7 @@ pub fn save(g: &mut Game) -> bool {
     let pl = &g.pl;
     let s = Save {
         pos: pl.pos.into(), yaw: pl.yaw, hp: pl.hp, rads: pl.rads, bag: pl.bag.clone(), weapon: pl.weapon, worn: pl.worn, clip: pl.clip.clone(), quest: g.quest, machine: g.machine,
-        boxes: g.boxes.clone(), found: g.found.clone(), taken: g.chunks.taken.clone(), disks: pl.disks.clone(), marks: pl.marks.clone(),
+        boxes: g.boxes.clone(), found: g.found.clone(), taken: g.chunks.taken.clone(), disks: pl.disks.clone(), marks: pl.marks.clone(), xp: pl.xp, perks: pl.perks.clone(),
         dead: g.pop.dead.iter().copied().chain(g.npcs.iter().filter(|n| n.hp <= 0.0).map(|n| n.id)).collect(),
     };
     let ok = serde_json::to_string(&s).is_ok_and(|t| disk::write(&t));
@@ -53,7 +58,7 @@ pub fn load(g: &mut Game, s: Save) {
     let pl = &mut g.pl;
     (pl.pos, pl.yaw, pl.pitch, pl.vy) = (s.pos.into(), s.yaw, 0.0, 0.0);
     (pl.hp, pl.rads, pl.ap, pl.dead) = (s.hp, s.rads, 100.0, 0.0);
-    (pl.disks, pl.marks) = (s.disks, s.marks);
+    (pl.disks, pl.marks, pl.xp, pl.perks) = (s.disks, s.marks, s.xp, s.perks);
     (pl.bag, pl.weapon, pl.worn, pl.clip, pl.reload, pl.cooldown) = (s.bag, s.weapon, s.worn, s.clip, 0.0, 0.0);
     (g.quest, g.boxes, g.found, g.chunks.taken) = (s.quest, s.boxes, s.found, s.taken);
     (g.machine, g.rig) = (s.machine, Default::default());

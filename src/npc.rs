@@ -8,6 +8,7 @@ use crate::details::{Faction, Folk, Placed, Spot, faction};
 use crate::gfx::Scene;
 use crate::items::*;
 use crate::landmarks::{Church, Sites};
+use crate::perks::Perk;
 use crate::player::*;
 use crate::quest::Mark;
 use crate::sound::*;
@@ -418,7 +419,7 @@ pub fn think(g: &mut Game) {
     for n in npcs.iter_mut() {
         if n.act == Act::Sleep && n.hp > 0.0 {
             // Costs next to nothing: one distance, and a look only when that is short.
-            let near = inside && pl.dead == 0.0 && n.pos.distance_squared(pl.pos) < STIRS * STIRS && (n.pos.y - pl.pos.y).abs() < 1.5;
+            let near = inside && pl.perk(Perk::Quiet) < 2 && pl.dead == 0.0 && n.pos.distance_squared(pl.pos) < STIRS * STIRS && (n.pos.y - pl.pos.y).abs() < 1.5;
             if !(n.alert > 0.0 || near && solids.sees(city, n.pos + Vec3::Y * 0.4, eye)) {
                 continue;
             }
@@ -451,12 +452,13 @@ pub fn think(g: &mut Game) {
         n.alert = (n.alert - dt).max(0.0);
         let mouth = n.pos + Vec3::Y * st.height * 0.8;
         // Hurt one, and it takes a while to forget.
-        let polite = guest && n.kind == Kind::Robot && n.alert < 7.5 && n.home.distance(harpa) < 90.0;
-        if polite && flat < 12.0 && solids.sees(city, mouth, eye) && pl.marks.insert(Mark::Welcome) {
+        let host = guest && n.kind == Kind::Robot && n.home.distance(harpa) < 90.0;
+        let polite = (host || pl.friends(n.kind)) && n.alert < 7.5;
+        if host && polite && flat < 12.0 && solids.sees(city, mouth, eye) && pl.marks.insert(Mark::Welcome) {
             snd.play(Sound::Beep, 0.4);
             log.say("Varðvélmenni: GÓÐA KVÖLDIÐ. SÝNINGIN HEFST AÐ LOKNU HLÉI.");
         }
-        let sees = !polite && pl.dead == 0.0 && flat < if n.alert > 0.0 { st.sight * 1.6 } else { st.sight } && solids.sees(city, mouth, eye);
+        let sees = !polite && pl.dead == 0.0 && flat < if n.alert > 0.0 { st.sight * 1.6 } else { st.sight * pl.noticed() } && solids.sees(city, mouth, eye);
         if sees {
             if n.alert == 0.0 {
                 let call = match n.kind {
@@ -470,7 +472,7 @@ pub fn think(g: &mut Game) {
             }
             n.alert = n.alert.max(7.0);
         }
-        let hunting = n.alert > 0.0 && pl.dead == 0.0;
+        let hunting = !polite && n.alert > 0.0 && pl.dead == 0.0;
         let reach = if st.shoots > 0.0 { st.shoots } else { 1.9 };
         let in_reach = hunting && sees && flat < reach && (st.shoots > 0.0 || to.y.abs() < 1.6);
         // Attack: wind up, then strike if the player is still there.
@@ -510,7 +512,7 @@ pub fn think(g: &mut Game) {
                     pl.hurt(st.damage);
                     pl.hits.push((n.pos.xz(), 1.5));
                     if matches!(n.kind, Kind::Draugur | Kind::Ember | Kind::Haugbui) {
-                        pl.rads = (pl.rads + 9.0).min(1000.0);
+                        pl.rads = (pl.rads + 9.0 * pl.exposed()).min(1000.0);
                     }
                     snd.play(Sound::Hurt, 0.6);
                 }

@@ -2,7 +2,7 @@
 //!   RVK_TEST="go 0 0 90 -5; shot out/a; key KeyE; wait 5; state"
 //! go X Z YAW PITCH (degrees) | at PLACE YAW PITCH [back metres] | scene KIND METRES [ANGLE] | fly Y | key/hold/release NAME | click
 //! | front KIND N METRES UP [ANGLE] (the Nth settlement of a kind and folk, from in front and above)
-//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | gallery METRES MODEL... | shot PATH | hurt HP DX DZ (from there) | state. The game exits at the end.
+//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | gallery METRES MODEL... | shot PATH | hurt HP DX DZ (from there) | learn XP | state. The game exits at the end.
 use crate::player::*;
 use crate::Game;
 use crate::npc::*;
@@ -185,6 +185,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             return Do::Still;
         }
         "give" => *pl.bag.0.entry(serde_json::from_str(&format!("\"{}\"", a[1])).expect("item")).or_default() += 1,
+        "learn" => pl.learn(f(1) as u32, &mut g.log),
         "hurt" => {
             pl.hurt(f(1));
             pl.hits.push((pl.pos.xz() + Vec2::new(f(2), f(3)), 1.5));
@@ -194,7 +195,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             s.wait = 1;
             return Do::Shot(format!("{}.png", a[1]));
         }
-        "state" => info!("TEST state t={:.1} pos {:.1} hp {:.1} rads {:.1} mode {:?} quest {:?} {:?} weapon {:?} clip {:?} target {:?} ground {:.1} bag {:?}", now, pl.pos, pl.hp, pl.rads, *mode, *quest, *machine, pl.weapon, pl.clip, target.prompt, city.ground(pl.pos.xz()), pl.bag.0),
+        "state" => info!("TEST state t={:.1} pos {:.1} hp {:.1} rads {:.1} mode {:?} quest {:?} {:?} weapon {:?} clip {:?} xp {} {:?} target {:?} ground {:.1} bag {:?}", now, pl.pos, pl.hp, pl.rads, *mode, *quest, *machine, pl.weapon, pl.clip, pl.xp, pl.perks, target.prompt, city.ground(pl.pos.xz()), pl.bag.0),
         x => panic!("unknown test step {x}"),
     }
     Do::Nothing
@@ -206,13 +207,13 @@ fn up2(p: Vec2, y: f32) -> Vec3 {
 
 #[derive(serde::Deserialize)]
 enum KeyName {
-    KeyW, KeyA, KeyS, KeyD, KeyE, KeyR, KeyX, KeyM, KeyF, KeyG, KeyQ, Tab, Space, ShiftLeft, Digit1, Digit2, Digit3, Escape,
+    KeyP, KeyW, KeyA, KeyS, KeyD, KeyE, KeyR, KeyX, KeyM, KeyF, KeyG, KeyQ, Tab, Space, ShiftLeft, Digit1, Digit2, Digit3, Escape,
 }
 impl KeyName {
     fn code(&self) -> Key {
         use KeyName::*;
         match self {
-            KeyW => Key::KeyW, KeyA => Key::KeyA, KeyS => Key::KeyS, KeyD => Key::KeyD, KeyE => Key::KeyE,
+            KeyP => Key::KeyP, KeyW => Key::KeyW, KeyA => Key::KeyA, KeyS => Key::KeyS, KeyD => Key::KeyD, KeyE => Key::KeyE,
             KeyR => Key::KeyR, KeyX => Key::KeyX, KeyM => Key::KeyM, KeyF => Key::KeyF, KeyG => Key::KeyG, KeyQ => Key::KeyQ, Tab => Key::Tab, Space => Key::Space,
             ShiftLeft => Key::ShiftLeft, Digit1 => Key::Digit1, Digit2 => Key::Digit2, Digit3 => Key::Digit3, Escape => Key::Escape,
         }

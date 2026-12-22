@@ -147,15 +147,15 @@ impl Bag {
     pub fn weight(&self) -> f32 {
         self.0.iter().map(|(i, n)| i.def().weight * *n as f32).sum()
     }
-    /// Break all junk down into components. Returns what came out.
-    pub fn scrap(&mut self) -> Bag {
+    /// Break one kind of junk, or all of it, down into components, with this many extra of each. Returns what came out.
+    pub fn scrap(&mut self, only: Option<Item>, extra: u32) -> Bag {
         let mut got = Bag::default();
-        let junk: Vec<_> = self.0.iter().filter_map(|(i, n)| if let Use::Junk(p) = i.def().usage { Some((*i, *n, p)) } else { None }).collect();
+        let junk: Vec<_> = self.0.iter().filter(|(i, _)| only.is_none_or(|o| o == **i)).filter_map(|(i, n)| if let Use::Junk(p) = i.def().usage { Some((*i, *n, p)) } else { None }).collect();
         for (i, n, parts) in junk {
             self.0.remove(&i);
             for (p, k) in parts {
-                got.add(*p, k * n);
-                self.add(*p, k * n);
+                got.add(*p, (k + extra) * n);
+                self.add(*p, (k + extra) * n);
             }
         }
         got
@@ -222,7 +222,10 @@ mod tests {
         let mut b = Bag::default();
         b.add(TinCan, 3);
         b.add(MedKit, 1);
-        let got = b.scrap();
+        let got = b.clone().scrap(None, 1);
+        assert_eq!(got.count(Steel), 9);
+        assert!(b.scrap(Some(Wrench), 0).0.is_empty());
+        let got = b.scrap(None, 0);
         assert_eq!((got.count(Steel), b.count(Steel), b.count(TinCan), b.count(MedKit)), (6, 6, 0, 1));
     }
     #[test]

@@ -10,15 +10,15 @@ use crate::items::*;
 use crate::computers::DISKS;
 use crate::notes::NOTES;
 use crate::npc::*;
+use crate::perks::Perk;
 use crate::prelude::*;
 use crate::quest::Mark;
 use crate::sound::*;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub const EYE: f32 = 1.65;
 pub const HEIGHT: f32 = 1.75;
 pub const RADIUS: f32 = 0.3;
-const CARRY: f32 = 80.0;
 
 pub struct Player {
     pub pos: Vec3,
@@ -27,7 +27,7 @@ pub struct Player {
     pub yaw: f32,
     pub pitch: f32,
     pub hp: f32,
-    /// 0..1000. Every ten rads take one point off maximum health; 1000 kills.
+    /// 0..1000. Every ten rads take one hundredth off maximum health; 1000 kills.
     pub rads: f32,
     pub rad_rate: f32,
     pub ap: f32,
@@ -38,6 +38,9 @@ pub struct Player {
     pub disks: BTreeSet<usize>,
     /// What has happened in the smaller stories.
     pub marks: BTreeSet<Mark>,
+    /// Experience, and the perks it has paid for.
+    pub xp: u32,
+    pub perks: BTreeMap<Perk, u8>,
     pub weapon: Item,
     /// Has the armour on.
     pub worn: bool,
@@ -89,8 +92,12 @@ impl Player {
         let s = ((BLINK - self.blink) / 0.3).min(self.blink / OPENING).max(1.0 - self.dead / 0.4 - if self.dead == 0.0 { 1.0 } else { 0.0 }).clamp(0.0, 1.0);
         s * s * (3.0 - 2.0 * s)
     }
+    /// Maximum health without any radiation.
+    pub fn whole(&self) -> f32 {
+        100.0 + 20.0 * self.perk(Perk::Life) as f32
+    }
     pub fn max_hp(&self) -> f32 {
-        100.0 - self.rads / 10.0
+        self.whole() * (1.0 - self.rads / 1000.0)
     }
     pub fn eye(&self) -> Vec3 {
         self.pos + Vec3::Y * (EYE + self.bob() + self.knees.x + self.step)
@@ -107,10 +114,10 @@ impl Player {
     }
     /// Share of a blow that armour stops: more plates, more of it, up to three.
     pub fn armour(&self) -> f32 {
-        if self.worn { 0.12 * self.bag.count(Item::ArmourPlate).min(3) as f32 } else { 0.0 }
+        if self.worn { self.plate() * self.bag.count(Item::ArmourPlate).min(3) as f32 } else { 0.0 }
     }
     pub fn hurt(&mut self, dmg: f32) {
-        self.hp -= dmg * (1.0 - self.armour());
+        self.hp -= dmg * self.soft();
     }
     pub fn new(city: &City) -> Player {
     // You crawl out by Landakot church, a kilometre from the survivors on the hill.
@@ -122,7 +129,7 @@ impl Player {
         bag.add(i, n);
     }
         Player {
-            pos, vy: 0.0, grounded: true, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(),
+            pos, vy: 0.0, grounded: true, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(), xp: 0, perks: default(),
             weapon: Item::Pistol, worn: false, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
         }
     }
@@ -135,6 +142,7 @@ pub enum Mode {
     Play,
     Items,
     Map,
+    Perks,
     Craft,
     Talk(Who, u32),
     Note(usize),
@@ -167,6 +175,8 @@ pub enum Hovered {
     Prop(Prop),
     Corpse(Kind),
     Person(Who),
+    /// One that you know how to switch off.
+    Robot(u64),
 }
 
 /// Messages in the corner of the screen.
@@ -204,10 +214,10 @@ pub fn slide(city: &City, solids: &Solids, mut pos: Vec3, delta: Vec2, radius: f
     pos
 }
 
-/// What there is to climb in this direction: the edge to get over, and where to stand afterwards.
-fn ledge(city: &City, solids: &Solids, pos: Vec3, dir: Vec2) -> Option<(Vec3, Vec3)> {
+/// What there is to climb in this direction, no higher than `most`: the edge to get over, and where to stand afterwards.
+fn ledge(city: &City, solids: &Solids, pos: Vec3, dir: Vec2, most: f32) -> Option<(Vec3, Vec3)> {
     let fits = |p: Vec2, y: f32, tall: f32, wide: f32| solids.push_out(p, y, tall, wide, 0.2).distance(p) < 0.02 && !solids.slab(p, y + 0.2, y + tall) && city.ground(p) < y + 0.2;
-    let (q, h) = [0.4, 0.55, 0.7, 0.85].into_iter().map(|d| pos.xz() + dir * d).map(|q| (q, solids.floor(city, q, pos.y + 2.1))).find(|(_, h)| *h > pos.y + 0.5)?;
+    let (q, h) = [0.4, 0.55, 0.7, 0.85].into_iter().map(|d| pos.xz() + dir * d).map(|q| (q, solids.floor(city, q, pos.y + most))).find(|(_, h)| *h > pos.y + 0.5)?;
     if solids.slab(pos.xz(), pos.y + HEIGHT, h + 1.0) {
         return None;
     }
@@ -266,7 +276,7 @@ pub fn walk(g: &mut Game) {
         }
         pl.spent = keys.pressed(Key::ShiftLeft) && (pl.spent || pl.ap <= 0.0);
         run = keys.pressed(Key::ShiftLeft) && dir != Vec2::ZERO && !pl.spent;
-        if keys.just_pressed(Key::Space) && pl.grounded && let Some((over, to)) = (dir != Vec2::ZERO).then(|| ledge(city, solids, pl.pos, dir.normalize())).flatten() {
+        if keys.just_pressed(Key::Space) && pl.grounded && let Some((over, to)) = (dir != Vec2::ZERO).then(|| [2.1, pl.climbs()].into_iter().find_map(|h| ledge(city, solids, pl.pos, dir.normalize(), h))).flatten() {
             pl.climb = Some(Climb { from: pl.pos, over, to, t: 0.0, long: 0.45 + 0.3 * (over.y - pl.pos.y) });
             return;
         }
@@ -277,12 +287,12 @@ pub fn walk(g: &mut Game) {
         }
     }
     let wet = city.water(pl.pos.xz()).is_some_and(|w| pl.pos.y < w - 0.6);
-    let speed = if run { 6.8 } else { 4.2 } * if wet { 0.5 } else { 1.0 } * if pl.bag.weight() > CARRY { 0.45 } else { 1.0 };
+    let speed = if run { 6.8 } else { 4.2 } * if wet && pl.perk(Perk::Seal) == 0 { 0.5 } else { 1.0 } * if pl.bag.weight() > pl.carry() { 0.45 } else { 1.0 };
     // Slower uphill.
     let dir = dir.normalize_or_zero();
     let rise = if pl.grounded { ((solids.floor(city, pl.pos.xz() + dir * 0.5, pl.pos.y + 0.6) - pl.pos.y) / 0.5).clamp(0.0, 1.0) } else { 0.0 };
     let speed = speed / (1.0 + 1.3 * rise);
-    pl.ap = (pl.ap + if run { -11.0 } else { 14.0 } * dt).clamp(0.0, 100.0);
+    pl.ap = (pl.ap + if run { -11.0 / (1.0 + 0.5 * pl.perk(Perk::Stamina) as f32) } else { 14.0 } * dt).clamp(0.0, 100.0);
     let was = pl.pos.y;
     let due = if pl.grounded { was } else { was + (pl.vy - 14.0 * dt) * dt };
     let mut p = slide(city, solids, pl.pos, dir * speed * dt, RADIUS, HEIGHT);
@@ -304,7 +314,7 @@ pub fn walk(g: &mut Game) {
     }
     let snap = if pl.grounded { 0.35 } else { 0.0 };
     if y <= floor + if pl.vy <= 0.0 { snap } else { 0.0 } {
-        if pl.vy < -11.0 {
+        if pl.vy < -11.0 && pl.perk(Perk::Cat) == 0 {
             let v = -pl.vy - 11.0;
             pl.hurt(v * v * 2.0);
         }
@@ -335,6 +345,8 @@ pub fn walk(g: &mut Game) {
     pl.pos = p;
 }
 
+/// Rads a second from wading.
+const WATER: f32 = 4.0;
 /// Radiation at a point, including shelter from being indoors.
 pub fn rads_at(pos: Vec3, city: &City, blast: &Blast, solids: &Solids) -> f32 {
     let mut r = blast.rads(pos.xz());
@@ -342,7 +354,7 @@ pub fn rads_at(pos: Vec3, city: &City, blast: &Blast, solids: &Solids) -> f32 {
         r *= 0.4;
     }
     if city.water(pos.xz()).is_some_and(|w| pos.y < w - 0.2) {
-        r += 4.0;
+        r += WATER;
     }
     r
 }
@@ -351,6 +363,9 @@ pub fn radiation(g: &mut Game) {
     let dt = g.dt;
     let Game { pl, city, blast, solids, chunks, snd, tick, mode, t, sky, .. } = g;
     let mut r = rads_at(pl.pos, city, blast, solids);
+    if pl.perk(Perk::Seal) > 0 && city.water(pl.pos.xz()).is_some_and(|w| pl.pos.y < w - 0.2) {
+        r -= WATER;
+    }
     if solids.ceiling(pl.pos.xz(), pl.pos.y + 1.5) > pl.pos.y + 12.0 {
         r += sky.rads();
     }
@@ -359,11 +374,14 @@ pub fn radiation(g: &mut Game) {
             r += 7.0 * (1.0 - p.pos.distance(pl.pos) / 4.5).max(0.0);
         }
     }
-    pl.rad_rate = r;
+    pl.rad_rate = r * pl.exposed();
     if pl.dead > 0.0 || !mode.live() || *mode == Mode::Intro {
         return;
     }
-    pl.rads = (pl.rads + r * dt).min(1000.0);
+    pl.rads = (pl.rads + pl.rad_rate * dt).min(1000.0);
+    if pl.perk(Perk::Glow) > 0 {
+        pl.hp += r * 0.5 * dt;
+    }
     // Geiger counter: random clicks, busier with dose.
     *tick -= dt * r;
     if *tick < 0.0 && r > 0.0 {
@@ -480,6 +498,10 @@ pub fn target(g: &mut Game) {
             target.prompt = format!("E) TALA\n{}", w.name());
             target.loot = None;
             target.what = Some(Hovered::Person(w));
+        } else if n.kind == Kind::Robot && n.hp > 0.0 && pl.perk(Perk::Robots) > 0 && test(n.pos + Vec3::Y * 1.2, 0.6, 3.0) {
+            target.prompt = format!("E) SLÖKKVA\n{}", n.kind.name());
+            target.loot = None;
+            target.what = Some(Hovered::Robot(n.id));
         }
     }
 }
@@ -504,7 +526,7 @@ pub fn interact(g: &mut Game) {
         crate::stories::wake(&mut g.pop, &mut g.npcs, &bed, g.pl.pos, bed.pos.y);
         return;
     }
-    let Game { input: keys, pl, mode, target, boxes, chunks, log, snd, cur, looting, busy, .. } = g;
+    let Game { input: keys, pl, mode, target, boxes, chunks, log, snd, cur, looting, busy, npcs, .. } = g;
     // What is in a container shows as soon as you look at it.
     if *looting != target.loot {
         *looting = target.loot;
@@ -513,7 +535,15 @@ pub fn interact(g: &mut Game) {
     if let Some(id) = target.loot {
         let b = boxes.entry(id).or_insert_with(|| match &target.what {
             Some(Hovered::Corpse(k)) => k.loot(&mut Rng::new(id)),
-            Some(Hovered::Prop(p)) => loot_bag(&p.usage, &mut Rng::new(id)),
+            Some(Hovered::Prop(p)) => {
+                let r = &mut Rng::new(id);
+                let mut b = loot_bag(&p.usage, r);
+                for _ in 0..pl.perk(Perk::Finder) {
+                    let i = loot_item(&p.usage, r);
+                    b.add(i, stack(i, r));
+                }
+                b
+            }
             _ => Bag::default(),
         });
         *cur = if keys.wheel > 0.0 { cur.saturating_sub(1) } else { *cur + (keys.wheel < 0.0) as usize }.min(b.0.len().saturating_sub(1));
@@ -560,6 +590,13 @@ pub fn interact(g: &mut Game) {
             _ => {}
         },
         Some(Hovered::Person(w)) => *mode = Mode::Talk(*w, 0),
+        Some(Hovered::Robot(id)) => {
+            if let Some(n) = npcs.iter_mut().find(|n| n.id == *id) {
+                n.hp = 0.0;
+                snd.play(Sound::Beep, 0.5);
+                pl.fell(n.kind, log);
+            }
+        }
         _ => {}
     }
 }
@@ -634,7 +671,7 @@ pub fn fight(g: &mut Game) {
             return;
         }
         if loaded < w.clip && pl.bag.count(ammo) > 0 && (tap || loaded == 0 && keys.click) {
-            pl.reload = 1.6;
+            pl.reload = pl.handling();
             snd.play(Sound::Reload, 0.5);
             return;
         }
@@ -683,14 +720,14 @@ pub fn fight(g: &mut Game) {
     }
     for n in npcs.iter_mut() {
         if let Some((id, head)) = hit && n.id == id {
-            n.hurt(w.damage * if head { 2.0 } else { 1.0 });
+            n.hurt(pl.damage(&w) * pl.ambush(n) * if head { 2.0 + pl.perk(Perk::Headshot) as f32 } else { 1.0 });
             snd.play(Sound::Hit, 0.6);
             if n.kind == Kind::Robot && w.ammo.is_none() {
                 snd.play(Sound::Clang, 0.4);
             }
             fx.wound(n.kind, at, d);
             if n.hp <= 0.0 {
-                log.say(format!("{} liggur í valnum.", n.kind.name()));
+                pl.fell(n.kind, log);
             }
         }
         // Gunfire carries.
@@ -770,7 +807,7 @@ mod tests {
     use crate::geo::Shape;
 
     /// What happens at something this high and deep, two metres up in the air on a floor of its own.
-    fn climb(high: f32, deep: f32, sill: Option<f32>) -> Option<(Vec3, Vec3)> {
+    fn climb(high: f32, deep: f32, sill: Option<f32>, most: f32) -> Option<(Vec3, Vec3)> {
         let city = City::load();
         let mut s = Solids::default();
         let y = 60.0;
@@ -784,23 +821,25 @@ mod tests {
         if let Some(top) = sill {
             s.add(1, Shape::Wall { a: Vec2::new(0.5, -5.0), b: Vec2::new(0.5, 5.0), y0: y + top, y1: y + 3.0 });
         }
-        ledge(&city, &s, Vec3::new(0.0, y, 0.0), Vec2::X).map(|(a, b)| (a - Vec3::Y * y, b - Vec3::Y * y))
+        ledge(&city, &s, Vec3::new(0.0, y, 0.0), Vec2::X, most).map(|(a, b)| (a - Vec3::Y * y, b - Vec3::Y * y))
     }
     #[test]
     fn climbs_what_arms_can_reach() {
         // Over a low wall and through a window: down on the other side.
         for (h, top) in [(1.1, None), (1.8, None), (0.95, Some(2.3))] {
-            let (over, to) = climb(h, 0.0, top).expect("over");
+            let (over, to) = climb(h, 0.0, top, 2.1).expect("over");
             assert!((over.y - h).abs() < 0.05 && to.y < 0.05 && to.x > 0.9, "{h}: {over} {to}");
         }
         // Onto a car or a container's worth of crates.
         for h in [0.9, 1.4, 2.0] {
-            let (_, to) = climb(h, 2.0, None).expect("onto");
+            let (_, to) = climb(h, 2.0, None, 2.1).expect("onto");
             assert!((to.y - h).abs() < 0.05, "{h}: {to}");
         }
         // Not up a house, not through a slit, and steps need no climbing.
-        assert!(climb(3.0, 0.0, None).is_none() && climb(3.0, 2.0, None).is_none());
-        assert!(climb(0.95, 0.0, Some(1.5)).is_none());
-        assert!(climb(0.3, 2.0, None).is_none());
+        assert!(climb(3.0, 0.0, None, 2.1).is_none() && climb(3.0, 2.0, None, 2.1).is_none());
+        assert!(climb(0.95, 0.0, Some(1.5), 2.1).is_none());
+        assert!(climb(0.3, 2.0, None, 2.1).is_none());
+        // Higher with practice.
+        assert!(climb(2.6, 2.0, None, 2.7).is_some() && climb(3.0, 2.0, None, 2.7).is_none() && climb(3.2, 2.0, None, 3.3).is_some());
     }
 }

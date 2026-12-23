@@ -44,6 +44,7 @@ struct ChunkInfo {
     near: Option<(usize, Vec<Light>)>,
     props: Vec<Prop>,
     sleepers: Vec<Spawn>,
+    homes: Vec<crate::homes::Fill>,
 }
 #[derive(Default)]
 pub struct Chunks {
@@ -51,7 +52,11 @@ pub struct Chunks {
     pub taken: HashSet<u64>,
     /// Furniture and loot close enough to draw and use.
     pub props: Vec<Prop>,
+    /// What else is in the homes, as far as it can be seen.
+    pub things: Vec<crate::homes::Thing>,
     pub wait: f32,
+    /// A chunk that is being built, how many of its houses are, and what they came to.
+    half: Option<(IVec2, usize, Built)>,
     /// Lights of the landmarks, which are never unloaded.
     lights: Vec<Light>,
     /// True once everything near the player is built.
@@ -691,6 +696,7 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
                 gfx.remove_static(s);
                 solids.remove_chunk(chunk_id(c));
                 info.sleepers.clear();
+                info.homes.clear();
                 info.props.iter().for_each(|p| crate::doors::unfit(solids, p));
                 info.props.retain(|p| p.id >> 40 == 1); // landmark props are permanent
                 for &f in &info.far {
@@ -701,14 +707,24 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
             next = Some((d, c));
         }
     }
-    chunks.settled = next.is_none();
-    // One chunk per frame keeps the hitch small.
-    if let Some((_, c)) = next {
-        let info = chunks.map.get_mut(&c).unwrap();
-        let mut b = Built::default();
-        for &i in &info.buildings {
-            Plan::new(city, blast, i).near(city, blast, cover, &mut b);
+    chunks.settled = next.is_none() && chunks.half.is_none();
+    if chunks.half.is_none() {
+        chunks.half = next.map(|(_, c)| (c, 0, Built::default()));
+    }
+    // A few houses a frame keep the hitch small, unless it is right here.
+    if let Some((c, done, b)) = &mut chunks.half {
+        let info = &chunks.map[&*c];
+        let mut floor = 0.0;
+        while *done < info.buildings.len() && (floor < 500.0 || dist_to_chunk(p, *c) < 30.0) {
+            let i = info.buildings[*done];
+            Plan::new(city, blast, i).near(city, blast, cover, b);
+            floor += city.buildings[i].area * city.buildings[i].levels as f32;
+            *done += 1;
         }
+    }
+    if chunks.half.as_ref().is_some_and(|(c, done, _)| *done == chunks.map[c].buildings.len()) {
+        let (c, _, mut b) = chunks.half.take().unwrap();
+        let info = chunks.map.get_mut(&c).unwrap();
         for o in &info.outdoor {
             outdoor(o, city, blast, &mut b);
         }
@@ -724,6 +740,7 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
         info.sleepers = b.sleepers.into_iter().filter(|s| s.at.xz().distance(pop.start) > 60.0 && !pop.spawns.iter().any(|o| matches!(o.kind, Kind::Survivor(_)) && o.at.distance(s.at) < 30.0)).collect();
         b.props.iter().for_each(|p| crate::doors::fit(solids, p));
         info.props.extend(b.props);
+        info.homes = b.homes;
         for &f in &info.far {
             gfx.show_static(f, false);
         }
@@ -733,10 +750,20 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
         chunks.wait = 0.2;
         let taken = &chunks.taken;
         chunks.props = chunks.map.iter().filter(|(c, _)| dist_to_chunk(p, **c) < PROPS).flat_map(|(_, i)| &i.props).filter(|q| q.pos.distance(pl.pos) < PROPS && !taken.contains(&q.id)).cloned().collect();
+        let mut seen = vec![];
+        chunks.map.values().flat_map(|i| &i.homes).for_each(|h| h.show(city, pl.eye(), PROPS, &mut seen));
+        // Equal ones side by side, for drawing.
+        seen.sort_by_key(|t| t.model);
+        chunks.things = seen.into_iter().cloned().collect();
     }
 }
 
 impl Chunks {
+    /// Where everything of this kind is in the houses close by, and how it is turned. For tests.
+    pub fn all(&self, model: &str) -> Vec<(Vec3, Quat)> {
+        let props = self.map.values().flat_map(|c| &c.props).filter(|p| p.model == model && p.usage == "home").map(|p| (p.pos, Quat::from_rotation_y(p.yaw)));
+        self.map.values().flat_map(|c| &c.homes).flat_map(|h| &h.things).filter(|t| t.model == model).map(|t| (t.pos, t.turn)).chain(props).collect()
+    }
     /// Both copies of a thing: the one that stays and the one close by.
     pub fn every(&mut self, id: u64) -> impl Iterator<Item = &mut Prop> {
         self.map.values_mut().flat_map(|c| &mut c.props).chain(&mut self.props).filter(move |p| p.id == id)

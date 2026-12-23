@@ -21,7 +21,7 @@ const WIDE: f32 = 1.1;
 const FRONTS: [&str; 3] = ["front_door_red", "front_door_green", "front_door_brown"];
 
 /// Where two cells meet: storey, whether the line between them runs along w, which line, and how far along it.
-type Seam = (i32, bool, i32, i32);
+pub type Seam = (i32, bool, i32, i32);
 /// What a house needs to know to be locked up once all else is in it.
 #[derive(Default)]
 pub struct Frame {
@@ -31,6 +31,31 @@ pub struct Frame {
     pub gates: Vec<(Seam, Vec3, Vec2)>,
     /// Windows on the ground floor: either side, bottom and top, the way out.
     pub windows: Vec<(Vec2, Vec2, f32, f32, Vec2)>,
+    /// What homes are furnished along: outer walls, inner ones, and places that are taken.
+    pub panels: Vec<Panel>,
+    pub bits: Vec<Bit>,
+    pub kept: Vec<Vec3>,
+}
+/// A storey of a panel of the outer wall, along its inside.
+pub struct Panel {
+    pub edge: usize,
+    pub s: i32,
+    pub a: Vec2,
+    pub b: Vec2,
+    pub out: Vec2,
+    /// Not broken off, nor blown out.
+    pub whole: bool,
+    pub door: bool,
+    /// From, to (metres from a), sill and head of the window.
+    pub hole: Option<[f32; 4]>,
+}
+/// A cell's length of a wall between rooms.
+pub struct Bit {
+    pub seam: Seam,
+    pub a: Vec2,
+    pub b: Vec2,
+    pub whole: bool,
+    pub gate: bool,
 }
 
 impl Prop {
@@ -56,46 +81,35 @@ pub fn board(out: &mut Built, p: Vec2, q: Vec2, l: f32, t: f32, side: Vec2, k: f
     out.shapes.push(Shape::Wall { a: p, b: q, y0: l, y1: t });
 }
 
-/// Hang the doors of a house, of which everything from `had` on is.
-pub fn hang(plan: &Plan, city: &City, f: Frame, had: (usize, usize), out: &mut Built) {
-    let mut r = Rng::new(plan.seed * 57 + 11);
-    let mut n = 1u64 << 51 | plan.seed << 12;
-    let mut id = || {
-        n += 1;
-        n
-    };
-    let locked = plan.locked;
-    let kept = |p: f32, r: &mut Rng| r.chance(p - plan.d.amount * 0.7);
-    let fronts = plan.fronts(city);
-    let colour = *r.pick(&FRONTS);
-    for (m, o) in &fronts {
-        if locked || kept(1.0, &mut r) && plan.mound(*m - *o * 0.6) < 0.1 && plan.stands(*m) {
-            out.props.push(door(id(), colour, up(*m - *o * 0.1, plan.y0), *o, if locked { Latch::Locked } else { Latch::Shut }));
-        }
-    }
-    if locked {
-        // Whoever was asleep in there could never get out.
-        out.sleepers.truncate(had.1);
-    }
-
+/// Which room each cell (storey, i, j) belongs to, and how many rooms there are.
+pub struct Rooms {
+    pub of: HashMap<(i32, i32, i32), usize>,
+    pub n: usize,
+}
+/// Room to stand, and to walk from one to the next. Slivers along the outer walls go with whatever is beside them.
+fn fits(plan: &Plan, a: Vec2, b: Vec2) -> bool {
+    [0.5, 0.35, 0.65, 0.2, 0.8].iter().map(|k| a.lerp(b, *k)).any(|p| inside(&plan.b.poly, p) && edge(&plan.b.poly, p) > 0.6)
+}
+fn clear(plan: &Plan, i: i32, j: i32) -> bool {
+    let c = plan.corners(i, j);
+    fits(plan, c[0], c[2]) || fits(plan, c[1], c[3])
+}
+fn next_to(s: i32, i: i32, j: i32) -> [(i32, i32, Seam); 4] {
+    [(i - 1, j, (s, true, i, j)), (i + 1, j, (s, true, i + 1, j)), (i, j - 1, (s, false, j, i)), (i, j + 1, (s, false, j + 1, i))]
+}
+pub fn rooms(plan: &Plan, f: &Frame) -> Rooms {
     // Which cells make a room: flood each storey up to the walls and doorways.
     let gates: HashSet<Seam> = f.gates.iter().map(|g| g.0).collect();
     let (i0, i1, j0, j1) = plan.range(CELL);
     let levels = plan.b.levels as i32;
     let here = |s: i32, i: i32, j: i32| i >= i0 && i < i1 && j >= j0 && j < j1 && (s == 0 || plan.has(s, i, j)) && (plan.whole(i, j) || plan.cell_poly(i, j, None, CELL).len() > 2);
-    // Room to stand, and to walk from one to the next. Slivers along the outer walls go with whatever is beside them.
-    let fits = |a: Vec2, b: Vec2| [0.5, 0.35, 0.65, 0.2, 0.8].iter().map(|k| a.lerp(b, *k)).any(|p| inside(&plan.b.poly, p) && edge(&plan.b.poly, p) > 0.6);
-    let clear = |i: i32, j: i32| {
-        let c = plan.corners(i, j);
-        fits(c[0], c[2]) || fits(c[1], c[3])
-    };
     let through = |seam: Seam| {
         let c = if seam.1 { plan.corners(seam.2, seam.3) } else { plan.corners(seam.3, seam.2) };
-        fits(c[0], if seam.1 { c[3] } else { c[1] })
+        fits(plan, c[0], if seam.1 { c[3] } else { c[1] })
     };
-    let beside = |s: i32, i: i32, j: i32| [(i - 1, j, (s, true, i, j)), (i + 1, j, (s, true, i + 1, j)), (i, j - 1, (s, false, j, i)), (i, j + 1, (s, false, j + 1, i))].into_iter().filter(|c| !f.walls.contains(&c.2) && !gates.contains(&c.2));
-    let mut room: HashMap<(i32, i32, i32), usize> = default();
-    let mut rooms = 0;
+    let beside = |s: i32, i: i32, j: i32| next_to(s, i, j).into_iter().filter(|c| !f.walls.contains(&c.2) && !gates.contains(&c.2));
+    let clear = |i: i32, j: i32| clear(plan, i, j);
+    let (mut room, mut rooms) = (HashMap::new(), 0);
     for s in 0..levels {
         for i in i0..i1 {
             for j in j0..j1 {
@@ -122,6 +136,36 @@ pub fn hang(plan: &Plan, city: &City, f: Frame, had: (usize, usize), out: &mut B
             room.insert((s, i, j), k);
         }
     }
+    Rooms { of: room, n: rooms }
+}
+
+/// Hang the doors of a house, of which everything from `had` on is. Returns the rooms that are locked.
+pub fn hang(plan: &Plan, city: &City, f: &Frame, rooms: &Rooms, had: (usize, usize), out: &mut Built) -> HashSet<usize> {
+    let mut r = Rng::new(plan.seed * 57 + 11);
+    let mut n = 1u64 << 51 | plan.seed << 12;
+    let mut id = || {
+        n += 1;
+        n
+    };
+    let locked = plan.locked;
+    let kept = |p: f32, r: &mut Rng| r.chance(p - plan.d.amount * 0.7);
+    let fronts = plan.fronts(city);
+    let colour = *r.pick(&FRONTS);
+    for (m, o) in &fronts {
+        if locked || kept(1.0, &mut r) && plan.mound(*m - *o * 0.6) < 0.1 && plan.stands(*m) {
+            out.props.push(door(id(), colour, up(*m - *o * 0.1, plan.y0), *o, if locked { Latch::Locked } else { Latch::Shut }));
+        }
+    }
+    if locked {
+        // Whoever was asleep in there could never get out.
+        out.sleepers.truncate(had.1);
+    }
+
+    let gates: HashSet<Seam> = f.gates.iter().map(|g| g.0).collect();
+    let beside = |s: i32, i: i32, j: i32| next_to(s, i, j).into_iter().filter(|c| !f.walls.contains(&c.2) && !gates.contains(&c.2));
+    let clear = |i: i32, j: i32| clear(plan, i, j);
+    let (room, rooms) = (&rooms.of, rooms.n);
+    let levels = plan.b.levels as i32;
     let cell = |p: Vec3| {
         let (i, j) = plan.cell_at(p.xz());
         (((p.y - plan.y0 + 0.3) / STOREY).floor() as i32, i, j)
@@ -184,7 +228,7 @@ pub fn hang(plan: &Plan, city: &City, f: Frame, had: (usize, usize), out: &mut B
             _ => {}
         }
     }
-    for (p, q, l, t, o) in f.windows {
+    for &(p, q, l, t, o) in &f.windows {
         let m = p.lerp(q, 0.5);
         if (locked || find(up(m - o * 0.7, plan.y0)).is_some_and(|a| shut.contains(&a))) && city.building_at(m + o * 0.6).is_none() {
             board(out, p, q, l, t, o, r.f());
@@ -197,6 +241,7 @@ pub fn hang(plan: &Plan, city: &City, f: Frame, had: (usize, usize), out: &mut B
         out.rooms.2 += locked as usize;
         out.shut.extend(shut.iter().flat_map(|a| room.iter().filter(move |c| c.1 == a).map(|c| *c.0)));
     }
+    shut
 }
 
 /// What it is filed under among the solids, apart from the chunks.

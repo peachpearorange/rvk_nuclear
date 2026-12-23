@@ -2,7 +2,7 @@
 //!   RVK_TEST="go 0 0 90 -5; shot out/a; key KeyE; wait 5; state"
 //! go X Z YAW PITCH (degrees) | at PLACE YAW PITCH [back metres] | scene KIND METRES [ANGLE] | fly Y | key/hold/release NAME | click
 //! | front KIND N METRES UP [ANGLE] (the Nth settlement of a kind and folk, from in front and above)
-//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | gallery METRES MODEL... | shot PATH | hurt HP DX DZ (from there) | learn XP | perk NAME LEVEL | slay KIND | talk WHO | break LIMB | state. The game exits at the end.
+//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | gallery METRES MODEL... | shot PATH | time FRAMES | home N IN [YAW] [STOREY] | thing MODEL METRES N [ANGLE] | hurt HP DX DZ (from there) | learn XP | perk NAME LEVEL | slay KIND | talk WHO | break LIMB | state. The game exits at the end.
 use crate::player::*;
 use crate::Game;
 use crate::npc::*;
@@ -27,6 +27,8 @@ pub enum Do {
     /// Leave the world as it is.
     Still,
     Shot(String),
+    /// Draw it so many times and say how long that takes.
+    Time(u32),
     Exit,
 }
 impl Script {
@@ -131,6 +133,31 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             info!("TEST inside {} at {p:.1}, {:?} {}", a[1], city.buildings[i].name, city.buildings[i].usage);
             s.wait = 3;
         }
+        "home" => {
+            // home N IN [YAW] [STOREY]: that far in through the front door of the Nth nearest home that isn't locked
+            let mut near: Vec<usize> = (0..city.buildings.len()).filter(|i| city.buildings[*i].usage == "home" && city.buildings[*i].area > 60.0 && blast.damage[*i].amount < 0.5 && !crate::buildings::Plan::new(city, blast, *i).locked).collect();
+            near.sort_by(|a, b| city.buildings[*a].centre.distance(pl.pos.xz()).total_cmp(&city.buildings[*b].centre.distance(pl.pos.xz())));
+            let plan = crate::buildings::Plan::new(city, blast, near[f(1) as usize]);
+            let (m, o) = plan.front(city);
+            pl.pos = up2(m - o * f(2), plan.y0 + 0.05 + f(4) * crate::buildings::STOREY);
+            pl.yaw = o.x.atan2(o.y) + f(3).to_radians();
+            pl.pitch = -0.15;
+            info!("TEST home {} at {m:.1}, {:.0} m2, {} storeys, damage {:.2}", near[f(1) as usize], plan.b.area, plan.b.levels, plan.d.amount);
+            s.wait = 3;
+        }
+        "thing" => {
+            // thing MODEL METRES N [ANGLE]: in front of the Nth nearest of what fills the homes, or of what can be searched in them
+            let here = chunks.all(a[1]);
+            let mut near: Vec<_> = here.into_iter().filter(|t| t.0.y > pl.pos.y - 9.0).collect();
+            near.sort_by(|x, y| x.0.distance(pl.pos).total_cmp(&y.0.distance(pl.pos)));
+            let (p, q) = near[f(3) as usize];
+            pl.pos = p + q * Quat::from_rotation_y(f(4).to_radians()) * Vec3::Z * f(2);
+            pl.pos.y = p.y - (p.y - 0.12 - city.building_at(p.xz()).map_or(0.0, |b| city.buildings[b].base)).rem_euclid(crate::buildings::STOREY) + 0.05;
+            aim(pl, p + Vec3::Y * 0.9);
+            info!("TEST thing {} at {p:.1}, {} there", a[1], near.len());
+            s.wait = 6;
+        }
+        "time" => return Do::Time(f(1) as u32),
         "weather" => g.sky.force(crate::weather::ALL.into_iter().find(|s| format!("{s:?}") == a[1]).expect("weather")),
         "fly" => {
             s.fly = Some(f(1));

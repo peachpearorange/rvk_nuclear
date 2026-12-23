@@ -40,7 +40,7 @@ pub fn build(name: &str, detail: f32) -> [Rigged; 2] {
         let (mut m, mut open) = (Rigged { detail, ..default() }, Rigged::default());
         // Clothes lie about a little coarser than they are worn: nobody's nose is that close.
         (m.detail, open.detail) = if crate::clothes::PIECES.contains(&name) { (detail * 1.5, detail * 1.5) } else { (detail, 1.0) };
-        if !crate::clothes::piece(name, &mut m, &mut open) && !crate::arms::piece(name, &mut m) {
+        if !crate::clothes::piece(name, &mut m, &mut open) && !crate::arms::piece(name, &mut m) && !crate::homeware::piece(name, &mut m, &mut open) {
             object(name, &mut m, &mut open);
         }
         [m, open]
@@ -86,32 +86,32 @@ const BRASS: Vec3 = v3(0.42, 0.28, 0.09);
 
 impl Rigged {
     /// Box: centre, half size, bevel.
-    fn b(&mut self, mat: Mat, c: [f32; 3], h: [f32; 3], bevel: f32, col: Vec3) {
+    pub fn b(&mut self, mat: Mat, c: [f32; 3], h: [f32; 3], bevel: f32, col: Vec3) {
         self.slab(mat, c.into(), h.into(), bevel, I, col);
     }
     /// Closed cylinder from `o` along `axis`, with its edges knocked off.
-    fn cyl(&mut self, mat: Mat, o: [f32; 3], axis: Vec3, r: f32, len: f32, col: Vec3) {
+    pub fn cyl(&mut self, mat: Mat, o: [f32; 3], axis: Vec3, r: f32, len: f32, col: Vec3) {
         let e = (r * 0.12).min(len * 0.2).min(0.008);
         self.lathe(mat, o.into(), axis, &[[0.0, 0.0], [r - e, 0.0], [r, e], [r, len - e], [r - e, len], [0.0, len]], if r > 0.1 { 24 } else if r > 0.02 { 16 } else { 9 }, col);
     }
-    fn rod(&mut self, mat: Mat, p: &[[f32; 3]], r: f32, col: Vec3) {
+    pub fn rod(&mut self, mat: Mat, p: &[[f32; 3]], r: f32, col: Vec3) {
         self.pipe(mat, &p.iter().map(|p| Vec3::from(*p)).collect::<Vec<_>>(), r, if r > 0.02 { 10 } else { 6 }, col);
     }
-    fn hose(&mut self, mat: Mat, p: &[[f32; 3]], r: f32, col: Vec3) {
+    pub fn hose(&mut self, mat: Mat, p: &[[f32; 3]], r: f32, col: Vec3) {
         self.pipe(mat, &curve(&p.iter().map(|p| Vec3::from(*p)).collect::<Vec<_>>(), 5), r, 7, col);
     }
-    fn screw(&mut self, p: [f32; 3], n: Vec3, r: f32) {
+    pub fn screw(&mut self, p: [f32; 3], n: Vec3, r: f32) {
         self.lathe(Mat::Steel, p.into(), n, &[[r, 0.0], [r * 0.8, r * 0.5], [0.0, r * 0.7]], 7, STEEL * 0.8);
     }
     /// Loose plank with worn ends.
-    fn plank(&mut self, a: [f32; 3], b: [f32; 3], w: f32, t: f32, up: Vec3, col: Vec3) {
+    pub fn plank(&mut self, a: [f32; 3], b: [f32; 3], w: f32, t: f32, up: Vec3, col: Vec3) {
         let (a, b) = (Vec3::from(a), Vec3::from(b));
         let z = (b - a).normalize();
         let x = up.cross(z).normalize();
         self.slab(Mat::Planks, (a + b) / 2.0, v3(w, t, a.distance(b) / 2.0), 0.004, Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z)), col);
     }
 }
-fn arc(c: Vec3, u: Vec3, v: Vec3, r: f32, from: f32, to: f32, n: usize) -> Vec<Vec3> {
+pub fn arc(c: Vec3, u: Vec3, v: Vec3, r: f32, from: f32, to: f32, n: usize) -> Vec<Vec3> {
     (0..=n).map(|i| from + (to - from) * i as f32 / n as f32).map(|a| c + (u * a.cos() + v * a.sin()) * r).collect()
 }
 /// Closed hoop facing +z.
@@ -1710,6 +1710,6 @@ mod tests {
     const OBJECTS: [&str; 142] = ["lopapeysa", "parka", "leather_jacket", "fatigues", "rad_suit", "beanie", "hard_hat", "helmet", "gas_mask", "tyre_armour", "sign_armour", "vest", "sneakers", "work_boots", "backpack", "knife", "bat", "machete", "axe", "spear", "sledge", "smg", "shotgun", "shells", "fit_silencer", "fit_barrel", "fit_magazine", "fit_sight", "fit_nails", "fit_grip", "fit_weight", "door", "front_door_red", "flask", "bleach", "pills_white", "pills_brown", "syringe_blue", "syringe_red", "inhaler", "coins", "record", "ticket", "turntable", "horn", "terminal", "floppy", "old_radio", "handheld", "atom_clock", "radio_tube", "magnet_coil", "time_arch", "time_hoop", "steel_bits", "wood_bits", "plastic_bits", "glass_bits", "copper_coil", "chips", "glue", "rags", "oil_bottle", "screws", "armour_plate", "mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "robot_bench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
     #[test]
     fn objects_face_outwards() {
-        OBJECTS.into_iter().for_each(check);
+        OBJECTS.into_iter().chain(crate::homeware::ALL).for_each(check);
     }
 }

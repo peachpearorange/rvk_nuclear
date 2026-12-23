@@ -112,7 +112,7 @@ pub struct Scene {
     pub map: crate::city::Area,
     pub lights: Vec<Light>,
     /// Rigid models where they stand.
-    pub props: Vec<(usize, Mat4)>,
+    pub props: Vec<(usize, Mat4, Vec3)>,
     pub items: Vec<Item>,
     pub mats: Vec<Mat4>,
     pub sprites: Vec<Sprite>,
@@ -204,6 +204,8 @@ pub struct Gfx {
     roof_at: Option<Vec3>,
     statics: Vec<Option<Static>>,
     models: Vec<Model>,
+    /// For measuring: models in view, their triangles, and those in the shadow maps drawn with them.
+    pub drawn: [usize; 3],
 }
 
 impl Gfx {
@@ -391,7 +393,7 @@ impl Gfx {
         let sprites = buf(512 * size_of::<Sprite>() as u64, BufferUsages::VERTEX);
         let (colour, depth) = targets(&device, &config, samples);
         let crevice = crevices(&device, &config, &crevice_layouts, &view, &depth);
-        let mut g = Gfx { device, queue, surface, config, samples, colour, depth, crevice, crevice_layouts, view, offscreen: None, pipes, frame, frame_bind, insts, insts_bind, insts_layout, shadow_layers, cascades, cascade_bind, cut_bind, ui_bind, ui_size, font, ui_verts, sprites, sun_at: [None; 3], roof_at: None, statics: vec![], models: vec![] };
+        let mut g = Gfx { device, queue, surface, config, samples, colour, depth, crevice, crevice_layouts, view, offscreen: None, pipes, frame, frame_bind, insts, insts_bind, insts_layout, shadow_layers, cascades, cascade_bind, cut_bind, ui_bind, ui_size, font, ui_verts, sprites, sun_at: [None; 3], roof_at: None, statics: vec![], models: vec![], drawn: [0; 3] };
         g.resize(w, h);
         g
     }
@@ -488,9 +490,9 @@ impl Gfx {
     }
     pub fn render(&mut self, s: &mut Scene, ui: &[UiVert], atlas: &mut Atlas) {
         let (w, h) = self.size();
-        for (m, t) in std::mem::take(&mut s.props) {
+        for (m, t, tint) in std::mem::take(&mut s.props) {
             let b = &self.models[m].b;
-            s.add(m, t.transform_point3(b.centre), b.radius * t.x_axis.length(), &[t], Vec3::ONE);
+            s.add(m, t.transform_point3(b.centre), b.radius * t.x_axis.length(), &[t], tint);
         }
         // ---- camera and shadow boxes
         let view = Mat4::from_rotation_translation(s.turn, s.eye).inverse();
@@ -565,7 +567,9 @@ impl Gfx {
         let view_planes = planes(&clip, true);
         let main_runs = plan(&view_planes, 0.0, false);
         let shadow_planes = [shadow[0], shadow[1], shadow[2], roof].map(|m| planes(&m, false));
-        let shadow_runs = [(0, 0.0), (1, 0.25), (2, 0.7)].map(|(k, tiny)| if sun_old[k] { vec![] } else { plan(&shadow_planes[k], tiny, true) });
+        let shadow_runs = [(0, 0.15), (1, 0.4), (2, 0.8)].map(|(k, tiny)| if sun_old[k] { vec![] } else { plan(&shadow_planes[k], tiny, true) });
+        let tris = |runs: &[(usize, u32, u32)]| runs.iter().map(|r| self.models[r.0].b.ends[2] as usize / 3 * r.2 as usize).sum::<usize>();
+        self.drawn = [main_runs.iter().map(|r| r.2 as usize).sum(), tris(&main_runs), shadow_runs.iter().map(|r| tris(r)).sum()];
         let bytes: &[u8] = bytemuck::cast_slice(&mats);
         if bytes.len() as u64 > self.insts.size() {
             self.insts = self.device.create_buffer(&BufferDescriptor { label: None, size: bytes.len() as u64 * 3 / 2 / 64 * 64, usage: BufferUsages::STORAGE | BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -651,18 +655,6 @@ impl Gfx {
             });
             p.set_bind_group(0, &self.frame_bind, &[]);
             p.set_bind_group(1, &self.insts_bind, &[]);
-            for (k, pipe) in [&self.pipes.model, &self.pipes.model_open, &self.pipes.hair].into_iter().enumerate() {
-                p.set_pipeline(pipe);
-                for &(m, first, n) in &main_runs {
-                    let m = &self.models[m];
-                    let r = if k == 0 { 0 } else { m.b.ends[k - 1] }..m.b.ends[k];
-                    if !r.is_empty() {
-                        m.b.set(&mut p);
-                        p.set_vertex_buffer(1, m.bones.slice(..));
-                        p.draw_indexed(r, 0, first..first + n);
-                    }
-                }
-            }
             // Nearest first, so hidden walls are skipped early.
             let mut near: Vec<&Static> = self.statics.iter().flatten().filter(|s| s.shown && seen(&view_planes, s.b.centre, s.b.radius)).collect();
             near.sort_by(|a, b| a.b.centre.distance_squared(s.eye).total_cmp(&b.b.centre.distance_squared(s.eye)));
@@ -680,6 +672,19 @@ impl Gfx {
                     s.b.set(&mut p);
                     for c in cells.iter().filter(|c| ground || c.part % 2 == part && c.leaf == leaf) {
                         p.draw_indexed(c.from..c.to, 0, 0..1);
+                    }
+                }
+            }
+            // After the walls, so that what is behind them costs little.
+            for (k, pipe) in [&self.pipes.model, &self.pipes.model_open, &self.pipes.hair].into_iter().enumerate() {
+                p.set_pipeline(pipe);
+                for &(m, first, n) in &main_runs {
+                    let m = &self.models[m];
+                    let r = if k == 0 { 0 } else { m.b.ends[k - 1] }..m.b.ends[k];
+                    if !r.is_empty() {
+                        m.b.set(&mut p);
+                        p.set_vertex_buffer(1, m.bones.slice(..));
+                        p.draw_indexed(r, 0, first..first + n);
                     }
                 }
             }
@@ -710,6 +715,11 @@ impl Gfx {
         }
     }
 
+    /// Until everything asked for is drawn.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn wait(&self) {
+        self.device.poll(PollType::wait_indefinitely()).unwrap();
+    }
     /// Read back what was drawn off screen.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn read(&self) -> Pixels {

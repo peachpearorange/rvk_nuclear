@@ -65,6 +65,8 @@ pub struct Built {
     pub people: Vec<Vec3>,
     /// Dormant creatures.
     pub sleepers: Vec<Spawn>,
+    /// What fills the homes, and can't be used for anything.
+    pub homes: Vec<crate::homes::Fill>,
     /// For the walkability tests: (doorway, outward) and (foot of stairs, direction, height).
     #[cfg(test)]
     pub doors: Vec<(Vec2, Vec2)>,
@@ -445,6 +447,10 @@ impl<'a> Plan<'a> {
     }
     fn world(&self, l: Vec2) -> Vec2 {
         self.o + self.u * l.x + self.w * l.y
+    }
+    /// Where the grid of cells starts along `w`.
+    pub fn mid(&self) -> f32 {
+        self.mid_w()
     }
     fn mid_w(&self) -> f32 {
         (self.lo.y + self.hi.y) / 2.0
@@ -834,7 +840,25 @@ impl<'a> Plan<'a> {
         let had = (out.props.len(), out.sleepers.len());
         let mut frame = Frame::default();
         self.raise(city, blast, cover, out, &mut frame);
-        doors::hang(self, city, frame, had, out);
+        let rooms = doors::rooms(self, &frame);
+        // A locked house has nobody to look at it.
+        let mut home = (self.homely() && !self.locked).then(|| crate::homes::Home::new(self, city, &frame, &rooms, had, out));
+        if let Some(h) = &mut home {
+            h.furnish(out, |k| !self.bare(k));
+        }
+        let shut = doors::hang(self, city, &frame, &rooms, had, out);
+        if let Some(mut h) = home {
+            h.furnish(out, |k| self.bare(k) && !shut.contains(&k));
+            h.finish(out);
+        }
+    }
+    /// Left empty for as long as it isn't known whether the door to it is locked: some rooms have to be.
+    fn bare(&self, room: usize) -> bool {
+        Rng::new(self.seed * 1031 + room as u64).chance(0.3)
+    }
+    /// An ordinary home, furnished by homes.rs.
+    fn homely(&self) -> bool {
+        self.b.usage == "home" && ![Some(stories::BED.1), Some(stories::CELL_FOUR.1)].contains(&self.b.name.as_deref())
     }
     fn raise(&self, city: &City, blast: &Blast, cover: &Cover, out: &mut Built, frame: &mut Frame) {
         let who = details::faction(city, blast, self.o);
@@ -926,6 +950,7 @@ impl<'a> Plan<'a> {
                         }
                     };
                     let gone = self.gone(s, k) && !door;
+                    frame.panels.push(doors::Panel { edge: ei, s, a: a + ia, b: b + ib, out: e.out, whole: !torn && !gone, door: door && s == 0, hole: (ww > 0.0).then(|| { let x = (a + ia).distance(a - e.out * THICK); [w / 2.0 - ww / 2.0 - x, w / 2.0 + ww / 2.0 - x, sill, head] }) });
                     if torn {
                         let hole = (ww > 0.0).then_some([0.5 - ww / w / 2.0, 0.5 + ww / w / 2.0, sill, head]);
                         self.torn(out, skin, [a, b], [ia, ib], s, &crest, hole, [tint, inner, grey]);
@@ -1365,6 +1390,7 @@ impl<'a> Plan<'a> {
                         let seam = (s, p.vert, p.line, t);
                         if t == door {
                             frame.gates.push((seam, up(m, y0 + lo), d));
+                            frame.bits.push(doors::Bit { seam, a, b, whole: true, gate: true });
                             bit(a, m - d * 0.55, lo);
                             bit(m + d * 0.55, b, lo);
                             bit(m - d * 0.55, m + d * 0.55, lo + 2.1);
@@ -1381,6 +1407,7 @@ impl<'a> Plan<'a> {
                             frame.walls.insert(seam);
                             // Broken down where the next bit of it is gone.
                             let ends = [-1, 1].map(|k| (p.lo..p.hi).contains(&(t + k)) && [0, 1].iter().all(|n| inside(&self.b.poly, self.cell_mid(side(t + k, *n).0, side(t + k, *n).1, CELL))) && !stands(t + k));
+                            frame.bits.push(doors::Bit { seam, a, b, whole: ends == [false; 2], gate: false });
                             if ends == [false; 2] {
                                 // Corners overlap a little, so that none stays open.
                                 bit(a - d * 0.04, b + d * 0.04, lo);
@@ -1411,7 +1438,7 @@ impl<'a> Plan<'a> {
         for s in 0..levels {
             let y = y0 + s as f32 * STOREY;
             let mut count = 0;
-            for (ei, e) in self.edges.iter().enumerate() {
+            for (ei, e) in self.edges.iter().enumerate().filter(|_| !self.homely() || self.locked) {
                 let yaw = (-e.out.x).atan2(-e.out.y);
                 for i in 0..e.n {
                     let m = e.at(i).lerp(e.at(i + 1), 0.5);
@@ -1455,6 +1482,7 @@ impl<'a> Plan<'a> {
                 let room = |a: i32, b: i32| whole(i + a, j + b) && has(s, i + a, j + b) && !is_stair(i + a, j + b);
                 if r.chance(0.4) && room(0, 0) && room(1, 0) && room(-1, 0) && room(0, 1) && room(0, -1) && !(s == 0 && self.corners(i, j).iter().any(|c| self.mound(*c) > 0.1)) {
                     let p = self.cell_mid(i, j, CELL);
+                    frame.kept.push(up(p, y));
                     details::indoors(out, city, &mut r, up(p, y), (1 << 45) | self.seed << 16 | (s as u64) << 10 | n << 6, who);
                 }
             }
@@ -1567,6 +1595,28 @@ impl<'a> Plan<'a> {
     /// Computers and disks on the tables, and whatever sleeps on the floors. These have dice of their own, so that
     /// nothing else moves.
     fn leftovers(&self, furnished: &[(&Furniture, Vec3, f32)], [i0, i1, j0, j1]: [i32; 4], out: &mut Built) {
+        let mut r = self.screens(furnished, out);
+        // One kind to a house, on one floor.
+        if self.b.area < 45.0 || !r.chance(0.3) {
+            return;
+        }
+        let kind = *r.pick(&[Kind::Spider, Kind::Spider, Kind::Beetle, Kind::Beetle, Kind::Draugur]);
+        let s = (r.u() % self.b.levels.min(3) as u64) as i32;
+        let stairs = self.stairs();
+        let mut beds = vec![];
+        for k in 0..1 + r.u() % 3 {
+            let spot = (0..12).map(|_| (i0 + (r.f() * (i1 - i0) as f32) as i32, j0 + (r.f() * (j1 - j0) as f32) as i32)).find(|&(i, j)| {
+                !beds.contains(&(i, j)) && self.whole(i, j) && self.has(s, i, j) && self.has(s + 1, i, j) && !stairs.is_some_and(|(a, b)| j == b && (a - 1..=a + 2).contains(&i)) && !(s == 0 && self.corners(i, j).iter().any(|c| self.mound(*c) > 0.1))
+            });
+            if let Some((i, j)) = spot {
+                beds.push((i, j));
+                out.sleepers.push(Spawn { id: 1 << 48 | self.seed << 4 | k, kind, at: up(self.cell_mid(i, j, CELL), self.y0 + s as f32 * STOREY) });
+            }
+        }
+    }
+
+    /// Computers and disks, for `leftovers`. Returns its dice.
+    pub fn screens(&self, furnished: &[(&Furniture, Vec3, f32)], out: &mut Built) -> Rng {
         let mut r = Rng::new(self.seed * 77 + 1983);
         let mut id = 1u64 << 47 | self.seed << 12;
         let (known, often) = (computers::known(self.b), match &*self.b.usage {
@@ -1588,23 +1638,7 @@ impl<'a> Plan<'a> {
                 out.props.push(Prop { id, model: "floppy", scale: 1.3, pos: at(r.range(-0.1, 0.1), f.half.y * 0.45), yaw: r.range(0.0, 6.28), kind: PropKind::Disk(computers::disk(self.b, &mut r)), usage: String::new() });
             }
         }
-        // One kind to a house, on one floor.
-        if self.b.area < 45.0 || !r.chance(0.3) {
-            return;
-        }
-        let kind = *r.pick(&[Kind::Spider, Kind::Spider, Kind::Beetle, Kind::Beetle, Kind::Draugur]);
-        let s = (r.u() % self.b.levels.min(3) as u64) as i32;
-        let stairs = self.stairs();
-        let mut beds = vec![];
-        for k in 0..1 + r.u() % 3 {
-            let spot = (0..12).map(|_| (i0 + (r.f() * (i1 - i0) as f32) as i32, j0 + (r.f() * (j1 - j0) as f32) as i32)).find(|&(i, j)| {
-                !beds.contains(&(i, j)) && self.whole(i, j) && self.has(s, i, j) && self.has(s + 1, i, j) && !stairs.is_some_and(|(a, b)| j == b && (a - 1..=a + 2).contains(&i)) && !(s == 0 && self.corners(i, j).iter().any(|c| self.mound(*c) > 0.1))
-            });
-            if let Some((i, j)) = spot {
-                beds.push((i, j));
-                out.sleepers.push(Spawn { id: 1 << 48 | self.seed << 4 | k, kind, at: up(self.cell_mid(i, j, CELL), self.y0 + s as f32 * STOREY) });
-            }
-        }
+        r
     }
 
     /// Wall slab with collision, `inn` thick at either end; the side it starts from is on the right of a to b. Heights are relative to the ground floor.
@@ -1839,6 +1873,19 @@ const HOME: &[Furniture] = &[
     f("bed", 0.96, 0.43, 0.5, 0.0, Bed),
     f("television", 0.3, 0.24, 0.46, 0.0, Scenery),
     f("bin", 0.31, 0.28, 0.9, 0.0, Container),
+];
+/// What can be searched, slept in or worked at in a furnished home. See homes.rs.
+pub const USED: &[Furniture] = &[
+    f("fridge", 0.31, 0.33, 1.5, 0.0, Container),
+    f("stove", 0.36, 0.3, 0.86, 0.86, Container),
+    f("cabinet", 0.6, 0.35, 1.2, 0.0, Container),
+    f("wardrobe", 0.53, 0.3, 1.95, 0.0, Container),
+    f("drawers", 0.42, 0.23, 0.85, 0.85, Container),
+    f("bin", 0.31, 0.28, 0.9, 0.0, Container),
+    f("bed", 0.96, 0.43, 0.5, 0.0, Bed),
+    f("double_bed", 0.77, 1.0, 0.5, 0.0, Bed),
+    f("desk", 1.0, 0.48, 0.79, 0.79, Container),
+    f("table", 0.9, 0.33, 0.55, 0.55, Scenery),
 ];
 const OFFICE: &[Furniture] = &[
     f("desk", 1.0, 0.48, 0.79, 0.79, Container),
@@ -2081,16 +2128,19 @@ mod tests {
             let (i0, i1, j0, j1) = plan.range(CELL);
             let y = plan.y0;
             let whole: HashSet<(i32, i32)> = (i0..i1).flat_map(|i| (j0..j1).map(move |j| (i, j))).filter(|&(i, j)| !b.shut.contains(&(0, i, j)) && inside(&plan.b.poly, plan.cell_mid(i, j, CELL)) && solids.floor(&city, plan.cell_mid(i, j, CELL), y + 0.6) < y + 0.3).collect();
-            let far = |c: &(i32, i32), p: Vec2| plan.cell_mid(c.0, c.1, CELL).distance(p);
-            let mut todo: Vec<(i32, i32)> = b.doors.iter().map(|(m, out)| *m - *out * 1.2).filter_map(|p| whole.iter().min_by(|a, b| far(a, p).total_cmp(&far(b, p))).copied()).collect();
-            let mut seen: HashSet<(i32, i32)> = todo.iter().copied().collect();
+            // Four steps to a cell, so that there is a way round the furniture.
+            const PART: f32 = CELL / 4.0;
+            let cell = |c: (i32, i32)| (c.0.div_euclid(4), c.1.div_euclid(4));
+            let far = |c: &(i32, i32), p: Vec2| plan.cell_mid(c.0, c.1, PART).distance(p);
+            let mut todo: Vec<(i32, i32)> = b.doors.iter().map(|(m, out)| *m - *out * 0.8).filter_map(|p| (i0 * 4..i1 * 4).flat_map(|i| (j0 * 4..j1 * 4).map(move |j| (i, j))).filter(|c| whole.contains(&cell(*c))).min_by(|a, b| far(a, p).total_cmp(&far(b, p)))).collect();
+            let mut steps: HashSet<(i32, i32)> = todo.iter().copied().collect();
             while let Some(c) = todo.pop() {
                 for (x, z) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
                     let n = (c.0 + x, c.1 + z);
-                    if whole.contains(&n) && !seen.contains(&n) {
-                        let (p, q) = (plan.cell_mid(c.0, c.1, CELL), plan.cell_mid(n.0, n.1, CELL));
-                        if walk(&city, &solids, up(p, y), (q - p).normalize(), CELL + 0.1).xz().distance(q) < 0.6 {
-                            seen.insert(n);
+                    if whole.contains(&cell(n)) && !steps.contains(&n) {
+                        let (p, q) = (plan.cell_mid(c.0, c.1, PART), plan.cell_mid(n.0, n.1, PART));
+                        if walk(&city, &solids, up(p, y), (q - p).normalize(), PART).xz().distance(q) < 0.15 {
+                            steps.insert(n);
                             todo.push(n);
                         } else {
                             walls += 1;
@@ -2098,6 +2148,7 @@ mod tests {
                     }
                 }
             }
+            let seen: HashSet<(i32, i32)> = steps.into_iter().map(cell).collect();
             if seen.len() *10 < whole.len()*9 { println!("BAD {i} {}/{} {:?}", seen.len(), whole.len(), whole.difference(&seen).take(12).collect::<Vec<_>>()); }
             all += whole.len();
             reached += seen.len();

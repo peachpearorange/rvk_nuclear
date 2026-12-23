@@ -24,6 +24,8 @@ mod handheld;
 mod heads;
 mod input;
 mod intro;
+mod homeware;
+mod homes;
 mod items;
 mod kit;
 mod landmarks;
@@ -207,7 +209,16 @@ impl Game {
         for p in &self.chunks.props {
             let m = model(p.model, p.pos.distance(s.eye) > 12.0);
             let lie = if models::LYING.contains(&p.model) { Quat::from_rotation_x(std::f32::consts::FRAC_PI_2) } else { Quat::IDENTITY };
-            s.props.push((m, Mat4::from_scale_rotation_translation(Vec3::splat(p.scale), Quat::from_rotation_y(p.yaw) * lie, p.pos)));
+            s.props.push((m, Mat4::from_scale_rotation_translation(Vec3::splat(p.scale), Quat::from_rotation_y(p.yaw) * lie, p.pos), Vec3::ONE));
+        }
+        for t in &self.chunks.things {
+            // Shrinks away as it gets too far off to be made out.
+            let d = t.pos.distance(s.eye);
+            let k = ((t.reach - d) / (t.reach * 0.12)).min(1.0);
+            if k > 0.0 {
+                let m = model(t.model, d > 8.0);
+                s.props.push((m, Mat4::from_scale_rotation_translation(Vec3::splat(k), t.turn, t.pos), t.tint));
+            }
         }
         let mut near: Vec<_> = self.chunks.lights().filter(|l| l.at.distance(s.eye) < 80.0).copied().collect();
         near.sort_by(|a, b| a.at.distance_squared(s.eye).total_cmp(&b.at.distance_squared(s.eye)));
@@ -343,7 +354,7 @@ fn scripted(mut g: Game, script: &str) {
     loop {
         let todo = testdrive::run(&mut script, &mut g);
         let t = Instant::now();
-        if !matches!(todo, testdrive::Do::Shot(_) | testdrive::Do::Still) {
+        if !matches!(todo, testdrive::Do::Shot(_) | testdrive::Do::Still | testdrive::Do::Time(_)) {
             g.step(&mut gfx, 0.05);
         }
         worst = worst.max(t.elapsed().as_secs_f32());
@@ -356,6 +367,19 @@ fn scripted(mut g: Game, script: &str) {
                 let mut e = png::Encoder::new(std::fs::File::create(&path).expect("screenshot"), p.w, p.h);
                 e.set_color(png::ColorType::Rgba);
                 e.write_header().unwrap().write_image_data(&p.rgba).unwrap();
+            }
+            testdrive::Do::Time(n) => {
+                // The first few fetch models.
+                (0..3).for_each(|_| g.draw(&mut gfx, &mut models, &mut atlas, true));
+                gfx.wait();
+                let (t, mut cpu) = (Instant::now(), 0.0);
+                for _ in 0..n {
+                    let t = Instant::now();
+                    g.draw(&mut gfx, &mut models, &mut atlas, true);
+                    cpu += t.elapsed().as_secs_f32();
+                    gfx.wait();
+                }
+                info!("TEST time: {:.1} ms a frame, of which {:.2} ms to plan it. {} models with {} triangles in view, {} triangles of models in shadow maps", t.elapsed().as_secs_f32() * 1000.0 / n as f32, cpu * 1000.0 / n as f32, gfx.drawn[0], gfx.drawn[1], gfx.drawn[2]);
             }
             // Only screenshots need drawing.
             testdrive::Do::Nothing | testdrive::Do::Still => {}

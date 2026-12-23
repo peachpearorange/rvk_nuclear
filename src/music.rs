@@ -51,6 +51,26 @@ impl Tape {
             v * vol * ((4.5 - t) * 2.0).min(1.0)
         });
     }
+    /// A string struck and left to ring, `fade` per second. Exactly in tune, unlike `pluck` high up.
+    fn strum(&mut self, at: f32, semi: f32, vol: f32, fade: f32) {
+        let w = D * 2f32.powf(semi / 12.0) * std::f32::consts::TAU;
+        self.add(at, 1.6, |t| {
+            let e = (t / 0.008).min(1.0) * ((1.6 - t) / 0.1).min(1.0);
+            let s = |k: f32, v: f32| (w * k * t).sin() * v * (-t * fade * (0.7 + 0.3 * k)).exp();
+            e * vol * (s(1.0, 1.0) + s(2.0, 0.4) + s(3.0, 0.15))
+        });
+    }
+    /// A clarinet: odd harmonics, quick to speak, with a tremble that comes in late.
+    fn reed(&mut self, at: f32, len: f32, semi: f32, vol: f32) {
+        let hz = D * 2f32.powf(semi / 12.0);
+        let (mut ph, dt) = (0.0f32, 1.0 / self.rate);
+        self.add(at, len + 0.08, |t| {
+            ph = (ph + hz * (1.0 + 0.004 * (t * 33.0).sin() * (t - 0.3).clamp(0.0, 0.5) * 2.0) * dt).fract();
+            let x = ph * std::f32::consts::TAU;
+            let e = (t / 0.05).min(1.0) * ((len + 0.08 - t) / 0.08).min(1.0);
+            (x.sin() + 0.09 * (2.0 * x).sin() + 0.3 * (3.0 * x).sin() + 0.12 * (5.0 * x).sin()) * vol * e
+        });
+    }
 }
 
 /// (semitones, beats); 99 is a rest. Eight bars of four beats in all.
@@ -140,31 +160,46 @@ pub fn radio(rate: f32) -> Vec<f32> {
     for (i, c) in CHORDS.iter().enumerate() {
         let at = i as f32 * 4.0 * BEAT;
         for (k, s) in c.iter().enumerate() {
-            t.voice(at + 0.02 * k as f32, 3.6 * BEAT, *s, 0.035, k as f32 * 2.0 + i as f32);
+            t.voice(at, 3.4 * BEAT, *s, 0.03, k as f32 * 2.0 + i as f32);
         }
         for beat in 0..4 {
-            t.pluck(at + beat as f32 * BEAT, [c[0], c[1], c[2], c[1]][beat] - 24.0, 0.55, &mut r);
+            let at = at + beat as f32 * BEAT;
+            // High enough for a small loudspeaker: any lower and only the rattle of the string comes through.
+            t.strum(at, [c[0], c[1], c[2], c[1]][beat] - 12.0, 0.2, 2.6);
             if beat % 2 == 1 {
-                c.iter().for_each(|s| t.pluck(at + beat as f32 * BEAT + r.range(0.0, 0.012), *s, 0.09, &mut r));
+                c.iter().enumerate().for_each(|(k, s)| t.strum(at + k as f32 * 0.012, *s, 0.05, 5.0));
             }
         }
     }
     let mut b = 0.0;
     for &(semi, beats) in TUNE {
         if semi < 99.0 {
-            t.voice(b * BEAT, beats * BEAT * 0.8, semi, 0.13, b);
+            t.reed(b * BEAT, beats * BEAT * 0.92, semi, 0.26);
         }
         b += beats;
     }
-    // The loudspeaker has neither bass nor treble; the record crackles.
+    // The loudspeaker has little bass or treble; the record crackles.
     let (mut low, mut high, mut pop) = (0.0f32, 0.0f32, 0.0f32);
     t.dry.iter().map(|x| {
-        high += (x - high) * 0.42;
-        low += (high - low) * 0.075;
-        if r.chance(0.0006) {
-            pop = r.range(-0.22, 0.22);
+        high += (x - high) * 0.5;
+        low += (high - low) * 0.03;
+        if r.chance(0.0003) {
+            pop = r.range(-0.1, 0.1);
         }
         pop *= 0.7;
-        ((high - low) * 2.6).tanh() * 0.8 + pop + r.range(-0.012, 0.012)
+        ((high - low) * 1.5).tanh() * 0.8 + pop + r.range(-0.006, 0.006)
     }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    /// Written out for listening and measuring when RVK_SONG says where: 16-bit mono.
+    #[test]
+    fn the_radio_plays() {
+        let s = super::radio(22050.0);
+        assert!(s.iter().all(|v| v.abs() <= 1.0) && s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32 > 0.002);
+        if let Ok(p) = std::env::var("RVK_SONG") {
+            std::fs::write(p, s.iter().flat_map(|v| ((v * 32000.0) as i16).to_le_bytes()).collect::<Vec<_>>()).unwrap();
+        }
+    }
 }

@@ -19,6 +19,8 @@ pub struct Script {
     held: Vec<Key>,
     /// Hide the weapon and the interface.
     pub bare: bool,
+    /// Those sent after you by `mob`. You can't be hurt meanwhile.
+    mob: Vec<u64>,
 }
 pub enum Do {
     Nothing,
@@ -45,6 +47,10 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
         pl.vy = 0.0;
         pl.hp = 100.0;
         pl.rads = 0.0;
+    }
+    if !s.mob.is_empty() {
+        (pl.hp, pl.rads) = (100.0, 0.0);
+        npcs.iter_mut().filter(|n| s.mob.contains(&n.id)).for_each(|n| n.alert = 99.0);
     }
     if s.wait > 0 {
         s.wait -= 1;
@@ -194,6 +200,34 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
         }
         "give" => *pl.bag.0.entry(serde_json::from_str(&format!("\"{}\"", a[1])).expect("item")).or_default() += 1,
         "perk" => _ = pl.perks.insert(serde_json::from_str(&format!("\"{}\"", a[1])).expect("perk"), f(2) as u8),
+        "mob" => {
+            // mob N METRES: that many draugar come for you from all sides
+            let mut r = crate::city::Rng::new(pl.pos.x.to_bits() as u64);
+            npcs.clear();
+            s.mob.clear();
+            for _ in 0..500 {
+                if s.mob.len() == f(1) as usize { break }
+                let p = pl.pos.xz() + Vec2::from_angle(r.range(0.0, 6.28)) * f(2) * r.range(0.8, 1.2);
+                if city.building_at(p).is_none() && city.water(p).is_none() {
+                    let p = solids.push_out(p, city.ground(p), 1.8, 0.4, 0.5);
+                    let mut n = Npc::posed(Kind::Draugur, up2(p, solids.floor(city, p, city.ground(p) + 0.6)), 0.0, Act::Idle, 0.0);
+                    (n.id, n.hp) = ((1 << 52) + s.mob.len() as u64, 1e9);
+                    s.mob.push(n.id);
+                    npcs.push(n);
+                }
+            }
+        }
+        "arrived" => {
+            // For those who have not come: is there a way at all, how long is it, and how many places does it take to find?
+            let way = |n: &Npc| {
+                let mut r = crate::paths::Search::new(0, n.pos, pl.pos, &n.kind.stats());
+                r.most = 60000;
+                let w = loop { if let Some((_, w)) = r.step(city, solids, 1.0) { break w } };
+                if w.last().is_some_and(|e| e.distance(pl.pos) < 1.3) { format!("({} steps, {} looked at)", w.len(), r.done) } else { format!("(no way, {} looked at)", r.done) }
+            };
+            let far: Vec<String> = npcs.iter().filter(|n| s.mob.contains(&n.id) && n.pos.distance(pl.pos) > 4.0).map(|n| format!("{:.1} {} route {} ask {:.1} stuck {:.1} dodge {:.1} {:?} radius {:.2};", n.pos, way(n), n.route.len(), n.ask, n.stuck, n.dodge, n.act, n.kind.stats().radius)).collect();
+            info!("TEST arrived at {:.1} ground {:.1}: {} of {}, not {}", pl.pos, city.ground(pl.pos.xz()), s.mob.len() - far.len(), s.mob.len(), far.join(" "));
+        }
         "slay" => {
             if let Some(n) = npcs.iter_mut().filter(|n| n.hp > 0.0 && format!("{:?}", n.kind).starts_with(a[1])).min_by(|x, y| x.pos.distance(pl.pos).total_cmp(&y.pos.distance(pl.pos))) {
                 n.hp = 0.0;
@@ -213,7 +247,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
         }
         "state" => {
             info!("TEST state t={:.1} pos {:.1} hp {:.1} rads {:.1} mode {:?} quest {:?} {:?} weapon {:?} clip {:?} xp {} {:?} target {:?} ground {:.1} bag {:?}", now, pl.pos, pl.hp, pl.rads, *mode, *quest, *machine, pl.weapon, pl.clip, pl.xp, pl.perks, target.prompt, city.ground(pl.pos.xz()), pl.bag.0);
-            for n in npcs.iter().filter(|n| n.hunts || matches!(n.kind, Kind::Survivor(w) if pl.friend(w).is_some())) {
+            for n in npcs.iter().filter(|n| n.hunts || n.kind.human() && n.pos.distance(pl.pos) < 25.0 || matches!(n.kind, Kind::Survivor(w) if pl.friend(w).is_some())) {
                 info!("TEST   {} {:?} hp {:.0} at {:.1}, {:.1} m away, down {}", n.kind.name(), n.act, n.hp, n.pos, n.pos.distance(pl.pos), n.down);
             }
         }

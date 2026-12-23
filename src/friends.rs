@@ -126,7 +126,7 @@ pub fn act(n: &mut Npc, k: usize, pl: &mut Player, foes: &[(u64, Vec3, f32)], ot
             let dir = (chest(f) - mouth).normalize_or(Vec3::Z);
             let mut hit = flat < reach + 0.5;
             if st.shoots > 0.0 {
-                let seed = now + n.id as f32 * 0.37;
+                let seed = n.dice(now);
                 hit = fastrand(seed) < 0.85 - flat / st.shoots * 0.4;
                 let miss = Vec3::new(fastrand(seed + 1.0) - 0.5, fastrand(seed + 2.0) * 0.8, fastrand(seed + 3.0) - 0.5) * 2.2;
                 n.fire(chest(f) + if hit { Vec3::ZERO } else { miss }, away, fx, snd);

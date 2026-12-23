@@ -164,6 +164,7 @@ pub enum Mode {
     Items,
     Map,
     Perks,
+    Quests,
     Craft,
     Robots,
     Trade(Who),

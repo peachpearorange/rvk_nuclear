@@ -380,17 +380,18 @@ pub fn menus(g: &mut Game) {
         *last = *mode;
         return;
     }
-    if keys.just_pressed(Key::KeyM) && matches!(*mode, Mode::Play | Mode::Items | Mode::Map | Mode::Perks) {
+    if keys.just_pressed(Key::KeyM) && matches!(*mode, Mode::Play | Mode::Items | Mode::Map | Mode::Perks | Mode::Quests) {
         *mode = if *mode == Mode::Map { Mode::Play } else { Mode::Map };
     }
-    if keys.just_pressed(Key::KeyP) && matches!(*mode, Mode::Play | Mode::Items | Mode::Map | Mode::Perks) {
+    if keys.just_pressed(Key::KeyP) && matches!(*mode, Mode::Play | Mode::Items | Mode::Map | Mode::Perks | Mode::Quests) {
         *mode = if *mode == Mode::Perks { Mode::Play } else { Mode::Perks };
     }
     if keys.just_pressed(Key::KeyQ) {
         *mode = match *mode {
             Mode::Items => Mode::Map,
             Mode::Map => Mode::Perks,
-            Mode::Perks => Mode::Items,
+            Mode::Perks => Mode::Quests,
+            Mode::Quests => Mode::Items,
             m => m,
         };
     }
@@ -631,7 +632,7 @@ pub fn draw(g: &mut Game, atlas: &mut Atlas, w: u32, h: u32, fov: f32) -> Vec<Ui
             hud(g, &mut u);
             choice(g, &mut u, id);
         }
-        Mode::Items | Mode::Map | Mode::Perks => {}
+        Mode::Items | Mode::Map | Mode::Perks | Mode::Quests => {}
         Mode::Intro => {
             let (dark, words) = crate::intro::curtain(g.film.t);
             let (w, h) = (u.w, u.h);
@@ -893,13 +894,11 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
     }
     let (x, w) = (x + 26.0, w - 52.0);
     let title = match mode {
-        Mode::Items => format!("[HLUTIR]  KORT  HÆFILEIKAR   ÞYNGD {:.0}/{:.0}   LÍF {:.0}/{:.0}   RAD {:.0}", pl.load(), pl.carry(), pl.hp, pl.max_hp(), pl.rads) + &if pl.armour() > 0.0 { format!("   VÖRN {:.0}%", pl.armour() * 100.0) } else { String::new() },
-        Mode::Map if crate::stories::drift(g).length() > 5.0 => " HLUTIR  [KORT]  HÆFILEIKAR   GULT: þú   SEGULTRUFLUN".into(),
-        Mode::Map => " HLUTIR  [KORT]  HÆFILEIKAR   GULT: þú   RAUTT: markmið".into(),
-        Mode::Perks => {
-            let (n, into, long) = perks::level(pl.xp);
-            format!(" HLUTIR   KORT  [HÆFILEIKAR]   STIG {n}   REYNSLA {into}/{long}   ÓNOTAÐ {}", pl.points())
-        }
+        Mode::Items => "[HLUTIR]  KORT   HÆFILEIKAR   VERKEFNI".into(),
+        Mode::Map if crate::stories::drift(g).length() > 5.0 => " HLUTIR  [KORT]  HÆFILEIKAR  VERKEFNI   GULT: þú   SEGULTRUFLUN".into(),
+        Mode::Map => " HLUTIR  [KORT]  HÆFILEIKAR  VERKEFNI   GULT: þú   RAUTT: markmið".into(),
+        Mode::Perks => " HLUTIR   KORT  [HÆFILEIKAR]  VERKEFNI".into(),
+        Mode::Quests => " HLUTIR   KORT   HÆFILEIKAR  [VERKEFNI]".into(),
         Mode::Craft => "VINNUBEKKUR".into(),
         Mode::Robots => "VÉLMENNABEKKUR".into(),
         Mode::Trade(w) => format!("{}   ÞÚ: {} kr.   {}: {} kr.   ÞYNGD {:.0}/{:.0}", tabs(&["KAUPA", "SELJA"], g.sell as usize), pl.bag.count(Item::Krona), w.name().split([' ', ',']).next().unwrap().to_uppercase(), counter(mode, &g.boxes).count(Item::Krona), pl.load(), pl.carry()),
@@ -912,7 +911,8 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
     u.text(x, y + 14.0, 26.0, 0.0, &title);
     let help = match mode {
         Mode::Items => "W/S eða hjól: velja   A/D: flokkur   E: nota   X: henda   Q: kort   TAB: loka",
-        Mode::Perks => "W/S eða hjól: velja   A/D: flokkur   E: læra   Q: hlutir   TAB: loka",
+        Mode::Perks => "W/S eða hjól: velja   A/D: flokkur   E: læra   Q: verkefni   TAB: loka",
+        Mode::Quests => "Q: hlutir   TAB: loka",
         Mode::Map => "Draga eða WASD: færa   Hjól: stækka   BIL: finna mig   Q: hæfileikar   TAB: loka",
         Mode::Craft => "W/S eða hjól: velja   E: búa til   TAB: loka",
         Mode::Robots => "W/S eða hjól: velja   A/D: skipta um hlut   E: smíða   TAB: loka",
@@ -963,7 +963,7 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
         let n = ((side - 14.0) / u.cell(size)) as usize;
         u.text(sx, top + 58.0, size, 0.0, &wrap(&t, n));
     }
-    let show = ((h - head - foot - 30.0) / (size * 1.2)) as usize - if matches!(mode, Mode::Items | Mode::Perks) { 2 } else { 0 };
+    let show = ((h - head - foot - 30.0) / (size * 1.2)) as usize - if matches!(mode, Mode::Items | Mode::Perks) { 3 } else { 0 };
     let n = ((w - if mode == Mode::Items { side } else { 0.0 }) / u.cell(size)) as usize;
     let tab = match mode {
         Mode::Perks => g.branch,
@@ -975,14 +975,22 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
     let list = list.iter().enumerate().skip(from).take(show).map(|(i, r)| format!("{} {r}", if i == g.cur { ">" } else { " " })).collect::<Vec<_>>().join("\n");
     let body = match mode {
         Mode::Items => {
-            format!("{}\n\n{}", tabs(&SECTIONS, g.tab), if list.is_empty() { "  Ekkert." } else { &list })
+            let mut stats = format!("ÞYNGD {:.0}/{:.0}  LÍF {:.0}/{:.0}  RAD {:.0}", pl.load(), pl.carry(), pl.hp, pl.max_hp(), pl.rads);
+            if pl.armour() > 0.0 {
+                stats += &format!("  VÖRN {:.0} %", pl.armour() * 100.0);
+            }
+            format!("{}\n {stats}\n\n{}", tabs(&SECTIONS, g.tab), if list.is_empty() { "  Ekkert." } else { &list })
         }
-        Mode::Perks => format!("{}\n\n{list}", tabs(&BRANCHES.map(|b| b.0), g.branch)),
+        Mode::Perks => {
+            let (n, into, long) = perks::level(pl.xp);
+            format!("{}\n STIG {n}  REYNSLA {into}/{long}  ÓNOTAÐ {}\n\n{list}", tabs(&BRANCHES.map(|b| b.0), g.branch), pl.points())
+        }
         Mode::Robots => {
             let s = pl.plan.stats();
             let info = if g.cur < 4 { pl.plan.parts()[g.cur].info } else { "" };
             format!("{list}\n\n  LÍF {:.0}   SKAÐI {:.0}   HRAÐI {} m/s   SJÓN {:.0} m\n\n  {info}", s.hp, s.damage * crate::friends::FORCE, format!("{:.1}", s.speed).replace('.', ","), s.sight)
         }
+        Mode::Quests => crate::quest::journal(g.quest, g.machine, &pl.marks, &pl.bag),
         Mode::Note(n) => NOTES[n].body.into(),
         Mode::Computer(n, d) => PAGES[n].body.to_string() + &d.map_or(String::new(), |d| format!("\n\n> DISKLINGUR Í DRIFINU: {}", DISKS[d.0].title)),
         Mode::Disk(n) => DISKS[n].body.into(),

@@ -23,6 +23,7 @@ mod models;
 mod music;
 mod notes;
 mod npc;
+mod paths;
 mod perks;
 mod player;
 mod quest;
@@ -88,6 +89,8 @@ pub struct Game {
     pub looting: Option<u64>,
     /// The body you chose to loot rather than eat, and those you have eaten of.
     pub search: Option<u64>,
+    /// A way being looked for, for one creature at a time.
+    pub route: Option<paths::Search>,
     pub eaten: std::collections::HashSet<u64>,
     /// Selling, not buying.
     pub sell: bool,
@@ -144,7 +147,7 @@ impl Game {
         let save = save::last();
         Game {
             input: default(), city, blast, cover, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), machine: default(), rig: default(), film: default(), boxes: default(), found: default(),
-            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, looting: None, search: None, eaten: default(), sell: false, tab: 0, branch: 0, hold: 0.0, target: default(), map: default(), holo: default(), pad: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
+            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, looting: None, search: None, route: None, eaten: default(), sell: false, tab: 0, branch: 0, hold: 0.0, target: default(), map: default(), holo: default(), pad: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
             lamp_on: false, placed: false, ready: false, busy: false, tick: 0.0, t: 0.0, dt: 0.0,
         }
     }

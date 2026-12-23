@@ -114,6 +114,8 @@ pub struct Plan<'a> {
     pub y0: f32,
     pub full: f32,
     edges: Vec<Edge>,
+    /// The middle of each door and the way out, known before the stairs are placed.
+    ways: Vec<(Vec2, Vec2)>,
     /// First cell and size of the grid the next two are on.
     grid: [i32; 4],
     /// Which slabs stay up, level after level from the first floor to the roof. Empty when nothing has fallen.
@@ -185,6 +187,7 @@ impl<'a> Plan<'a> {
             y0: b.base + 0.12,
             full: b.levels as f32 * STOREY,
             edges: vec![],
+            ways: vec![],
             grid: [0; 4],
             floors: vec![],
             shed: vec![],
@@ -236,6 +239,7 @@ impl<'a> Plan<'a> {
         for (k, e) in plan.edges.iter_mut().enumerate() {
             (e.ina, e.inb) = (corner(outs[(k + n - 1) % n], e.out), corner(e.out, outs[(k + 1) % n]));
         }
+        plan.ways = plan.fronts(city);
         plan.settle();
         plan
     }
@@ -642,20 +646,36 @@ impl<'a> Plan<'a> {
     pub fn whole(&self, i: i32, j: i32) -> bool {
         self.corners(i, j).iter().all(|c| inside(&self.b.poly, *c))
     }
+    /// Would stairs here be in the way of someone coming in through a door?
+    fn bars(&self, i: i32, j: i32) -> bool {
+        let half = Vec2::new(CELL, CELL / 2.0);
+        let mid = self.corners(i, j)[0] + self.u * half.x + self.w * half.y;
+        self.ways.iter().any(|(m, out)| {
+            (1..=6).any(|k| {
+                let d = *m - *out * k as f32 * 0.3 - mid;
+                let d = Vec2::new(d.dot(self.u), d.dot(self.w)).abs() - half;
+                d.max(Vec2::ZERO).length() < 0.65
+            })
+        })
+    }
     /// The first of the two cells the stairs take up.
     pub fn stairs(&self) -> Option<(i32, i32)> {
         if self.b.levels < 2 {
             return None;
         }
         let (i0, i1, j0, j1) = self.range(CELL);
+        let mut second = None;
         for j in j0..j1 {
             for i in i0..i1 {
                 if (0..4).all(|k| self.whole(i + k, j)) && ((0..4).all(|k| self.whole(i + k, j + 1)) || (0..4).all(|k| self.whole(i + k, j - 1))) {
-                    return Some((i + 1, j));
+                    if !self.bars(i + 1, j) {
+                        return Some((i + 1, j));
+                    }
+                    second = second.or(Some((i + 1, j)));
                 }
             }
         }
-        None
+        second
     }
     /// Is there a floor here at this level? (level 0 = ground, `levels` = roof)
     pub fn has(&self, s: i32, i: i32, j: i32) -> bool {
@@ -782,10 +802,21 @@ impl<'a> Plan<'a> {
         let is_stair = |i: i32, j: i32| stairs.is_some_and(|(a, b)| j == b && (i == a || i == a + 1));
         let has = |s: i32, i: i32, j: i32| self.has(s, i, j);
 
+        // What was here before, each sign on the nearest panel that faces the open and has none.
+        let mut signs: std::collections::HashMap<(usize, usize), &str> = default();
+        for (name, x, y) in &self.b.signs {
+            let p = v(&[*x, *y]);
+            let free = self.edges.iter().enumerate().flat_map(|(k, e)| (0..e.n).map(move |i| (k, i, e.at(i), e.at(i + 1), e.out))).filter(|(k, i, a, b, out)| {
+                a.distance(*b) > 2.0 && !signs.contains_key(&(*k, *i)) && city.building_at(a.lerp(*b, 0.5) + *out * 2.5).is_none()
+            });
+            if let Some(s) = free.min_by(|a, b| a.2.lerp(a.3, 0.5).distance(p).total_cmp(&b.2.lerp(b.3, 0.5).distance(p))) {
+                signs.insert((s.0, s.1), name);
+            }
+        }
+
         // ---- walls
         for (ei, e) in self.edges.iter().enumerate() {
             let inn = -e.out * THICK;
-            let mut named = false;
             for i in 0..e.n {
                 let (a, b) = (e.at(i), e.at(i + 1));
                 let (ia, ib) = (if i == 0 { e.ina } else { inn }, if i + 1 == e.n { e.inb } else { inn });
@@ -844,6 +875,10 @@ impl<'a> Plan<'a> {
                         let hole = (ww > 0.0).then_some([0.5 - ww / w / 2.0, 0.5 + ww / w / 2.0, sill, head]);
                         self.torn(out, skin, [a, b], [ia, ib], s, &crest, hole, [tint, inner, grey]);
                     }
+                    if let Some(name) = signs.get(&(ei, i)).filter(|_| s == 0 && !torn && !gone) {
+                        let mut q = Rng::new(self.seed * 83 + ei as u64 * 139 + i as u64 * 11);
+                        crate::streets::shop_front(out, &mut q, up(a, y0), up((b - a) / w, 0.0), up(e.out, 0.0), w, Some(name));
+                    }
                     if torn && ww > 0.0 {
                     } else if gone {
                         self.blown(out, skin, [a, b], [ia, ib], y, self.seed * 947 + ei as u64 * 131 + i as u64 * 17 + s as u64, [tint, inner, grey]);
@@ -888,11 +923,6 @@ impl<'a> Plan<'a> {
                         if front && h >= STOREY && w > 1.8 {
                             let mut q = Rng::new(self.seed * 83 + ei as u64 * 139 + i as u64 * 11);
                             let (o, u, n) = (up(a, y0 + y), up((b - a) / w, 0.0), up(e.out, 0.0));
-                            if !named && w > 2.0 {
-                                let name = *q.pick(&crate::streets::SHOPS);
-                                crate::streets::shop_front(out, &mut q, o, u, n, w, Some(name));
-                                named = true;
-                            }
                             if !door && !gone && q.chance(0.6) {
                                 crate::streets::shop_front(out, &mut q, o, u, n, w, None);
                             }
@@ -1907,6 +1937,25 @@ mod tests {
         assert!(doors > 300 && stairs > 100);
         assert!(doors_ok * 100 >= doors * 95, "doors {doors_ok}/{doors}");
         assert!(stairs_ok * 100 >= stairs * 95, "stairs {stairs_ok}/{stairs}");
+    }
+
+    /// Nobody walks in and straight into the stairs, unless there is no other place for them.
+    #[test]
+    fn stairs_keep_clear_of_doors() {
+        let (city, blast, _) = crate::world::make();
+        let (mut all, mut before, mut now) = (0, 0, 0);
+        for i in 0..city.buildings.len() {
+            let mut p = Plan::new(&city, &blast, i);
+            let Some((a, b)) = p.stairs() else { continue };
+            all += 1;
+            now += p.bars(a, b) as i32;
+            let ways = std::mem::take(&mut p.ways);
+            let (a, b) = p.stairs().unwrap();
+            p.ways = ways;
+            before += p.bars(a, b) as i32;
+        }
+        println!("stairs in front of a door in {now} of {all} houses, {before} if they took the first place that fits");
+        assert!(now * 50 < all, "{now} of {all}");
     }
 
     /// Every room can be walked into from the front door.

@@ -43,7 +43,7 @@ pub struct Handheld {
 impl Handheld {
     /// Whatever you press, the console's own controls do too.
     pub fn step(&mut self, keys: &Input, mode: Mode, dt: f32) {
-        let open = matches!(mode, Mode::Items | Mode::Map | Mode::Perks);
+        let open = matches!(mode, Mode::Items | Mode::Map | Mode::Perks | Mode::Quests);
         if open {
             self.page = mode;
         }

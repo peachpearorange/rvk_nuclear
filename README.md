@@ -22,7 +22,7 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 | G | throw a grenade |
 | C | sneak, and stand up again |
 | F | light |
-| Tab, M, P | items, map, perks (Q switches between them), on a console that runs on plutonium |
+| Tab, M, P | items, map, perks (Q switches between them and the quests), on a console that runs on plutonium |
 | In lists | W/S or wheel to select (hold to keep going), A/D for the sections of items and perks |
 | On the map | drag or WASD to move, wheel to zoom, Space to find yourself |
 | Esc | close a menu, release the mouse |
@@ -95,7 +95,7 @@ and the map is wrong near Tjörnin.
    building can be entered. What the blast left is then checked for support, storey by storey: slabs with no wall in reach, roofs
    without both their walls and walls with nothing to brace them come down too, and add to the rubble. Far ones are drawn simplified, and detail streams in around you.
    Some 290 of them have colours, windows, dormers and shop fronts noted by eye from Street View (`tools/looks.txt`, put into
-   the city by `tools/looks.py`); the rest get likely ones.
+   the city by `tools/looks.py`); the rest get likely ones. Shop signs say what OpenStreetMap has in each building (`tools/signs.py`).
 
 4. `src/details.rs` decides who has lived where since, and leaves about 9,000 small scenes behind: camps, toll barricades,
    gardens, graves, shrines, wrecks, settlements, raider forts. Some settlements and all forts are streets
@@ -103,7 +103,7 @@ and the map is wrong near Tjörnin.
    `src/settle.rs` builds the settlements in, on and against houses: ramps up to a flat roof or a broken floor, patched floors
    and roofs, shacks, trash walls where the house is open, planks to the next roof, and two-storey rows of shacks. `src/town.rs` builds Skrot, `src/cellars.rs` the robot makers' cellars, `src/timemachine.rs` the time machine, `src/stories.rs` the smaller stories tied to one place, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read, `src/computers.rs` what is on the computers and floppy disks.
 
-`src/robots.rs` has the robot parts and what they do, `src/friends.rs` how companions follow and fight.
+`src/robots.rs` has the robot parts and what they do, `src/friends.rs` how companions follow and fight, `src/paths.rs` how creatures find a way round things.
 
 ## How it is drawn
 
@@ -121,7 +121,7 @@ and the map is wrong near Tjörnin.
 
 `tools/fetch_assets.py` rebuilds the textures. None of the tools are needed to play.
 
-`cargo test` checks the blast curve, that doors and stairs are walkable, that every piece of slab in a ruin has a wall under it, that no hill comes up
+`cargo test` checks the blast curve, that doors and stairs are walkable, that stairs keep clear of doors, that every piece of slab in a ruin has a wall under it, that no hill comes up
 through a floor, that scenes are dense, clear of walls and cheap enough to draw, that nearly everyone in the settlements can be reached on foot, that computers and sleepers are where they should be, that the robot cellars can be walked down into, that companions keep up indoors, that the bus in the opening can be walked through, that what the smaller stories need can be walked to, and crafting, and that every model can be built. `src/testdrive.rs` plays the game
 from a script in `RVK_TEST`.
 

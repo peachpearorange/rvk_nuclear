@@ -292,4 +292,3 @@ pub fn shop_front(out: &mut Built, r: &mut Rng, o: Vec3, u: Vec3, n: Vec3, w: f3
     let l = o + n * deep + Vec3::Y * (lo - 0.01);
     out.g(Mat::Rust).bar(l + u * 0.15, l + u * (w - 0.15), 0.015, Vec3::splat(0.4));
 }
-pub const SHOPS: [&str; 12] = ["BAKARÍ", "APÓTEK", "BÓKABÚÐ", "FISKUR", "PYLSUR", "ULL", "KAFFI", "RAKARI", "PLÖTUR", "SKÓR", "BLÓM", "ÍS"];

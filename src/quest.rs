@@ -88,6 +88,34 @@ pub fn goals(q: Quest, m: Machine, marks: &Marks, bag: &Bag) -> Vec<(String, &'s
     to
 }
 
+/// The quest page: what you have been asked to do and how far along it is, then what is finished.
+pub fn journal(q: Quest, m: Machine, marks: &Marks, bag: &Bag) -> String {
+    let has = |i: Item| bag.count(i) > 0;
+    let mut all = vec![("Ljósið á hæðinni", q != Quest::FindHill, vec![("Finndu fólkið í Hallgrímskirkju".to_string(), false)])];
+    if q != Quest::FindHill {
+        all.push(("Heitt vatn", q == Quest::Done, vec![("Finndu dælustýringu í rústum Hörpu".into(), has(Item::PumpController)), ("Færðu Sigrúnu dælustýringuna".into(), false)]));
+    }
+    if m != Machine::Unmet {
+        let parts = PARTS.iter().map(|(i, at)| (format!("{}: {at}", i.def().name), has(*i)));
+        all.push(("Morguninn áður", m == Machine::Gone, parts.chain([("Færðu Ísleifi það sem vantaði".into(), false)]).collect()));
+    }
+    if marks.contains(&Mark::Record) {
+        let done = marks.contains(&Mark::Played) || marks.contains(&Mark::Dance);
+        all.push(("Fimmta platan", done, vec![("Finndu fimmtu plötuna í Safnahúsinu".into(), has(Item::Record)), ("Færðu Marteini fimmtu plötuna".into(), false)]));
+    }
+    let mut s = String::new();
+    for (name, _, steps) in all.iter().filter(|a| !a.1) {
+        s += &format!("{}\n", name.to_uppercase());
+        steps.iter().for_each(|(t, done)| s += &format!("  [{}] {t}\n", if *done { "x" } else { " " }));
+        s += "\n";
+    }
+    if all.iter().any(|a| a.1) {
+        s += "LOKIÐ\n";
+        all.iter().filter(|a| a.1).for_each(|a| s += &format!("  {}\n", a.0));
+    }
+    s
+}
+
 /// What people in the small settlements have to say: a greeting, a question to it, and the answer.
 const SETTLERS: [((&str, &str), &str); 13] = [
     (("Þú gekkst ekki í gegnum neitt á leiðinni upp. Gott. Hálft af þessu er bárujárn og hinn helmingurinn er bjartsýni.", "Hver smíðaði þetta?"), "Við öll. Þegar gólfið gaf sig lögðum við annað gólf ofan á gatið. Þegar þakið fór settum við bíldyr í staðinn. Húsið er orðið meira viðgerð en hús."),

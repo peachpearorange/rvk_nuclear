@@ -50,13 +50,14 @@ pub const ALL: [Sky; 6] = [Overcast, Clear, Fog, Rain, Snow, RadStorm];
 impl Sky {
     fn air(self) -> Air {
         let v = Vec3::new;
-        let a = Air { sun: v(6.5, 5.15, 3.05), light: 1.0, fog: v(0.243, 0.243, 0.162), thick: 0.0011, dark: srgb(0.36, 0.37, 0.33), pale: srgb(0.72, 0.7, 0.58), cover: 1.0, wind: v(1.5, 0.0, 0.6), ..default() };
+        // Colours after photos of Reykjavík: a covered sky is grey with a little blue and hardly casts a shadow.
+        let a = Air { sun: v(1.0, 1.0, 1.0), light: 2.0, fog: v(0.4, 0.425, 0.455), thick: 0.0011, dark: v(0.3, 0.33, 0.37), pale: v(0.76, 0.8, 0.85), cover: 1.0, wind: v(1.5, 0.0, 0.6), ..default() };
         match self {
             Overcast => a,
-            Clear => Air { sun: v(8.6, 7.1, 5.0), fog: v(0.29, 0.36, 0.4), thick: 0.0007, dark: srgb(0.55, 0.56, 0.54), pale: srgb(0.88, 0.86, 0.79), cover: 0.25, ..a },
-            Fog => Air { sun: v(1.1, 1.0, 0.8), light: 0.9, fog: v(0.27, 0.28, 0.25), thick: 0.016, dark: v(0.25, 0.26, 0.23), pale: v(0.29, 0.3, 0.27), wind: v(0.4, 0.0, 0.2), ..a },
-            Rain => Air { sun: v(0.8, 0.8, 0.75), light: 0.62, fog: v(0.13, 0.145, 0.14), thick: 0.0035, dark: srgb(0.24, 0.26, 0.27), pale: srgb(0.44, 0.47, 0.47), wind: v(3.0, 0.0, 1.0), rain: 1.0, wet: 1.0, ..a },
-            Snow => Air { sun: v(1.3, 1.3, 1.25), light: 0.9, fog: v(0.36, 0.39, 0.41), thick: 0.0065, dark: srgb(0.5, 0.53, 0.55), pale: srgb(0.68, 0.7, 0.72), wind: v(1.2, 0.0, 0.8), snow: 1.0, white: 1.0, ..a },
+            Clear => Air { sun: v(8.8, 8.0, 6.8), light: 0.9, fog: v(0.28, 0.41, 0.57), thick: 0.0007, dark: v(0.42, 0.46, 0.52), pale: v(0.95, 0.97, 1.0), cover: 0.25, ..a },
+            Fog => Air { sun: v(0.4, 0.4, 0.4), light: 1.3, fog: v(0.33, 0.35, 0.37), thick: 0.016, dark: v(0.31, 0.33, 0.35), pale: v(0.35, 0.37, 0.39), wind: v(0.4, 0.0, 0.2), ..a },
+            Rain => Air { sun: v(0.4, 0.4, 0.4), light: 0.9, fog: v(0.155, 0.17, 0.185), thick: 0.0035, dark: v(0.065, 0.073, 0.082), pale: v(0.2, 0.22, 0.24), wind: v(3.0, 0.0, 1.0), rain: 1.0, wet: 1.0, ..a },
+            Snow => Air { sun: v(0.6, 0.6, 0.6), light: 1.2, fog: v(0.36, 0.39, 0.41), thick: 0.0065, dark: srgb(0.5, 0.53, 0.55), pale: srgb(0.68, 0.7, 0.72), wind: v(1.2, 0.0, 0.8), snow: 1.0, white: 1.0, ..a },
             RadStorm => Air { sun: v(0.5, 0.75, 0.15), light: 0.6, fog: v(0.13, 0.175, 0.04), thick: 0.0055, dark: srgb(0.17, 0.21, 0.09), pale: srgb(0.45, 0.53, 0.2), wind: v(7.0, 0.0, -2.0), rain: 0.25, wet: 0.5, ..a },
         }
     }

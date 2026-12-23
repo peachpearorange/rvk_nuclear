@@ -133,7 +133,11 @@ impl Ui<'_> {
                 if l.w > 0.0 {
                     let s = Atlas::SIZE as f32;
                     let (gx, gy) = ((pen * self.k).round() + l.off.x, ((y + n as f32 * size * 1.2) * self.k).round() + l.off.y);
-                    self.quad(gx, gy, l.w, l.h, [l.x / s, l.y / s, (l.x + l.w) / s, (l.y + l.h) / s], GREEN, 1);
+                    let uv = [l.x / s, l.y / s, (l.x + l.w) / s, (l.y + l.h) / s];
+                    // A shadow, or a white sky drowns it.
+                    let d = self.k.round().max(1.0);
+                    self.quad(gx + d, gy + d, l.w, l.h, uv, [0, 0, 0, 200], 1);
+                    self.quad(gx, gy, l.w, l.h, uv, GREEN, 1);
                 }
                 pen += cell;
             }

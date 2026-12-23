@@ -217,13 +217,23 @@ fn ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, f0: vec3<f32>) -> v
 fn reaches(pit: f32, nl: f32) -> f32 {
     return clamp(nl + 2.0 * pit * pit - 1.0, 0.0, 1.0);
 }
+/// Daylight that gets in: a white sky brightens the street, not the rooms.
+fn indoors() -> f32 {
+    let flash = F.air.flash * 1.6;
+    return min(F.air.light - flash, 1.0) + flash;
+}
+/// Colours are stronger in sunlight than under clouds.
+fn vivid(c: vec3<f32>, by: f32) -> vec3<f32> {
+    return max(mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, by), vec3(0.0));
+}
+fn outdoors() -> f32 { return mix(1.2, 0.9, F.air.cover); }
 /// `pit` is how deep this point lies in the surface: 1 on top, 0 at the bottom of a crack.
 fn light(world: vec3<f32>, flat_n: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, rough: f32, metal: f32, open: f32, pit: f32) -> vec3<f32> {
     let v = normalize(F.eye.xyz - world);
     let f0 = mix(vec3(0.03), albedo, metal);
     let base = albedo * (1.0 - metal) / 3.14159;
-    // Overcast sky above, brown bounce below.
-    let amb = mix(vec3(0.30, 0.29, 0.25), vec3(0.42, 0.50, 0.53), n.y * 0.5 + 0.5) * F.air.light * mix(0.2, 1.0, smoothstep(0.0, 0.6, open)) * pit;
+    // Sky above, blue or clouded, and what the ground throws back below.
+    let amb = mix(vec3(0.29, 0.285, 0.27), mix(vec3(0.33, 0.47, 0.66), vec3(0.46, 0.49, 0.52), F.air.cover), n.y * 0.5 + 0.5) * mix(0.2 * indoors(), F.air.light, smoothstep(0.0, 0.6, open)) * pit;
     let nv = max(dot(n, v), 0.0);
     let rim = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
     var c = amb * (albedo * (1.0 - metal) + rim * mix(1.0, 0.35, rough));
@@ -244,20 +254,20 @@ fn light(world: vec3<f32>, flat_n: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, r
             c += l.color.rgb * max(dot(n, dir), 0.0) * w * reaches(pit, max(dot(n, dir), 0.0)) * (base + ggx(n, v, dir, max(rough, 0.2), f0));
         }
     }
-    return c;
+    return vivid(c, mix(0.88, outdoors(), smoothstep(0.0, 0.6, open)));
 }
-// Fog, the washed-out green-brown grade, and a soft shoulder.
+// Fog and a soft shoulder.
 fn finish(c0: vec3<f32>, world: vec3<f32>) -> vec4<f32> {
     let d = distance(world, F.eye.xyz) * F.air.thick;
     // In dry weather it only thickens so far, and lies low: mountains across the bay rise out of it.
     let dry = 1.0 - smoothstep(0.0012, 0.0035, F.air.thick);
     let least = 0.62 * dry * exp(-d * (0.02 + 0.05 * exp(-max(world.y, 0.0) / 250.0)));
-    return grade(mix(F.air.fog, c0, mix(exp(-d * d), 1.0, least)));
+    // Far land stands darker and bluer than the sky behind it.
+    let haze = F.air.fog * mix(vec3(1.0), vec3(0.42, 0.53, 0.68), dry * smoothstep(1500.0, 7000.0, distance(world, F.eye.xyz)));
+    return grade(mix(haze, c0, mix(exp(-d * d), 1.0, least)));
 }
 fn grade(c0: vec3<f32>) -> vec4<f32> {
-    var c = c0 * vec3(1.02, 1.0, 0.96);
-    c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 0.88);
-    c = c * (1.0 + c * 0.12) / (c + 0.72);
+    let c = c0 * (1.0 + c0 * 0.12) / (c0 + 0.72);
     return vec4(pow(clamp(c, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2)), 1.0);
 }
 
@@ -426,14 +436,14 @@ fn crease(p: vec3<f32>) -> f32 {
     let c = mix(cs.rgb, vec3(dot(cs.rgb, grey)), 0.6);
     // Volcanic soil: greyer and darker than the source photo.
     let gs = textureSample(cols, tile, p / 4.0, 9);
-    let g = mix(gs.rgb, vec3(dot(gs.rgb, grey)), 0.8) * 0.8;
+    let g = mix(gs.rgb, vec3(dot(gs.rgb, grey)), 0.92) * 0.8;
     let g2 = textureSample(cols, tile, p / 23.0, 9).rgb;
     let b = textureSample(cols, tile, p / 3.5, 6);
     let large = dot(g2, grey);           // breaks up tiling
     let fine = dot(g, grey);
     // Dead yellow grass in what used to be parks, grey stone elsewhere, and moss on both.
     let moss = smoothstep(0.42, 0.62, blobs(p / 4.3) * 0.6 + blobs(p / 1.3) * 0.25 + (large - 0.35) * 0.8);
-    var col = mix(g * 0.85, g * vec3(0.92, 0.88, 0.62) + vec3(0.015, 0.013, 0.0), m.b * 0.8);
+    var col = mix(g * 0.85, g * vec3(0.92, 0.91, 0.7) + vec3(0.01, 0.01, 0.0), m.b * 0.8);
     col = mix(col, g * vec3(0.86, 0.95, 0.4), moss * 0.85);
     // Pavement and asphalt, with soil creeping over the edges and through the cracks.
     let creep = smoothstep(0.25, 0.75, m.g + (fine - 0.35) * 0.9 + (large - 0.35) * 0.8);
@@ -514,9 +524,9 @@ struct SkyOut { @builtin(position) clip: vec4<f32>, @location(0) far: vec4<f32> 
         n += blobs(p * o + o * 17.0) * 0.5 / o;
     }
     let sun = max(dot(d, SUN), 0.0);
-    let blue = mix(vec3(0.27, 0.37, 0.45), vec3(0.045, 0.14, 0.33), sqrt(max(d.y, 0.0))) + F.air.sun * (pow(sun, 900.0) * 3.0 + pow(sun, 12.0) * 0.04);
+    let blue = mix(vec3(0.26, 0.43, 0.66), vec3(0.03, 0.12, 0.37), sqrt(max(d.y, 0.0))) + F.air.sun * (pow(sun, 900.0) * 3.0 + pow(sun, 12.0) * 0.04);
     let cloud = mix(F.air.dark, F.air.pale, clamp((n - 0.32) * 2.6, 0.0, 1.0));
-    let c = mix(blue, cloud, smoothstep(0.62, 0.9, n + F.air.cover * 0.9));
+    let c = vivid(mix(blue, cloud, smoothstep(0.62, 0.9, n + F.air.cover * 0.9)), outdoors());
     return grade(mix(F.air.fog, c, clamp(d.y * 4.5 - 0.1, 0.0, 1.0)) + F.air.flash * F.air.pale);
 }
 
@@ -551,7 +561,7 @@ fn facing(at: vec3<f32>, n: vec3<f32>, size: f32, uv: vec2<f32>) -> vec3<f32> {
     if o.kind == 3u { o.clip.z *= 1.004; }
     o.col = col;
     // Lit ones take the light of the place.
-    if o.kind == 0u || o.kind == 4u { o.col = vec4(grade(col.rgb * F.air.light * (0.12 + 1.1 * open_sky(pos, vec3(0.0)))).rgb, col.a); }
+    if o.kind == 0u || o.kind == 4u { o.col = vec4(grade(col.rgb * indoors() * (0.12 + 1.1 * open_sky(pos, vec3(0.0)))).rgb, col.a); }
     o.seed = axis.xy * 9.0 + pos.xz * f32(o.kind == 3u);
     return o;
 }

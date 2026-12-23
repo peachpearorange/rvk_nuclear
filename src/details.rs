@@ -1275,7 +1275,7 @@ pub fn clutter(c: IVec2, city: &City, blast: &Blast, cover: &Cover, out: &mut Bu
                 // The largest lie at the top.
                 let h = Vec3::new(r.range(0.6, 0.95), r.range(0.42, 0.7), r.range(0.5, 0.8)) * (0.75 + 0.1 * y.clamp(0.0, 3.0));
                 let c = up(p, y.max(-0.4) + 0.25);
-                let col = *r.pick(&[Vec3::new(0.105, 0.108, 0.115), Vec3::new(0.105, 0.108, 0.115), Vec3::new(0.125, 0.115, 0.115), Vec3::new(0.075, 0.077, 0.082), Vec3::new(0.12, 0.095, 0.085)]);
+                let col = *r.pick(&[Vec3::new(0.105, 0.108, 0.115), Vec3::new(0.105, 0.108, 0.115), Vec3::new(0.122, 0.119, 0.12), Vec3::new(0.075, 0.077, 0.082), Vec3::new(0.115, 0.108, 0.104)]);
                 rock(out.g(Mat::Concrete), &mut r, c, h, col);
                 out.shapes.push(Shape::Box { at: p, half: h.xz() * 0.75, rot: Vec2::X, y0: c.y - 2.0, y1: c.y + h.y * 0.85 });
             }

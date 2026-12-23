@@ -87,8 +87,11 @@ and the map is wrong near Tjörnin.
 ## How the city is made
 
 1. `tools/fetch_osm.py` and `tools/bake_city.py` turn OpenStreetMap footprints, roads, lakes and trees plus the
-   ArcticDEM 2 m elevation model into `assets/city/` (2.6 × 2.8 km, 5271 buildings). About a fifth of the buildings have a
-   tagged height. A few large ones are measured from the elevation model. The rest copy similar buildings nearby.
+   ArcticDEM 2 m elevation model into `assets/city/` (3.6 × 3.5 km, 7,180 buildings: from Grandi and the airport to Kringlan and Öskjuhlíð). About a fifth of the buildings have a
+   tagged height. The map was first 2.6 × 2.8 km. The strips east and south of that come after it in every list, and
+   everything left to chance is decided for the old part first (`Phase` in `src/city.rs`), so old saved games still fit. In order:
+   `fetch_osm.py A`, `fetch_osm.py B beyond`, `bake_city.py A fetch`, `looks.py`, `bake_city.py AB fetch beyond` (AB has the
+   files of both), `looks.py beyond`, `signs.py AB`. A few large ones are measured from the elevation model. The rest copy similar buildings nearby.
 2. `src/blast.rs` runs when the game starts: overpressure from a surface burst, reduced where hills or buildings are in the way,
    compared with the strength of each building's material; then fires that spread downwind, a crater and a fallout plume.
 3. `src/buildings.rs` turns each building and its damage into walls, floors, stairs, rubble, furniture and loot. Every
@@ -96,12 +99,12 @@ and the map is wrong near Tjörnin.
    without both their walls and walls with nothing to brace them come down too, and add to the rubble. Far ones are drawn simplified, and detail streams in around you.
    Some 290 of them have colours, windows, dormers and shop fronts noted by eye from Street View (`tools/looks.txt`, put into
    the city by `tools/looks.py`); the rest get likely ones. Shop signs say what OpenStreetMap has in each building (`tools/signs.py`).
-   Statues, busts, memorial stones, benches, hedges and flagpoles stand where OpenStreetMap has them (`src/statues.rs`). The best known
+   Statues, busts, memorial stones, benches, hedges, garden walls, fences and flagpoles stand where OpenStreetMap has them (`src/statues.rs`). The best known
    are modelled one by one; the others get a stand-in of the right sort. What a building has besides
    walls and a roof, like the round hall of Alþingishúsið or the spire of Fríkirkjan, is written down in `assets/city/parts.txt`,
    after photos from the same spot that `tools/photos.py` finds on Mapillary.
 
-4. `src/details.rs` decides who has lived where since, and leaves about 9,000 small scenes behind: camps, toll barricades,
+4. `src/details.rs` decides who has lived where since, and leaves about 16,000 small scenes behind: camps, toll barricades,
    gardens, graves, shrines, wrecks, settlements, raider forts. Some settlements and all forts are streets
    shut at both ends with trash walls between houses that still stand, and barricades reach from house to house.
    `src/settle.rs` builds the settlements in, on and against houses: ramps up to a flat roof or a broken floor, patched floors
@@ -114,8 +117,8 @@ and the map is wrong near Tjörnin.
 
 - `src/distance.rs`: what makes the city look full from afar. The mountains and islands around it (`tools/bake_land.py` turns
   a public elevation model into `assets/city/land.bin`), the real houses of the suburbs east and south of the map
-  (`tools/bake_suburbs.py`, `suburbs.bin`; only a backdrop), some 20,000 trees that have grown since (birch, willow, poplar, rowan, and spruce away from the bomb) and lupin on the gravel, parked cars, and shadows
-  beyond the shadow maps, worked out once at the start as the sun never moves.
+  (`tools/bake_suburbs.py`, `suburbs.bin`; only a backdrop), some 40,000 trees that have grown since (birch, willow, poplar, rowan, and spruce away from the bomb) and lupin on the gravel, parked cars, and shadows
+  beyond the shadow maps. Past 450 m cars and trees are only a few triangles each. The shadows are worked out once at the start as the sun never moves.
 - `src/gfx.rs` and `src/shaders/`: the renderer. Three shadow maps, fog, a few point lights, one vertex format. `src/relief.rs` works out from each texture where its hollows are, for small shadows in the surface; `crevice.wgsl` darkens corners and creases at half resolution.
 - `src/creatures.rs`: people and creatures. Bodies are blobs of clay melted together and meshed (`src/sculpt.rs`), then moved by
   two-bone limbs and stepping cycles written in code.

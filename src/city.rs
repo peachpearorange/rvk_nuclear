@@ -1,5 +1,6 @@
 //! The baked map of central Reykjavik (see tools/bake_city.py) and small shared maths helpers.
 //! World axes: +x east, +y up, +z SOUTH. 2D positions are Vec2(x, z).
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use crate::prelude::*;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -104,9 +105,57 @@ pub struct Lake {
     pub ring: Vec<Vec2Json>,
 }
 
+/// A garden wall or a fence.
+#[derive(Deserialize)]
+pub struct Wall {
+    pub kind: String,
+    pub pts: Vec<Vec2Json>,
+}
+#[derive(Deserialize)]
+struct Core {
+    buildings: usize,
+    roads: usize,
+}
+#[derive(Clone, Copy, Default)]
+pub struct Area {
+    pub lo: Vec2,
+    pub hi: Vec2,
+}
+impl Area {
+    pub fn size(&self) -> Vec2 {
+        self.hi - self.lo
+    }
+    /// In it, and this far from its edge.
+    pub fn holds(&self, p: Vec2, by: f32) -> bool {
+        p.cmpgt(self.lo + by).all() && p.cmplt(self.hi - by).all()
+    }
+}
+/// The map was made in two goes. Whatever is left to chance is decided for the first map first, just as before
+/// there was more, so nothing in it moves and saved games stay true.
+pub struct Phase {
+    pub first: bool,
+    pub areas: Vec<Area>,
+    pub buildings: std::ops::Range<usize>,
+    pub roads: std::ops::Range<usize>,
+}
+impl Phase {
+    pub fn holds(&self, p: Vec2, by: f32) -> bool {
+        self.areas.iter().any(|a| a.holds(p, by))
+    }
+    /// The first phase has all that lies in the old map, the second one the rest.
+    pub fn owns(&self, p: Vec2) -> bool {
+        OLD.holds(p, 0.0) == self.first
+    }
+}
+pub const OLD: Area = Area { lo: Vec2::new(-1300.0, -1380.0), hi: Vec2::new(1300.0, 1380.0) };
+
 #[derive(Deserialize)]
 pub struct City {
-    pub half: [f32; 2],
+    /// North-west and south-east corner of the map.
+    lo: [f32; 2],
+    hi: [f32; 2],
+    /// What the first map had, before the strips east and south of it.
+    core: Core,
     pub step: f32,
     pub buildings: Vec<Building>,
     pub roads: Vec<Road>,
@@ -122,6 +171,7 @@ pub struct City {
     pub places: HashMap<String, Vec2Json>,
     pub things: Vec<Thing>,
     pub hedges: Vec<Vec<Vec2Json>>,
+    pub walls: Vec<Wall>,
     #[serde(skip)]
     pub nx: usize,
     #[serde(skip)]
@@ -131,6 +181,9 @@ pub struct City {
     pub height: Vec<f32>,
     #[serde(skip)]
     pub grid: BuildingGrid,
+    /// Only the old map is there yet, see `Phase`.
+    #[serde(skip)]
+    early: AtomicBool,
     #[serde(skip)]
     pub cellars: Vec<crate::cellars::Cellar>,
     #[serde(skip)]
@@ -143,6 +196,19 @@ pub fn v(p: &Vec2Json) -> Vec2 {
 }
 
 impl City {
+    pub fn lo(&self) -> Vec2 {
+        self.lo.into()
+    }
+    pub fn all(&self) -> Area {
+        Area { lo: self.lo.into(), hi: self.hi.into() }
+    }
+    pub fn phases(&self) -> [Phase; 2] {
+        let (Area { lo, hi }, b, r) = (self.all(), self.core.buildings, self.core.roads);
+        [
+            Phase { first: true, areas: vec![OLD], buildings: 0..b, roads: 0..r },
+            Phase { first: false, areas: vec![Area { lo: Vec2::new(OLD.hi.x, lo.y), hi }, Area { lo: Vec2::new(lo.x, OLD.hi.y), hi: Vec2::new(OLD.hi.x, hi.y) }], buildings: b..self.buildings.len(), roads: r..self.roads.len() },
+        ]
+    }
     pub fn load() -> City {
         let mut c: City = serde_json::from_str(include_str!("../assets/city/city.json")).expect("city.json");
         for b in &mut c.buildings {
@@ -150,8 +216,8 @@ impl City {
             b.area = area(&b.poly);
             b.centre = b.poly.iter().sum::<Vec2>() / b.poly.len() as f32;
         }
-        c.nx = (2.0 * c.half[0] / c.step) as usize + 1;
-        c.nz = (2.0 * c.half[1] / c.step) as usize + 1;
+        let size = c.all().size() / c.step;
+        (c.nx, c.nz) = (size.x as usize + 1, size.y as usize + 1);
         let raw = include_bytes!("../assets/city/terrain.bin");
         c.height = vec![0.0; c.nx * c.nz];
         for (i, h) in raw.chunks_exact(2).enumerate() {
@@ -164,9 +230,9 @@ impl City {
     /// The survey guessed water levels, some of them above the banks. Lower every lake until the ground
     /// holds it on all sides, and note the squares it covers: any with a corner in the lake.
     fn settle_lakes(&mut self) {
-        let (nx, nz, half) = (self.nx, self.nz, Vec2::from(self.half));
+        let (nx, nz, lo) = (self.nx, self.nz, self.lo());
         let rings: Vec<Vec<Vec2>> = self.lakes.iter().map(|l| l.ring.iter().map(v).collect()).collect();
-        let bed: Vec<Option<usize>> = (0..nx * nz).map(|i| Vec2::new((i % nx) as f32, (i / nx) as f32) * self.step - half).map(|p| rings.iter().position(|r| inside(r, p))).collect();
+        let bed: Vec<Option<usize>> = (0..nx * nz).map(|i| Vec2::new((i % nx) as f32, (i / nx) as f32) * self.step + lo).map(|p| rings.iter().position(|r| inside(r, p))).collect();
         self.wet = vec![0; nx * nz];
         self.wet_grid = (nx, self.step);
         let old: Vec<f32> = self.lakes.iter().map(|l| l.level).collect();
@@ -195,15 +261,14 @@ impl City {
     /// The lake whose sheet of water lies here, though it may be under the bank.
     pub fn lake(&self, p: Vec2) -> Option<&Lake> {
         let (nx, step) = self.wet_grid;
-        let c = ((p + Vec2::from(self.half)) / step).floor().max(Vec2::ZERO).as_usizevec2();
+        let c = ((p - self.lo()) / step).floor().max(Vec2::ZERO).as_usizevec2();
         let k = *self.wet.get(c.y * nx + c.x.min(nx - 1))?;
         self.lakes.get((k as usize).checked_sub(1)?)
     }
     /// The survey is a 5 m grid. Double it, for craters and the like.
     pub fn refine(&mut self) {
         let (nx, nz, step) = (self.nx * 2 - 1, self.nz * 2 - 1, self.step / 2.0);
-        let half = Vec2::from(self.half);
-        let h = (0..nx * nz).map(|k| self.ground(Vec2::new((k % nx) as f32, (k / nx) as f32) * step - half)).collect();
+        let h = (0..nx * nz).map(|k| self.ground(Vec2::new((k % nx) as f32, (k / nx) as f32) * step + self.lo())).collect();
         (self.nx, self.nz, self.step, self.height) = (nx, nz, step, h);
     }
     pub fn place(&self, name: &str) -> Vec2 {
@@ -214,8 +279,9 @@ impl City {
         if let Some(c) = self.cellars.iter().find(|c| c.room[0].distance_squared(p) < 200.0 && inside(&c.room, p)) {
             return c.y - 0.1;
         }
-        let fx = ((p.x + self.half[0]) / self.step).clamp(0.0, self.nx as f32 - 1.001);
-        let fz = ((p.y + self.half[1]) / self.step).clamp(0.0, self.nz as f32 - 1.001);
+        let p = if self.early.load(Relaxed) { p.clamp(OLD.lo, OLD.hi - 0.005) } else { p };
+        let fx = ((p.x - self.lo[0]) / self.step).clamp(0.0, self.nx as f32 - 1.001);
+        let fz = ((p.y - self.lo[1]) / self.step).clamp(0.0, self.nz as f32 - 1.001);
         let (i, j) = (fx as usize, fz as usize);
         let (u, w) = (fx - i as f32, fz - j as f32);
         let h = |a: usize, b: usize| self.height[(j + b) * self.nx + i + a];
@@ -308,6 +374,10 @@ pub fn noise(p: Vec2, seed: u64) -> f32 {
 /// Buildings bucketed for "what is here?" lookups.
 pub type BuildingGrid = HashMap<IVec2, Vec<usize>>;
 impl City {
+    /// While a part of the map is laid out, only what belongs to it and the parts before it is there.
+    pub fn see(&self, ph: &Phase) {
+        self.early.store(ph.first, Relaxed);
+    }
     pub fn index_buildings(&mut self) {
         for i in 0..self.buildings.len() {
             // Refit to the final terrain, so floors sit clear of the ground mesh.
@@ -347,13 +417,13 @@ impl City {
     }
     /// Keep the ground under a building below `top`, or hills come up through the floor.
     fn dig(&mut self, i: usize, top: f32) {
-        let (half, step) = (Vec2::from(self.half), self.step);
+        let (from, step) = (self.lo(), self.step);
         let poly = &self.buildings[i].poly;
         let (min, max) = poly.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
-        let (lo, hi) = (((min + half) / step).max(Vec2::ZERO).as_uvec2(), ((max + half) / step).max(Vec2::ZERO).as_uvec2());
+        let (lo, hi) = (((min - from) / step).max(Vec2::ZERO).as_uvec2(), ((max - from) / step).max(Vec2::ZERO).as_uvec2());
         for z in lo.y as usize..=(hi.y as usize).min(self.nz - 1) {
             for x in lo.x as usize..=(hi.x as usize).min(self.nx - 1) {
-                if inside(poly, Vec2::new(x as f32, z as f32) * step - half) {
+                if inside(poly, Vec2::new(x as f32, z as f32) * step + from) {
                     let h = &mut self.height[z * self.nx + x];
                     *h = h.min(top);
                 }
@@ -361,7 +431,7 @@ impl City {
         }
     }
     pub fn building_at(&self, p: Vec2) -> Option<usize> {
-        self.grid.get(&(p / 20.0).floor().as_ivec2())?.iter().copied().find(|&i| inside(&self.buildings[i].poly, p))
+        self.grid.get(&(p / 20.0).floor().as_ivec2())?.iter().copied().take_while(|&i| i < self.core.buildings || !self.early.load(Relaxed)).find(|&i| inside(&self.buildings[i].poly, p))
     }
 }
 
@@ -376,8 +446,8 @@ mod tests {
         for (a, b) in old.lakes.iter().zip(&city.lakes) {
             println!("level {:.2} -> {:.2}", a.level, b.level);
         }
-        let ((nx, st), half) = (city.wet_grid, Vec2::from(city.half));
-        let level = |i: i32, j: i32| city.lake(Vec2::new(i as f32 + 0.5, j as f32 + 0.5) * st - half).map(|l| l.level);
+        let ((nx, st), lo) = (city.wet_grid, city.lo());
+        let level = |i: i32, j: i32| city.lake(Vec2::new(i as f32 + 0.5, j as f32 + 0.5) * st + lo).map(|l| l.level);
         let mut edges = 0;
         for j in 1..(city.wet.len() / nx) as i32 - 1 {
             for i in 1..nx as i32 - 1 {
@@ -387,7 +457,7 @@ mod tests {
                         continue;
                     }
                     edges += 1;
-                    let at = |(x, z): (i32, i32)| Vec2::new((i + x) as f32, (j + z) as f32) * st - half;
+                    let at = |(x, z): (i32, i32)| Vec2::new((i + x) as f32, (j + z) as f32) * st + lo;
                     for t in 0..=8 {
                         let p = at(a).lerp(at(b), t as f32 / 8.0);
                         assert!(city.ground(p) > y, "water at {y} ends in the open at {p}, ground {}", city.ground(p));

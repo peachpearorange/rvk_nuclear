@@ -55,6 +55,8 @@ pub fn simulate(city: &mut City) -> Blast {
         grid.entry(cell(b.centre)).or_default().push(i);
     }
 
+    // What has been added to the map changes nothing in the old one.
+    let old = city.phases()[0].buildings.end;
     let mut damage = vec![Damage::default(); city.buildings.len()];
     for (i, b) in city.buildings.iter().enumerate() {
         let to = zero - b.centre;
@@ -63,7 +65,7 @@ pub fn simulate(city: &mut City) -> Blast {
         let mut blocked = 0.0;
         for k in 1..4 {
             let near = grid.get(&cell(b.centre + dir * 40.0 * k as f32));
-            blocked += near.map_or(0.0, |v| v.iter().map(|&j| city.buildings[j].area * city.buildings[j].levels as f32).sum::<f32>());
+            blocked += near.map_or(0.0, |v| v.iter().filter(|j| i >= old || **j < old).map(|&j| city.buildings[j].area * city.buildings[j].levels as f32).sum::<f32>());
         }
         let mut psi = overpressure(r) * (1.0 - (blocked / 12000.0).min(0.22));
         // ...and so does a hill that hides the fireball.
@@ -81,13 +83,13 @@ pub fn simulate(city: &mut City) -> Blast {
     }
 
     // Fire jumps between close neighbours, further with the wind behind it.
-    let mut rng = Rng::new(9);
+    let mut rngs = [Rng::new(9), Rng::new(10)];
     for _ in 0..5 {
         let burning: Vec<usize> = (0..damage.len()).filter(|&i| damage[i].burned).collect();
         for i in burning {
-            let c = city.buildings[i].centre;
+            let (c, rng) = (city.buildings[i].centre, &mut rngs[(i >= old) as usize]);
             for g in [IVec2::ZERO, IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y] {
-                for &j in grid.get(&(cell(c) + g)).into_iter().flatten() {
+                for &j in grid.get(&(cell(c) + g)).into_iter().flatten().filter(|j| (i < old) == (**j < old)) {
                     let d = city.buildings[j].centre - c;
                     let reach = 13.0 + 9.0 * d.normalize_or_zero().dot(WIND);
                     let fuel = if city.buildings[j].mat == "iron" { 0.16 } else { 0.05 };
@@ -121,7 +123,7 @@ pub fn simulate(city: &mut City) -> Blast {
     let depth = crater_r * 0.42;
     for j in 0..city.nz {
         for i in 0..city.nx {
-            let p = Vec2::new(i as f32 * city.step - city.half[0], j as f32 * city.step - city.half[1]);
+            let p = Vec2::new(i as f32, j as f32) * city.step + city.lo();
             let q = p.distance(zero) / crater_r * (0.92 + 0.16 * noise(p / 14.0, 3));
             let h = &mut city.height[j * city.nx + i];
             if q < 1.0 {

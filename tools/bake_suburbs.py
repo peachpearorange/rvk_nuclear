@@ -14,7 +14,8 @@ from pathlib import Path
 import numpy as np, pyarrow as pa, pyarrow.compute as pc, pyarrow.parquet as pq, pyproj, shapely
 from shapely.geometry.polygon import orient
 
-LON0, LAT0, HX, HY = -21.9325, 64.1435, 1300, 1380  # as in bake_city.py
+LON0, LAT0 = -21.9325, 64.1435
+MX0, MY0, MX1, MY1 = -1300, -2100, 2300, 1380  # the map, as in bake_city.py
 X0, Y0, X1, Y1 = -1300, -5500, 6500, 2600
 MID = ((X0 + X1) / 2, (Y0 + Y1) / 2)
 URL = "https://overturemaps-us-west-2.s3.amazonaws.com/"
@@ -71,9 +72,9 @@ for wkb, h, n, kind in zip(*(t[c].to_pylist() for c in ("geometry", "height", "n
     p = max(p.geoms, key=lambda q: q.area) if p.geom_type == "MultiPolygon" else p
     x0, y0, x1, y1 = p.bounds; c = p.centroid
     # On the map itself there are better ones. Sheds and garages are too small to be seen.
-    outside = lambda x0, y0, x1, y1: x0 > HX + 3 or x1 < -HX - 3 or y0 > HY + 3 or y1 < -HY - 3
+    outside = lambda x0, y0, x1, y1: x0 > MX1 + 3 or x1 < MX0 - 3 or y0 > MY1 + 3 or y1 < MY0 - 3
     if not outside(x0, y0, x1, y1) or not (X0 < x0 and x1 < X1 and Y0 < y0 and y1 < Y1): continue
-    if not (c.x > HX or c.y < -HY) or p.area < (60 if np.hypot(c.x, c.y) < 3500 else 90): continue
+    if not (c.x > MX1 or c.y < MY0) or p.area < (60 if np.hypot(c.x, c.y) < 3500 else 90): continue
     box = p.minimum_rotated_rectangle
     house = p.area < 420
     levels = n or (h and max(1, round((h - 1) / 3.1))) or (2 if house or kind in ("industrial", "warehouse", "retail", "commercial") or p.area > 2500 else 4)

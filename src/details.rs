@@ -288,10 +288,11 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
         all.push(Placed { scene, p, yaw, width, half, folk: Folk::Nobody, on: 0, who: faction(city, blast, p), id: (1 << 43) | (all.len() as u64) << 8 });
         true
     };
-    let edge = Vec2::from(city.half) - 25.0;
+    for ph in city.phases() {
+    cover.see(city, &ph);
     let clear = |p: Vec2, rad: f32| {
         let h = city.ground(p);
-        p.abs().cmplt(edge).all()
+        ph.holds(p, 25.0)
             && !keep_off(p)
             && (0..9).all(|i| {
                 let q = if i == 8 { p } else { p + Vec2::from_angle(i as f32 * 0.785) * rad };
@@ -301,7 +302,7 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
 
     // ---- whole settlements wall off a street between its houses, so they choose first
     let mut spots: Vec<(Vec2, Vec2)> = vec![];
-    for road in city.roads.iter().filter(|w| w.w >= 4.5) {
+    for road in city.roads[ph.roads.clone()].iter().filter(|w| w.w >= 4.5) {
         for s in road.pts.windows(2) {
             let (a, b) = (v(&s[0]), v(&s[1]));
             spots.extend((0..(a.distance(b) / 4.0) as i32).map(|i| (a + (b - a).normalize() * (i as f32 * 4.0 + 2.0), (b - a).normalize())));
@@ -320,7 +321,7 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
         let dir = if r.chance(0.5) { dir } else { -dir };
         let yaw = dir.x.atan2(dir.y);
         // The street has to run straight on, not end or turn.
-        let open = |q: Vec2| q.abs().cmplt(edge).all() && cover.at(q).x > 0.3 && !keep_off(q) && city.water(q).is_none() && city.building_at(q).is_none();
+        let open = |q: Vec2| ph.holds(q, 25.0) && cover.at(q).x > 0.3 && !keep_off(q) && city.water(q).is_none() && city.building_at(q).is_none();
         let half = (0..=26).take_while(|&z| open(p + dir * z as f32) && open(p - dir * z as f32)).count() as i32 - 1;
         if half < 14 {
             continue;
@@ -338,7 +339,7 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
         }
     }
     // ---- others built onto a house: on the roof, on new floors where the old ones fell in, or against the wall
-    let mut houses: Vec<usize> = (0..city.buildings.len()).filter(|&i| !city.buildings[i].added).collect();
+    let mut houses: Vec<usize> = ph.buildings.clone().filter(|&i| !city.buildings[i].added).collect();
     for i in (1..houses.len()).rev() {
         houses.swap(i, r.u() as usize % (i + 1));
     }
@@ -355,7 +356,7 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
             _ => settle::Nest::find(city, blast, b, s == Roost).filter(|n| i > 0 || settle::bridge(city, blast, n, b).is_some()).map(|n| (n.ground().0, n.ground().1, 10.0, 2)),
         };
         let Some((p, yaw, wide, half)) = place else { continue };
-        if keep_off(p) || keep_off(c) || !p.abs().cmplt(edge).all() || !add(&mut all, s, p, yaw, wide, half) {
+        if keep_off(p) || keep_off(c) || !ph.holds(p, 25.0) || !add(&mut all, s, p, yaw, wide, half) {
             continue;
         }
         let new = all.last_mut().unwrap();
@@ -367,7 +368,7 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
         };
     }
     // ---- on the roads
-    for road in &city.roads {
+    for road in &city.roads[ph.roads.clone()] {
         let pts: Vec<Vec2> = road.pts.iter().map(v).collect();
         let mut wait = r.range(15.0, 90.0);
         for s in pts.windows(2) {
@@ -398,17 +399,18 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
     }
     // ---- a real graveyard fills up first
     let yard = city.place("Hólavallagarður");
-    for _ in 0..220 {
+    for _ in 0..if ph.first { 220 } else { 0 } {
         let p = yard + Vec2::new(r.range(-75.0, 75.0), r.range(-75.0, 75.0));
         if cover.at(p).z > 0.5 && clear(p, 3.5) {
             add(&mut all, Graves, p, 0.3, 0.0, 0);
         }
     }
     // ---- everywhere else
-    let n = (Vec2::from(city.half) * 2.0 / CHUNK).ceil().as_ivec2();
+    for a in &ph.areas {
+    let n = (a.size() / CHUNK).ceil().as_ivec2();
     for cx in 0..n.x {
         for cz in 0..n.y {
-            let lo = Vec2::new(cx as f32, cz as f32) * CHUNK - Vec2::from(city.half);
+            let lo = Vec2::new(cx as f32, cz as f32) * CHUNK + a.lo;
             let mut got = 0;
             for _ in 0..40 {
                 if got >= 11 {
@@ -438,6 +440,10 @@ pub fn plan(city: &City, blast: &Blast, cover: &Cover, keep_off: &dyn Fn(Vec2) -
             }
         }
     }
+    }
+    }
+    // Houses beside the old edge of the map came later.
+    all.retain(|s| city.building_at(s.p).is_none() || s.half > 0);
     all
 }
 
@@ -1132,11 +1138,17 @@ pub fn build(s: &Placed, city: &City, blast: &Blast, out: &mut Built) {
             k.item(Item::RubberDuck, -1.4, 0.0, 0.9);
         }
         Rocks => {
-            for _ in 0..6 {
-                let q = Vec2::from_angle(k.r.range(0.0, 6.28)) * k.r.range(0.0, 3.0);
-                let h = Vec3::new(k.r.range(0.4, 1.3), k.r.range(0.3, 0.95), k.r.range(0.4, 1.2));
-                let c = k.at.g(q.x, h.y * 0.25, q.y);
-                boulder(k.out.g(Mat::Concrete), &mut k.r, c, h, Vec3::new(0.14, 0.135, 0.125));
+            // A back of bedrock or two, and what has come loose from them.
+            for i in 0..5 {
+                let bed = i < 2;
+                let q = Vec2::from_angle(k.r.range(0.0, 6.28)) * k.r.range(0.0, 1.0) * if bed { 1.6 } else { 3.2 };
+                let h = Vec3::new(k.r.range(0.8, 1.2), k.r.range(0.3, 0.55), k.r.range(0.6, 1.0)) * if bed { 1.9 } else { 0.42 };
+                let c = k.at.g(q.x, h.y * 0.1, q.y);
+                if bed {
+                    outcrop(k.out.g(Mat::Concrete), &mut k.r, c, h, Vec3::new(0.24, 0.245, 0.25));
+                } else {
+                    rock(k.out.g(Mat::Concrete), &mut k.r, c, h, Vec3::new(0.15, 0.155, 0.165));
+                }
                 k.out.shapes.push(Shape::Box { at: c.xz(), half: Vec2::splat(h.x.min(h.z) * 0.62), rot: Vec2::X, y0: c.y - 1.0, y1: c.y + h.y * 0.8 });
             }
         }
@@ -1217,7 +1229,6 @@ pub fn scenery(k: &mut Kit, rad: f32) {
 pub fn clutter(c: IVec2, city: &City, blast: &Blast, cover: &Cover, out: &mut Built) {
     let mut r = Rng::new(chunk_id(c) as u64 ^ 0xC1077E5);
     let lo = c.as_vec2() * CHUNK;
-    let half = Vec2::from(city.half);
     let mut id = (1u64 << 44) | (chunk_id(c) as u64) << 12;
     // Kerb stones, wherever the street still has its edge.
     let here = |p: Vec2| p.cmpge(lo).all() && p.cmplt(lo + CHUNK).all();
@@ -1242,26 +1253,37 @@ pub fn clutter(c: IVec2, city: &City, blast: &Blast, cover: &Cover, out: &mut Bu
             }
         }
     }
-    // The boulder wall that keeps the sea off the shore road.
+    // The wall of blasted rock that keeps the sea off the shore road, with crushed stone along the top of it.
     if lo.x + CHUNK > city.place("Harpa").x + 60.0 && lo.y < 60.0 {
-        for i in 0..(CHUNK / 1.7) as i32 {
-            for j in 0..(CHUNK / 1.7) as i32 {
-                let p = lo + (Vec2::new(i as f32, j as f32) + Vec2::new(r.f(), r.f()) * 0.8) * 1.7;
-                let y = city.ground(p);
-                if !(-0.9..1.35).contains(&y) || p.distance(city.place("Sólfar")) < 14.0 || !(0..8).any(|k| city.ground(p + Vec2::from_angle(k as f32 * 0.785) * 4.5) < -1.0) {
+        const APART: f32 = 1.2;
+        let mut r = Rng::new(chunk_id(c) as u64 ^ 0x5EA);
+        let n = (CHUNK / APART) as i32;
+        let sea = |p: Vec2, far: f32| (0..8).any(|k| city.ground(p + Vec2::from_angle(k as f32 * 0.785) * far) < -1.0);
+        for i in 0..n {
+            for j in 0..n {
+                let at = lo + (Vec2::new(i as f32, j as f32) + 0.5) * APART;
+                let y = city.ground(at);
+                if !(-0.9..3.6).contains(&y) || !sea(at, 8.5) || cover.at(at).x.max(cover.at(at).y) > 0.3 || city.building_at(at).is_some() || at.distance(city.place("Sólfar")) < 14.0 {
                     continue;
                 }
-                let h = Vec3::new(r.range(0.6, 1.15), r.range(0.45, 0.8), r.range(0.6, 1.1));
+                let q = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)].map(|(a, b)| { let q = at + Vec2::new(a, b) * APART; up(q, city.ground(q) + 0.04) });
+                out.small(Mat::Rubble).fan(&[q[3], q[2], q[1], q[0]], &[3, 2, 1, 0].map(|i: usize| q[i].xz() / 1.6), Vec3::splat(0.2));
+                if !sea(at, 7.0) {
+                    continue;
+                }
+                let p = at + Vec2::new(r.range(-0.25, 0.25), r.range(-0.25, 0.25));
+                // The largest lie at the top.
+                let h = Vec3::new(r.range(0.6, 0.95), r.range(0.42, 0.7), r.range(0.5, 0.8)) * (0.75 + 0.1 * y.clamp(0.0, 3.0));
                 let c = up(p, y.max(-0.4) + 0.25);
-                let shade = r.range(0.8, 1.3);
-                boulder(out.g(Mat::Concrete), &mut r, c, h, Vec3::new(0.15, 0.145, 0.14) * shade);
-                out.shapes.push(Shape::Box { at: p, half: h.xz() * 0.6, rot: Vec2::X, y0: c.y - 2.0, y1: c.y + h.y * 0.75 });
+                let col = *r.pick(&[Vec3::new(0.105, 0.108, 0.115), Vec3::new(0.105, 0.108, 0.115), Vec3::new(0.125, 0.115, 0.115), Vec3::new(0.075, 0.077, 0.082), Vec3::new(0.12, 0.095, 0.085)]);
+                rock(out.g(Mat::Concrete), &mut r, c, h, col);
+                out.shapes.push(Shape::Box { at: p, half: h.xz() * 0.75, rot: Vec2::X, y0: c.y - 2.0, y1: c.y + h.y * 0.85 });
             }
         }
     }
     for _ in 0..11000 {
         let p = lo + Vec2::new(r.f(), r.f()) * CHUNK;
-        if p.abs().cmpge(half).any() || city.ground(p) < 0.15 || city.building_at(p).is_some() || city.water(p).is_some() {
+        if !city.all().holds(p, 0.0) || city.ground(p) < 0.15 || city.building_at(p).is_some() || city.water(p).is_some() {
             continue;
         }
         let m = cover.at(p);

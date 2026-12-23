@@ -335,3 +335,18 @@ add 718 240,-465 214,-464 213,-493 239,-494 : #ecebe6 plaster slim lv=3 flat
 3275 #26282c plaster glass lv=6 flat trim=#26282c
 3280 #a8452e plaster wide lv=6 flat
 3259 #5c5f62 plaster glass lv=6 flat
+# --- Kringlan: the mall, and the stepped tower of Hús verslunarinnar on its low base
+5320 #d9d9d6 plaster blank lv=3
+5319 #c9c8c2 plaster ribbon lv=3
+5280 #a39d92 plaster slim lv=2
+add 5280 1703.66,-1348.09 1712.14,-1351.10 1716.82,-1337.91 1708.34,-1334.91 : #a39d92 plaster slim lv=10
+add 5280 1711.64,-1352.51 1720.12,-1355.52 1725.79,-1339.50 1717.32,-1336.50 : #a39d92 plaster slim lv=12
+add 5280 1720.62,-1354.11 1730.04,-1357.45 1734.71,-1344.26 1725.29,-1340.92 : #a39d92 plaster slim lv=14
+# --- Perlan: six hot water tanks round a hall
+7172 #c4c8c8 plaster glass lv=4
+7173 #aeb4b6 iron blank flat lv=4
+7174 #aeb4b6 iron blank flat lv=4
+7175 #aeb4b6 iron blank flat lv=4
+7176 #aeb4b6 iron blank flat lv=4
+7177 #aeb4b6 iron blank flat lv=4
+7178 #aeb4b6 iron blank flat lv=4

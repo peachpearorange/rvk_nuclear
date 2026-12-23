@@ -6,18 +6,19 @@ use crate::blast::*;
 use crate::buildings::*;
 use crate::city::*;
 use crate::details::{self, Placed};
-use crate::distance::{self, Growth, Room};
+use crate::distance::{self, Detail, Growth, Room};
 use crate::geo::*;
 use crate::items::*;
 use crate::landmarks::*;
 use crate::npc::{Kind, Spawn};
 use crate::Game;
-use crate::gfx::{Gfx, Light, Pixels, png};
+use crate::gfx::{Gfx, Light, Of, Pixels, png};
 use crate::prelude::*;
 use crate::kit::{At, vehicle};
 use crate::streets::{self, Thing};
 use crate::town;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 pub const CHUNK: f32 = 80.0;
 const NEAR: f32 = 110.0;
@@ -31,13 +32,15 @@ enum Outdoor {
     Growth(Growth),
     Street(Thing),
     Stand(crate::city::Thing),
+    /// Two metres of garden wall, or of fence.
+    Wall { a: Vec2, b: Vec2, fence: bool },
 }
 #[derive(Default)]
 struct ChunkInfo {
     buildings: Vec<usize>,
     outdoor: Vec<Outdoor>,
     scenes: Vec<Placed>,
-    far: Option<usize>,
+    far: Vec<usize>,
     near: Option<(usize, Vec<Light>)>,
     props: Vec<Prop>,
     sleepers: Vec<Spawn>,
@@ -58,7 +61,9 @@ pub struct Chunks {
 /// Ground-cover mask on the CPU, for keeping trees off roads.
 pub struct Cover {
     pub img: Pixels,
-    half: Vec2,
+    all: Area,
+    /// Only the old map is there yet, see `Phase`.
+    early: AtomicBool,
     /// Rubble thrown around damaged buildings, on the terrain grid.
     debris: Vec<f32>,
     row: usize,
@@ -69,23 +74,27 @@ pub struct Cover {
     pub lived: Vec<Vec2>,
 }
 impl Cover {
+    pub fn see(&self, city: &City, ph: &Phase) {
+        city.see(ph);
+        self.early.store(ph.first, Relaxed);
+    }
     fn load(city: &City) -> Cover {
         let img = png(include_bytes!("../assets/city/ground.png"));
-        Cover { img, half: Vec2::from(city.half), debris: vec![], row: 0, step: 1.0, kept: vec![], lived: vec![] }
+        Cover { img, all: city.all(), early: AtomicBool::new(false), debris: vec![], row: 0, step: 1.0, kept: vec![], lived: vec![] }
     }
     fn strew(&mut self, city: &City, blast: &Blast) {
-        let (nx, nz, st, half) = (city.nx, city.nz, city.step, self.half);
+        let (nx, nz, st, from) = (city.nx, city.nz, city.step, self.all.lo);
         let mut debris = vec![0.0f32; nx * nz];
         for (b, d) in city.buildings.iter().zip(&blast.damage) {
             if d.amount < 0.3 {
                 continue;
             }
             let r = (b.area / 3.0).sqrt() + 5.0 + d.amount * 3.0;
-            let lo = ((b.centre - r + half) / st).max(Vec2::ZERO).as_uvec2();
-            let hi = ((b.centre + r + half) / st).as_uvec2().min(UVec2::new(nx as u32 - 1, nz as u32 - 1));
+            let lo = ((b.centre - r - from) / st).max(Vec2::ZERO).as_uvec2();
+            let hi = ((b.centre + r - from) / st).as_uvec2().min(UVec2::new(nx as u32 - 1, nz as u32 - 1));
             for j in lo.y..=hi.y {
                 for i in lo.x..=hi.x {
-                    let p = Vec2::new(i as f32, j as f32) * st - half;
+                    let p = Vec2::new(i as f32, j as f32) * st + from;
                     let k = &mut debris[j as usize * nx + i as usize];
                     *k = k.max(d.amount.min(1.1) * (1.25 - p.distance(b.centre) / r).clamp(0.0, 1.0));
                 }
@@ -94,7 +103,7 @@ impl Cover {
         // The ground in Skrot is trodden bare.
         for j in 0..nz {
             for i in 0..nx {
-                if (Vec2::new(i as f32, j as f32) * st - half).distance(town::centre(city)) < 34.0 {
+                if (Vec2::new(i as f32, j as f32) * st + from).distance(town::centre(city)) < 34.0 {
                     debris[j * nx + i] = 0.42;
                 }
             }
@@ -106,13 +115,14 @@ impl Cover {
     }
     /// How much of the city lies in pieces here, 0 to 1.1.
     pub fn debris(&self, p: Vec2) -> f32 {
-        let q = ((p + self.half) / self.step).max(Vec2::ZERO).as_uvec2();
+        let q = ((p - self.all.lo) / self.step).max(Vec2::ZERO).as_uvec2();
         self.debris.get(q.y as usize * self.row + q.x as usize).copied().unwrap_or(0.0)
     }
     /// (road, paved, green)
     pub fn at(&self, p: Vec2) -> Vec3 {
+        let p = if self.early.load(Relaxed) { p.clamp(OLD.lo, OLD.hi - 0.1) } else { p };
         let s = Vec2::new(self.img.w as f32, self.img.h as f32);
-        let q = ((p + self.half) / (2.0 * self.half) * s).clamp(Vec2::ZERO, s - 1.0).as_uvec2();
+        let q = ((p - self.all.lo) / self.all.size() * s).clamp(Vec2::ZERO, s - 1.0).as_uvec2();
         let c = &self.img.rgba[((q.y * self.img.w + q.x) * 4) as usize..];
         Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32) / 255.0
     }
@@ -155,10 +165,10 @@ fn blast_pit(blast: &Blast, p: Vec2) -> bool {
 }
 /// Turn a building into a hill of itself.
 fn pile(city: &mut City, i: usize) {
-    let half = Vec2::from(city.half);
+    let from = city.lo();
     let poly = &city.buildings[i].poly;
     for (k, h) in city.height.iter_mut().enumerate() {
-        let p = Vec2::new((k % city.nx) as f32, (k / city.nx) as f32) * city.step - half;
+        let p = Vec2::new((k % city.nx) as f32, (k / city.nx) as f32) * city.step + from;
         if inside(poly, p) {
             let t = (edge(poly, p) / 19.0).min(1.0);
             *h += 9.0 * t * (2.0 - t) * (0.55 + 0.75 * noise(p / 8.0, 5)) + 1.1 * noise(p / 3.1, 6);
@@ -175,7 +185,6 @@ pub fn chunk_id(c: IVec2) -> u32 {
 /// Decide what goes where. Returns the chunks and every scene.
 pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites: &Sites) -> (Chunks, Vec<Placed>) {
     let mut chunks = Chunks::default();
-    let half = Vec2::from(city.half);
     for (i, b) in city.buildings.iter().enumerate() {
         if !matches!(b.name.as_deref(), Some("Hallgrímskirkja" | "Harpa")) {
             chunks.map.entry(chunk_of(b.centre)).or_default().buildings.push(i);
@@ -187,7 +196,7 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
     // Afterwards, so that the others keep their numbers in saved games.
     scenes.retain(|s| s.p.distance(sites.speaker) > 9.0 && !crate::campus::taken(city, s.p));
     info!("{} scenes", scenes.len());
-    let (lo, hi) = (chunk_of(-half), chunk_of(half));
+    let (lo, hi) = (chunk_of(city.all().lo), chunk_of(city.all().hi));
     for x in lo.x..=hi.x {
         for y in lo.y..=hi.y {
             chunks.map.entry(IVec2::new(x, y)).or_default(); // clutter goes everywhere
@@ -205,9 +214,10 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
             let p = match o {
                 Outdoor::Car { p, .. } | Outdoor::Tree { p, .. } => *p,
                 Outdoor::Prop(q, _) => q.pos.xz(),
+                Outdoor::Lamp { p, .. } => return city.building_at(*p).is_none(),
                 _ => return true,
             };
-            !kept.iter().any(|k| k.covers(p, 1.5)) && !crate::campus::taken(city, p)
+            city.building_at(p).is_none() && !kept.iter().any(|k| k.covers(p, 1.5)) && !crate::campus::taken(city, p)
         });
     }
     // Last of all, so that everything else stays where it was: more cars, and what has grown since.
@@ -219,7 +229,7 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
             Outdoor::Prop(q, _) => room.take(q.pos.xz(), if q.model == "covered_car" { 2.3 } else { 0.5 }),
             Outdoor::Lamp { p, .. } | Outdoor::Tree { p, .. } => room.take(*p, 0.4),
             Outdoor::Street(t) => room.take(t.place(), 0.4),
-            Outdoor::Growth(_) | Outdoor::Stand(_) => {}
+            Outdoor::Growth(_) | Outdoor::Stand(_) | Outdoor::Wall { .. } => {}
         }
     }
     for t in &city.things {
@@ -250,6 +260,23 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
             }
         }
     }
+    let mut r = Rng::new(1918);
+    for w in &city.walls {
+        let fence = w.kind == "fence";
+        for s in w.pts.windows(2) {
+            let (a, b) = (v(&s[0]), v(&s[1]));
+            let n = (a.distance(b) / 2.0).round().max(1.0);
+            for k in 0..n as i32 {
+                let (a, b) = (a.lerp(b, k as f32 / n), a.lerp(b, (k + 1) as f32 / n));
+                let p = (a + b) / 2.0;
+                // What the blast and the years have left.
+                let down = overpressure(p.distance(blast.zero)) * 0.08 + if fence { 0.3 } else { 0.05 };
+                if !r.chance(down) && free(p) && [a, p, b].iter().all(|q| city.building_at(*q).is_none() && cover.at(*q).x < 0.3) && room.free(p, 0.7) {
+                    chunks.map.entry(chunk_of(p)).or_default().outdoor.push(Outdoor::Wall { a, b, fence });
+                }
+            }
+        }
+    }
     for s in &scenes {
         chunks.map.entry(chunk_of(s.p)).or_default().scenes.push(s.clone());
     }
@@ -259,7 +286,7 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
 /// Hand the permanent parts of the world to the renderer: terrain, water, landmarks and the distant city.
 pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     let Game { city, blast, cover, church, sites, solids, chunks, .. } = g;
-    let half = Vec2::from(city.half);
+    let from = city.lo();
     let none = Geo::default();
     let (nx, nz, st) = (city.nx, city.nz, city.step);
     let h = |i: i32, j: i32| city.height[j.clamp(0, nz as i32 - 1) as usize * nx + i.clamp(0, nx as i32 - 1) as usize];
@@ -274,7 +301,7 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
             let mut g = Geo::default();
             for j in z0..=z1 {
                 for i in x0..=x1 {
-                    let p = Vec2::new(i as f32, j as f32) * st - half;
+                    let p = Vec2::new(i as f32, j as f32) * st + from;
                     let (a, b) = (i as i32, j as i32);
                     let n = Vec3::new(h(a - 1, b) - h(a + 1, b), 2.0 * st, h(a, b - 1) - h(a, b + 1)).normalize();
                     let q = p.distance(blast.zero) / blast.crater_r;
@@ -355,7 +382,7 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
                     quad(&mut low, [a, down(a), b, down(b)]);
                 }
             }
-            gfx.add_static([&g, &low, &none, &none], true, true);
+            gfx.add_static([&g, &low, &none, &none], Of::Ground, true);
         }
     }
 
@@ -370,25 +397,25 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
         let mut i = 0;
         for run in row.chunk_by(|a, b| a == b) {
             if run[0] > 0 {
-                let (a, b) = (Vec2::new(i as f32, j as f32) * st - half, Vec2::new((i + run.len()) as f32, j as f32 + 1.0) * st - half);
+                let (a, b) = (Vec2::new(i as f32, j as f32) * st + from, Vec2::new((i + run.len()) as f32, j as f32 + 1.0) * st + from);
                 let y = city.lakes[run[0] as usize - 1].level;
                 g.quad([Vec3::new(a.x, y, b.y), Vec3::new(b.x, y, b.y), Vec3::new(b.x, y, a.y), Vec3::new(a.x, y, a.y)], [Vec2::ZERO; 4], blue);
             }
             i += run.len();
         }
     }
-    gfx.add_static([&g, &none, &none, &none], false, false);
+    gfx.add_static([&g, &none, &none, &none], Of::Things, false);
 
     let land = distance::Land::new(city);
-    for g in distance::suburbs(&land, blast).iter().chain([&land.mesh()]) {
-        gfx.add_static([&none, g, &none, &none], false, false);
+    for g in distance::suburbs(city, &land, blast).iter().chain([&land.mesh()]) {
+        gfx.add_static([&none, g, &none, &none], Of::Things, false);
     }
 
     // Landmarks are few and must show on the skyline, so they are always at full detail.
     for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b), &|b: &mut Built| glass_hill(city, b), &|b: &mut Built| crate::parts::build(city, b), &|b: &mut Built| crate::campus::build(city, b), &|b: &mut Built| crate::timemachine::build(city, sites.machine, b), &|b: &mut Built| crate::intro::build(city, church, b), &|b: &mut Built| crate::stories::build(city, sites, b)] {
         let mut b = Built::default();
         build(&mut b);
-        gfx.add_static([&b.geo[0], &b.geo[1], &b.small[0], &b.small[1]], false, true);
+        gfx.add_static([&b.geo[0], &b.geo[1], &b.small[0], &b.small[1]], Of::Things, true);
         b.shapes.into_iter().for_each(|s| solids.add(0, s));
         solids.harden(city, 0, b.geo.iter());
         chunks.lights.extend(b.lights.into_iter().map(lamp));
@@ -398,31 +425,44 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     }
 
     // ---- distant city
-    let mut far = 0;
+    let mut far = [0; 3];
     for c in chunks.map.values_mut() {
         let mut g = Geo::of(Mat::Facade);
         c.buildings.iter().for_each(|&i| Plan::new(city, blast, i).far(cover, &mut g));
-        // Bark and leaves are different materials in the same mesh.
-        let mut leaf = Geo::of(Mat::Leaf);
         g.mat = Mat::Paint;
+        // Two versions of all that stands between the houses.
+        let mut dots = [(); 2].map(|_| Geo::of(Mat::Paint));
+        for (g, detail) in dots.iter_mut().zip([Detail::Far, Detail::Faint]) {
+            // Bark and leaves are different materials in the same mesh.
+            let mut leaf = Geo::of(Mat::Leaf);
+            for o in &c.outdoor {
+                match o {
+                    Outdoor::Car { p, yaw } => distance::far_car(city, g, *p, *yaw, detail),
+                    Outdoor::Growth(t) => t.build(city.ground(t.p), g, &mut leaf, detail),
+                    Outdoor::Lamp { p, state, .. } if *state <= 6.0 && detail == Detail::Far => g.bar(up(*p, city.ground(*p)), lamp_top(city, blast, *p, *state), 0.08, Vec3::new(0.12, 0.09, 0.07)),
+                    _ => {}
+                }
+            }
+            let k = g.v.len() as u32;
+            g.v.extend(leaf.v);
+            g.idx.extend(leaf.idx.iter().map(|i| i + k));
+        }
         for o in &c.outdoor {
-            match o {
-                Outdoor::Car { p, yaw } => distance::far_car(city, &mut g, *p, *yaw),
-                Outdoor::Growth(t) => t.build(city.ground(t.p), &mut g, &mut leaf, false),
-                Outdoor::Stand(t) => crate::statues::far(t, city, &mut g),
-                Outdoor::Lamp { p, state, .. } if *state <= 6.0 => g.bar(up(*p, city.ground(*p)), lamp_top(city, blast, *p, *state), 0.08, Vec3::new(0.12, 0.09, 0.07)),
-                _ => {}
+            if let Outdoor::Stand(t) = o {
+                crate::statues::far(t, city, &mut g);
             }
         }
-        let k = g.v.len() as u32;
-        g.v.extend(leaf.v);
-        g.idx.extend(leaf.idx.iter().map(|i| i + k));
-        far += g.idx.len() / 3;
+        for (n, g) in far.iter_mut().zip([&g, &dots[0], &dots[1]]) {
+            *n += g.idx.len() / 3;
+        }
         if !g.is_empty() {
-            c.far = Some(gfx.add_static([&none, &g, &none, &none], false, true));
+            c.far.push(gfx.add_static([&none, &g, &none, &none], Of::Things, true));
+        }
+        if !dots[0].is_empty() {
+            c.far.push(gfx.add_static([&none, &dots[0], &none, &dots[1]], Of::Dots, true));
         }
     }
-    info!("{far} triangles in the distant city");
+    info!("{far:?} triangles in distant houses, and in what is between them near and far");
 }
 
 /// Street furniture, wrecks, trees and roadside junk.
@@ -435,12 +475,15 @@ fn scatter(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites: &S
     let all = streets::junctions(city);
     let crossing: std::collections::HashSet<IVec2> = all.iter().map(|j| (j.0 / 14.0).round().as_ivec2()).collect();
     let mut signs = Rng::new(77);
-    for t in streets::plan(&all, &mut signs, |p| (p - blast.zero).normalize() * (psi(p) / 9.0).powi(2)) {
+    for ph in city.phases() {
+    cover.see(city, &ph);
+    let here: Vec<_> = all.iter().filter(|j| ph.owns(j.0)).cloned().collect();
+    for t in streets::plan(&here, &mut signs, |p| (p - blast.zero).normalize() * (psi(p) / 9.0).powi(2)) {
         if free(t.place()) && cover.debris(t.place()) < 0.6 {
             put(chunks, t.place(), Outdoor::Street(t));
         }
     }
-    for road in &city.roads {
+    for road in &city.roads[ph.roads.clone()] {
         let pts: Vec<Vec2> = road.pts.iter().map(v).collect();
         let (mut lamp, mut car) = (r.range(5.0, 25.0), r.range(5.0, 40.0));
         let (mut dash, mut board, mut pole) = (0.0, signs.range(20.0, 260.0), None::<Vec3>);
@@ -503,14 +546,17 @@ fn scatter(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites: &S
         }
     }
     // Mapped street trees, plus garden and park trees (common all over the old town).
-    let mut trees: Vec<Vec2> = city.trees.iter().map(v).collect();
-    for b in city.buildings.iter().filter(|b| !b.added) {
+    let mut trees: Vec<Vec2> = city.trees.iter().map(v).filter(|p| ph.owns(*p)).collect();
+    for b in city.buildings[ph.buildings.clone()].iter().filter(|b| !b.added) {
         if r.chance(0.3) {
             trees.push(b.centre + Vec2::from_angle(r.range(0.0, 6.28)) * (b.area.sqrt() * 0.7 + r.range(2.0, 6.0)));
         }
     }
     for park in &city.parks {
         let q: Vec<Vec2> = park.iter().map(v).collect();
+        if q.iter().all(|p| ph.owns(*p) == ph.first) != ph.first {
+            continue;
+        }
         for _ in 0..(area(&q) / 420.0) as usize {
             trees.push(*r.pick(&q) * 0.5 + *r.pick(&q) * 0.5 + Vec2::new(r.range(-15.0, 15.0), r.range(-15.0, 15.0)));
         }
@@ -519,6 +565,7 @@ fn scatter(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites: &S
         if free(p) && cover.at(p).x < 0.3 && cover.at(p).y < 0.5 {
             put(chunks, p, Outdoor::Tree { p, size: r.range(0.7, 1.3) });
         }
+    }
     }
 }
 
@@ -557,13 +604,44 @@ fn outdoor(o: &Outdoor, city: &City, blast: &Blast, out: &mut Built) {
                 out.shapes.push(Shape::Box { at: *p, half: Vec2::splat(0.12), rot: Vec2::X, y0: y, y1: y + 4.0 });
             }
         }
+        Outdoor::Wall { a, b, fence } => {
+            let (ya, yb, d) = (city.ground(*a), city.ground(*b), (*b - *a).normalize());
+            let (mid, len, y, q) = ((*a + *b) / 2.0, a.distance(*b), (ya + yb) / 2.0, Quat::from_rotation_y(-d.to_angle()));
+            let mut r = Rng::new((mid.x.to_bits() as u64) << 20 ^ mid.y.to_bits() as u64);
+            let top = if *fence {
+                // Boards on two rails, some of them gone; one colour along the whole fence.
+                let c = [Vec3::new(0.2, 0.075, 0.05), Vec3::new(0.3, 0.28, 0.24), Vec3::new(0.13, 0.1, 0.075)][(noise(mid / 60.0, 5) * 2.99) as usize];
+                let g = out.g(Mat::Planks);
+                g.block(up(*a, ya + 0.55), Vec3::new(0.05, 0.75, 0.05), q, c * 0.8);
+                for h in [0.35, 0.95] {
+                    g.bar(up(*a, ya + h), up(*b, yb + h), 0.03, c * 0.8);
+                }
+                let n = (len / 0.17) as i32;
+                for i in 0..n {
+                    if r.chance(0.85) {
+                        let t = (i as f32 + 0.5) / n as f32;
+                        g.block(up(a.lerp(*b, t) + d.perp() * 0.04, ya + (yb - ya) * t + 0.62), Vec3::new(0.065, 0.58, 0.012), q * Quat::from_rotation_z(r.range(-0.04, 0.04)), c * r.range(0.8, 1.15));
+                    }
+                }
+                1.2
+            } else {
+                let c = [Vec3::new(0.62, 0.6, 0.54), Vec3::new(0.5, 0.49, 0.46), Vec3::new(0.6, 0.54, 0.42)][(noise(mid / 60.0, 5) * 2.99) as usize];
+                let h = 0.95;
+                // Steps down a slope as one piece after another.
+                let y = ya.max(yb);
+                out.g(Mat::Plaster).block(up(mid, y - 0.2), Vec3::new(len / 2.0, h + 0.2, 0.09), q, c);
+                out.g(Mat::Concrete).block(up(mid, y + h + 0.04), Vec3::new(len / 2.0, 0.04, 0.13), q, Vec3::splat(0.42));
+                h + 0.08
+            };
+            out.shapes.push(Shape::Box { at: mid, half: Vec2::new(len / 2.0, 0.09), rot: yaw_rot(-d.to_angle()), y0: y - 1.0, y1: ya.max(yb) + top });
+        }
         Outdoor::Car { p, yaw } => {
             let (mut r, kind) = distance::car(*p);
             vehicle(At { city, p: *p, yaw: *yaw, level: None }, out, &mut r, kind);
         }
         Outdoor::Growth(t) => {
             let [solid, open] = &mut out.geo;
-            t.build(city.ground(t.p), solid.m(Mat::Planks), open.m(Mat::Leaf), true);
+            t.build(city.ground(t.p), solid.m(Mat::Planks), open.m(Mat::Leaf), Detail::Fine);
         }
         Outdoor::Street(t) => streets::build(t, city, out),
         Outdoor::Stand(t) => crate::statues::build(t, city, out),
@@ -613,7 +691,7 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
                 info.sleepers.clear();
                 info.props.iter().for_each(|p| crate::doors::unfit(solids, p));
                 info.props.retain(|p| p.id >> 40 == 1); // landmark props are permanent
-                if let Some(f) = info.far {
+                for &f in &info.far {
                     gfx.show_static(f, true);
                 }
             }
@@ -638,13 +716,13 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
         details::clutter(c, city, blast, cover, &mut b);
         b.shapes.into_iter().for_each(|s| solids.add(chunk_id(c), s));
         solids.harden(city, chunk_id(c), b.geo.iter());
-        let s = gfx.add_static([&b.geo[0], &b.geo[1], &b.small[0], &b.small[1]], false, true);
+        let s = gfx.add_static([&b.geo[0], &b.geo[1], &b.small[0], &b.small[1]], Of::Things, true);
         info.near = Some((s, b.lights.into_iter().map(lamp).collect()));
         // Not among people, nor where you start.
         info.sleepers = b.sleepers.into_iter().filter(|s| s.at.xz().distance(pop.start) > 60.0 && !pop.spawns.iter().any(|o| matches!(o.kind, Kind::Survivor(_)) && o.at.distance(s.at) < 30.0)).collect();
         b.props.iter().for_each(|p| crate::doors::fit(solids, p));
         info.props.extend(b.props);
-        if let Some(f) = info.far {
+        for &f in &info.far {
             gfx.show_static(f, false);
         }
     }

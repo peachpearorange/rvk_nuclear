@@ -185,7 +185,7 @@ impl Game {
     }
     fn draw(&mut self, gfx: &mut Gfx, models: &mut models::Models, atlas: &mut Atlas, bare: bool) {
         let (w, h) = gfx.size();
-        let mut s = Scene { half: Vec2::from(self.city.half), air: self.sky.air, ..default() };
+        let mut s = Scene { map: self.city.all(), air: self.sky.air, ..default() };
         let mut model = |n: &'static str, far: bool| models.get(gfx, n, far);
         if self.mode == Mode::Intro {
             intro::camera(self, &mut s, &mut model);

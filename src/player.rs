@@ -334,8 +334,8 @@ pub fn walk(g: &mut Game) {
     let mut p = slide(city, solids, pl.pos, dir * speed * dt, RADIUS, HEIGHT);
     (p.x, p.z) = solids.stop(p.xz(), p.y, HEIGHT, RADIUS).into();
     // Stay on the map.
-    let edge = Vec2::from(city.half) - 25.0;
-    (p.x, p.z) = (p.x.clamp(-edge.x, edge.x), p.z.clamp(-edge.y, edge.y));
+    let all = city.all();
+    (p.x, p.z) = p.xz().clamp(all.lo + 25.0, all.hi - 25.0).into();
     if p.y > was && pl.vy < 0.0 {
         pl.vy = 0.0;
     }

@@ -115,6 +115,13 @@ pub fn build(city: &City, out: &mut Built) {
                         for b in bands.windows(2) {
                             skin(out.g(if words[0] == "cyl" { stone } else { roof }), &[ring(i, b[0].0, b[0].1), ring(i + 1, b[0].0, b[0].1), ring(i + 1, b[1].0, b[1].1), ring(i, b[1].0, b[1].1)], c - Vec3::Y * 0.01, col);
                         }
+                        // Panes of a glass dome, in their frame.
+                        if words[0] == "dome" && roof == Mat::Gloss {
+                            for b in bands.windows(2) {
+                                out.g(Mat::Rust).bar(ring(i, b[0].0, b[0].1), ring(i + 1, b[0].0, b[0].1), 0.07, Vec3::splat(0.5));
+                                out.g(Mat::Rust).bar(ring(i, b[0].0, b[0].1), ring(i, b[1].0, b[1].1), 0.07, Vec3::splat(0.5));
+                            }
+                        }
                         if words[0] == "cyl" {
                             out.shapes.push(Shape::Wall { a: ring(i, n[2], 0.0).xz(), b: ring(i + 1, n[2], 0.0).xz(), y0: o.y + n[3], y1: o.y + n[4] });
                         }

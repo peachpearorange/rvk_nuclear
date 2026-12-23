@@ -34,9 +34,9 @@ pub fn level(city: &mut City) {
         let n = back(w[i.max(1) - 1], w[(i + 1).min(w.len() - 1)]);
         (w[i], city.ground(w[i] - n * 9.0), city.ground(w[i] + n * 4.0))
     }).collect();
-    let half = Vec2::from(city.half);
+    let lo = city.lo();
     for k in 0..city.height.len() {
-        let p = Vec2::new((k % city.nx) as f32, (k / city.nx) as f32) * city.step - half;
+        let p = Vec2::new((k % city.nx) as f32, (k / city.nx) as f32) * city.step + lo;
         for i in 1..w.len() {
             let ((a, l0, h0), (b, l1, h1)) = (city.bank[i - 1], city.bank[i]);
             let t = (p - a).dot(b - a) / a.distance_squared(b);

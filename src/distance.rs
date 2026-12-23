@@ -22,13 +22,13 @@ impl Land {
         let n = |i: usize| u16::from_le_bytes([raw[i], raw[i + 1]]) as usize;
         let (around, rows) = (n(0), n(2));
         let far = |k: usize| f32::from_le_bytes(raw[4 + k * 4..8 + k * 4].try_into().unwrap());
-        let half = Vec2::from(city.half) - 0.5;
+        let all = city.all();
         let mut points = vec![];
         for k in 0..=rows {
             for i in 0..around {
                 let (s, c) = (i as f32 / around as f32 * std::f32::consts::TAU).sin_cos();
                 let d = Vec2::new(s, -c);
-                let rim = (half / d.abs().max(Vec2::splat(1e-6))).min_element();
+                let rim = (Vec2::select(d.cmpgt(Vec2::ZERO), all.hi - 0.5, 0.5 - all.lo) / d.abs().max(Vec2::splat(1e-6))).min_element();
                 // The first ones lie along the edge of the map.
                 points.push(if k == 0 || far(k - 1) < rim + 60.0 {
                     up(d * rim, city.ground(d * rim) - 0.3)
@@ -83,7 +83,7 @@ impl Land {
 }
 
 /// The real houses east and south of the map (tools/bake_suburbs.py), in squares of a kilometre. Nobody can go there.
-pub fn suburbs(land: &Land, blast: &Blast) -> Vec<Geo> {
+pub fn suburbs(city: &City, land: &Land, blast: &Blast) -> Vec<Geo> {
     const MID: Vec2 = Vec2::new(2600.0, 1450.0);
     let mut raw = include_bytes!("../assets/city/suburbs.bin").as_slice();
     let mut squares: BTreeMap<(i32, i32), Geo> = BTreeMap::new();
@@ -94,15 +94,15 @@ pub fn suburbs(land: &Land, blast: &Blast) -> Vec<Geo> {
     let tree = |squares: &mut BTreeMap<(i32, i32), Geo>, r: &mut Rng, p: Vec2| {
         let (h, green) = (r.range(3.0, 8.5), *r.pick(&[Vec3::new(0.105, 0.125, 0.036), Vec3::new(0.1, 0.112, 0.055), Vec3::new(0.034, 0.055, 0.028)]));
         let y = land.height(p);
-        if p.abs().cmple(Vec2::new(1308.0, 1388.0)).all() || y < 0.8 {
+        if city.all().holds(p, -8.0) || y < 0.8 {
             return;
         }
         let g = squares.entry(square(p)).or_default();
         // Whoever stands at the edge of the map sees these well.
-        if p.abs().cmple(Vec2::new(1700.0, 1780.0)).all() {
+        if city.all().holds(p, -400.0) {
             let kind = *r.pick(&[Tree::Birch, Tree::Spruce, Tree::Poplar]);
             let (mut wood, mut leaf) = (Geo::of(Mat::Paint), Geo::of(Mat::Leaf));
-            Growth { p, kind, h }.build(y, &mut wood, &mut leaf, false);
+            Growth { p, kind, h }.build(y, &mut wood, &mut leaf, Detail::Far);
             for part in [wood, leaf] {
                 let k = g.v.len() as u32;
                 g.v.extend(part.v);
@@ -173,7 +173,7 @@ pub fn suburbs(land: &Land, blast: &Blast) -> Vec<Geo> {
     const HILL: Vec2 = Vec2::new(660.0, 1640.0);
     for i in 0..30000 {
         let hill = i < 4000;
-        let p = if hill { HILL + Vec2::from_angle(r.range(0.0, 6.28)) * r.f().sqrt() * 430.0 } else if i % 2 == 0 { Vec2::new(r.range(1310.0, 2700.0), r.range(-1300.0, 2900.0)) } else { Vec2::new(r.range(-1300.0, 2700.0), r.range(1390.0, 2900.0)) };
+        let p = if hill { HILL + Vec2::from_angle(r.range(0.0, 6.28)) * r.f().sqrt() * 430.0 } else if i % 2 == 0 { Vec2::new(r.range(2310.0, 3700.0), r.range(-1300.0, 3600.0)) } else { Vec2::new(r.range(-1300.0, 3700.0), r.range(2110.0, 3600.0)) };
         if (hill || r.f() < ((noise(p / 90.0, 31) - 0.3) * 1.8).clamp(0.05, 1.0)) && !taken.contains(&(p / 25.0).floor().as_ivec2()) {
             tree(&mut squares, &mut r, p);
         }
@@ -193,6 +193,13 @@ pub enum Tree {
     /// Not a tree but a patch of plants, on bare gravel.
     Lupin,
 }
+/// For the streets around you, those in the distance and those on the horizon.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Detail {
+    Fine,
+    Far,
+    Faint,
+}
 #[derive(Clone, Copy)]
 pub struct Growth {
     pub p: Vec2,
@@ -201,10 +208,14 @@ pub struct Growth {
 }
 impl Growth {
     /// Trunks go into `wood` and leaves into `leaf`. From afar there are fewer and larger sprigs in the same shape.
-    pub fn build(&self, ground: f32, wood: &mut Geo, leaf: &mut Geo, fine: bool) {
+    pub fn build(&self, ground: f32, wood: &mut Geo, leaf: &mut Geo, detail: Detail) {
+        let fine = detail == Detail::Fine;
         let Growth { p, kind, h } = *self;
         let mut r = Rng::new((p.x.to_bits() as u64) << 21 ^ p.y.to_bits() as u64);
         let foot = up(p, ground - 0.2);
+        if kind == Tree::Lupin && detail == Detail::Faint {
+            return;
+        }
         if kind == Tree::Lupin {
             return lupin(foot + Vec3::Y * 0.2, h, &mut r, leaf, fine);
         }
@@ -235,7 +246,9 @@ impl Growth {
             let top = foot + up(out + lean * 0.8, h * 0.8);
             let knee = foot + up(out * 0.7 + lean * 0.2, h * 0.35);
             let w = 0.012 * h + 0.015;
-            wood.bar(foot, knee, w, bark);
+            if detail != Detail::Faint {
+                wood.bar(foot, knee, w, bark);
+            }
             if fine {
                 wood.bar(knee, top, w * 0.6, bark * 0.8);
                 for _ in 0..if kind == Tree::Spruce { 0 } else { 4 } {
@@ -246,13 +259,23 @@ impl Growth {
         }
         // Sprigs grow outwards in a shell round the middle of the crown.
         let all = (h * h * if kind == Tree::Willow { 14.0 } else { 2.6 }).clamp(50.0, 150.0);
-        let (n, size) = if fine { (all, 1.0) } else { (all / 6.0, 1.9) };
+        let (n, size) = match detail {
+            Detail::Fine => (all, 1.0),
+            Detail::Far => (all / 6.0, 1.9),
+            Detail::Faint => (4.0, 1.9 * (all / 24.0).sqrt()),
+        };
         let size = size * (h * if kind == Tree::Willow { 0.24 } else { 0.1 } + 0.3);
         // Rowan has its own colours in the picture; the others are grey there.
         let tint = if kind == Tree::Rowan { Vec3::splat(0.65) } else { green * 1.9 };
         let lumps = r.u() % 9999;
         for i in 0..n as u32 {
             let turn = Vec2::from_angle(r.range(0.0, 6.2832));
+            if kind == Tree::Spruce && detail == Detail::Faint {
+                if i < 2 {
+                    sprig(leaf, SPRUCE, foot, up(lean, h), h * 0.5, i as f32 * 1.57, Vec3::Y, tint);
+                }
+                continue;
+            }
             if kind == Tree::Spruce {
                 // Whorls of boughs, the lowest the longest, and a spire.
                 let t = 1.0 - (1.0 - i as f32 / n).sqrt();
@@ -319,7 +342,7 @@ fn lupin(foot: Vec3, h: f32, r: &mut Rng, leaf: &mut Geo, fine: bool) {
 }
 
 /// A car as two boxes, painted as it will be close by.
-pub fn far_car(city: &City, g: &mut Geo, p: Vec2, yaw: f32) {
+pub fn far_car(city: &City, g: &mut Geo, p: Vec2, yaw: f32, detail: Detail) {
     let (mut r, kind) = car(p);
     let c = coat(&mut r);
     let c = c.lerp(Vec3::splat(c.element_sum() / 3.0), 0.35) * 0.55;
@@ -330,6 +353,9 @@ pub fn far_car(city: &City, g: &mut Geo, p: Vec2, yaw: f32) {
     };
     let x = At { city, p, yaw, level: None }.lie(Vec2::new(w, l * 0.7));
     x.block(g, [0.0, belt / 2.0 + 0.1, 0.0], [w, belt / 2.0 - 0.1, l], c);
+    if detail == Detail::Faint {
+        return;
+    }
     x.block(g, [0.0, (belt + roof) / 2.0 - 0.03, (a + b) / 2.0], [w * 0.84, (roof - belt) / 2.0 - 0.03, (b - a) / 2.0], Vec3::splat(0.03));
     x.block(g, [0.0, roof, (a + b) / 2.0], [w * 0.86, 0.04, (b - a) / 2.0], c);
 }
@@ -367,7 +393,6 @@ impl Room {
 pub fn park(city: &City, blast: &Blast, cover: &Cover, room: &mut Room, free: &dyn Fn(Vec2) -> bool) -> Vec<(Vec2, f32)> {
     let mut r = Rng::new(1994);
     let mut cars = vec![];
-    let half = Vec2::from(city.half);
     let stays = |p: Vec2| (1.3 - overpressure(p.distance(blast.zero)) / 14.0).clamp(0.0, 1.0);
     let paved = |p: Vec2| {
         let m = cover.at(p);
@@ -386,10 +411,13 @@ pub fn park(city: &City, blast: &Blast, cover: &Cover, room: &mut Room, free: &d
             }
         }
     };
-    let (nx, nz) = ((2.0 * half.x / 1.3) as i32, (2.0 * half.y / 1.3) as i32);
-    for j in 0..nz {
-        for i in 0..nx {
-            let p = Vec2::new(i as f32, j as f32) * 1.3 - half;
+    for ph in city.phases() {
+    cover.see(city, &ph);
+    for a in &ph.areas {
+    let n = (a.size() / 1.3).as_ivec2();
+    for j in 0..n.y {
+        for i in 0..n.x {
+            let p = Vec2::new(i as f32, j as f32) * 1.3 + a.lo;
             if !paved(p) {
                 continue;
             }
@@ -413,7 +441,8 @@ pub fn park(city: &City, blast: &Blast, cover: &Cover, room: &mut Room, free: &d
             }
         }
     }
-    for road in &city.roads {
+    }
+    for road in &city.roads[ph.roads.clone()] {
         let pts: Vec<Vec2> = road.pts.iter().map(v).collect();
         for s in pts.windows(2) {
             let (len, dir) = (s[0].distance(s[1]), (s[1] - s[0]).normalize_or_zero());
@@ -426,18 +455,24 @@ pub fn park(city: &City, blast: &Blast, cover: &Cover, room: &mut Room, free: &d
             }
         }
     }
+    }
+    // Houses beside the old edge of the map came later.
+    cars.retain(|c| city.building_at(c.0).is_none());
     cars
 }
 
 /// What has seeded itself in thirty-one years: birch and willow in gardens and ruins, spruce from the old plantings.
 pub fn grow(city: &City, blast: &Blast, cover: &Cover, room: &mut Room, free: &dyn Fn(Vec2) -> bool) -> Vec<Growth> {
     let mut r = Rng::new(2025);
-    let half = Vec2::from(city.half);
     let mut trees = vec![];
+    const APART: f32 = 3.0;
     const STEP: f32 = 5.5;
-    for j in 0..(2.0 * half.y / STEP) as i32 {
-        for i in 0..(2.0 * half.x / STEP) as i32 {
-            let p = (Vec2::new(i as f32, j as f32) + Vec2::new(r.f(), r.f())) * STEP - half;
+    for ph in city.phases() {
+    cover.see(city, &ph);
+    for a in &ph.areas {
+    for j in 0..(a.size().y / STEP) as i32 {
+        for i in 0..(a.size().x / STEP) as i32 {
+            let p = (Vec2::new(i as f32, j as f32) + Vec2::new(r.f(), r.f())) * STEP + a.lo;
             let (dice, tall, kind) = (r.f(), r.f(), r.f());
             let m = cover.at(p);
             // Nothing grows near the crater.
@@ -474,11 +509,12 @@ pub fn grow(city: &City, blast: &Blast, cover: &Cover, room: &mut Room, free: &d
             trees.push(Growth { p, kind, h });
         }
     }
+    }
     // Lupin takes the gravel, in patches that run together.
-    const APART: f32 = 3.0;
-    for j in 0..(2.0 * half.y / APART) as i32 {
-        for i in 0..(2.0 * half.x / APART) as i32 {
-            let p = (Vec2::new(i as f32, j as f32) + Vec2::new(r.f(), r.f())) * APART - half;
+    for a in &ph.areas {
+    for j in 0..(a.size().y / APART) as i32 {
+        for i in 0..(a.size().x / APART) as i32 {
+            let p = (Vec2::new(i as f32, j as f32) + Vec2::new(r.f(), r.f())) * APART + a.lo;
             let (dice, h, m) = (r.f(), r.range(0.55, 0.95), cover.at(p));
             let alive = p.distance(blast.zero) > blast.crater_r * 3.0;
             if alive && noise(p / 60.0, 53) > 0.74 && dice < 0.75 && m.max_element() < 0.2 && city.water(p).is_none() && cover_free(city, p, city.building_at(p)) && city.building_at(p).is_none() && free(p) && room.free(p, 0.3) {
@@ -486,6 +522,9 @@ pub fn grow(city: &City, blast: &Blast, cover: &Cover, room: &mut Room, free: &d
             }
         }
     }
+    }
+    }
+    trees.retain(|t| city.building_at(t.p).is_none_or(|b| blast.damage[b].amount > 1.0));
     trees
 }
 /// Clear of the walls of standing houses.
@@ -502,13 +541,13 @@ pub fn lived_in(scenes: &[Placed]) -> Vec<Vec2> {
 /// mask goes the height below which each spot is in shadow, in half metres.
 pub fn shadows(city: &City, blast: &Blast, church: &Church, trees: &[Growth], cover: &mut Cover) {
     let (w, h) = (cover.img.w as usize, cover.img.h as usize);
-    let half = Vec2::from(city.half);
-    let px = 2.0 * half / Vec2::new(w as f32, h as f32);
-    let at = |x: usize, y: usize| (Vec2::new(x as f32, y as f32) + 0.5) * px - half;
+    let from = city.lo();
+    let px = city.all().size() / Vec2::new(w as f32, h as f32);
+    let at = |x: usize, y: usize| (Vec2::new(x as f32, y as f32) + 0.5) * px + from;
     // Column by column, as the shadows run.
     let mut top: Vec<f32> = (0..w).flat_map(|x| (0..h).map(move |y| (x, y))).map(|(x, y)| city.ground(at(x, y)).max(0.0)).collect();
     let mut fill = |lo: Vec2, hi: Vec2, f: &dyn Fn(Vec2) -> Option<f32>| {
-        let (a, b) = (((lo + half) / px).max(Vec2::ZERO).as_uvec2(), ((hi + half) / px).max(Vec2::ZERO).as_uvec2());
+        let (a, b) = (((lo - from) / px).max(Vec2::ZERO).as_uvec2(), ((hi - from) / px).max(Vec2::ZERO).as_uvec2());
         for x in a.x as usize..=(b.x as usize).min(w - 1) {
             for y in a.y as usize..=(b.y as usize).min(h - 1) {
                 if let Some(v) = f(at(x, y)) {
@@ -573,13 +612,12 @@ mod tests {
     #[test]
     fn suburbs_surround_the_map() {
         let (city, blast, _) = crate::world::make();
-        let all = suburbs(&Land::new(&city), &blast);
+        let all = suburbs(&city, &Land::new(&city), &blast);
         let (n, v) = (all.iter().map(|g| g.triangles()).sum::<usize>(), all.iter().flat_map(|g| &g.v).map(|v| Vec3::from(v.pos)));
         println!("{} squares, {n} triangles", all.len());
         assert!(n > 200_000 && n < 700_000);
-        let half = Vec2::from(city.half);
         for p in v {
-            assert!(p.y > -4.0 && p.y < 260.0 && p.xz().abs().cmpgt(half).any(), "{p}");
+            assert!(p.y > -4.0 && p.y < 260.0 && !city.all().holds(p.xz(), 0.0), "{p}");
         }
     }
     /// Cars and trees stand clear of each other, of roads they would block and of standing houses.

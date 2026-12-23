@@ -385,23 +385,18 @@ pub struct Population {
     pub dead: HashSet<u64>,
 }
 
-pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites: &Sites, scenes: &[Placed], start: Vec2) -> Population {
-    let mut pop = Population { start, ..default() };
-    let mut r = Rng::new(2093);
-    let mut id = 1u64 << 42;
-    let mut add = |pop: &mut Population, kind: Kind, at: Vec3| {
-        id += 1;
-        // People are counted apart, so that no monster killed in an old save is one of them.
-        let id = if matches!(kind, Kind::Survivor(_)) { id | 1 << 46 } else { id };
-        pop.spawns.push(Spawn { id, kind, at });
-    };
-    let half = Vec2::from(city.half);
-    let n = (half * 2.0 / CHUNK).as_ivec2();
+/// Creatures of one part of the map, and whoever belongs to its scenes.
+#[allow(clippy::too_many_arguments)]
+fn wild(ph: &crate::city::Phase, city: &City, blast: &Blast, cover: &Cover, church: &Church, sites: &Sites, scenes: &[Placed], pop: &mut Population, r: &mut Rng, settlers: &mut u16, add: &mut dyn FnMut(&mut Population, Kind, Vec3)) {
+    let start = pop.start;
+    cover.see(city, ph);
+    for a in &ph.areas {
+    let n = (a.size() / CHUNK).as_ivec2();
     for cx in 0..n.x {
         for cz in 0..n.y {
-            let lo = Vec2::new(cx as f32, cz as f32) * CHUNK - half;
+            let lo = Vec2::new(cx as f32, cz as f32) * CHUNK + a.lo;
             // Outdoor spots in this block: open ground, not water, not inside a wall.
-            let spots: Vec<Vec2> = (0..12).map(|_| lo + Vec2::new(r.f(), r.f()) * CHUNK).filter(|p| city.building_at(*p).is_none() && city.water(*p).is_none() && p.abs().cmplt(half - 30.0).all()).collect();
+            let spots: Vec<Vec2> = (0..12).map(|_| lo + Vec2::new(r.f(), r.f()) * CHUNK).filter(|p| city.building_at(*p).is_none() && city.water(*p).is_none() && a.holds(*p, 30.0)).collect();
             let mid = lo + CHUNK / 2.0;
             if spots.len() < 4 || mid.distance(church.at(0.0, 25.0)) < 120.0 || mid.distance(start) < 95.0 || mid.distance(sites.trawler) < 110.0 || mid.distance(town::centre(city)) < 95.0 || mid.distance(sites.machine) < 95.0 {
                 continue;
@@ -430,24 +425,24 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
                 let near: Vec<Vec2> = spots.iter().copied().filter(|p| p.distance(c) < 30.0).collect();
                 let p = *r.pick(&near) + Vec2::new(r.range(-2.0, 2.0), r.range(-2.0, 2.0));
                 if city.building_at(p).is_none() {
-                    add(&mut pop, kind, up(p, city.ground(p)));
+                    add(pop, kind, up(p, city.ground(p)));
                 }
             }
         }
     }
+    }
     // Whoever belongs to the scenes.
-    let mut settlers = 0;
-    for s in scenes {
+    for s in scenes.iter().filter(|s| ph.owns(s.p)) {
         let mut b = crate::buildings::Built::default();
         if s.folk != Folk::Nobody && s.half > 0 && s.scene != Spot::Stockade {
             crate::details::build(s, city, blast, &mut b);
         }
         for p in b.people {
             if s.folk == Folk::Settlers {
-                add(&mut pop, Kind::Survivor(Who::Settler(settlers)), p);
-                settlers += 1;
+                add(pop, Kind::Survivor(Who::Settler(*settlers)), p);
+                *settlers += 1;
             } else if s.p.distance(start) > 60.0 {
-                add(&mut pop, Kind::Raider, p);
+                add(pop, Kind::Raider, p);
             }
         }
         if s.p.distance(start) < 60.0 || s.p.distance(church.at(0.0, 25.0)) < 120.0 || s.p.distance(town::centre(city)) < 80.0 || s.p.distance(sites.machine) < 80.0 {
@@ -457,7 +452,7 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
             for i in 0..n {
                 let p = s.p + Vec2::from_angle(s.yaw + i as f32 * 2.3) * d;
                 if city.building_at(p).is_none() && city.water(p).is_none() {
-                    add(&mut pop, kind, up(p, city.ground(p)));
+                    add(pop, kind, up(p, city.ground(p)));
                 }
             }
         };
@@ -476,6 +471,22 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
             _ => {}
         }
     }
+}
+
+pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites: &Sites, scenes: &[Placed], start: Vec2) -> Population {
+    let mut pop = Population { start, ..default() };
+    let mut r = Rng::new(2093);
+    let mut id = 1u64 << 42;
+    let mut add = |pop: &mut Population, kind: Kind, at: Vec3| {
+        id += 1;
+        // People are counted apart, so that no monster killed in an old save is one of them.
+        let id = if matches!(kind, Kind::Survivor(_)) { id | 1 << 46 } else { id };
+        pop.spawns.push(Spawn { id, kind, at });
+    };
+    let mut settlers = 0;
+    let [old, new] = city.phases();
+    wild(&old, city, blast, cover, church, sites, scenes, &mut pop, &mut r, &mut settlers, &mut add);
+    cover.see(city, &new);
     // Set pieces.
     let harpa = city.buildings.iter().find(|b| b.name.as_deref() == Some("Harpa")).expect("Harpa");
     for o in [Vec2::new(12.0, 6.0), Vec2::new(-20.0, -4.0), Vec2::new(22.0, -14.0)] {
@@ -513,15 +524,16 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
             add(&mut pop, Kind::Robot(Bot::FISH), up(p, city.ground(p)));
         }
     }
+    add(&mut pop, Kind::Robot(crate::cellars::WARD), city.cellars[2].mid());
+    let p = town::hekla(city);
+    add(&mut pop, Kind::Survivor(Who::Hekla), up(p, city.ground(p)));
+    wild(&new, city, blast, cover, church, sites, scenes, &mut pop, &mut r, &mut settlers, &mut add);
     // The rest did other work before.
     for s in &mut pop.spawns {
         if s.kind == Kind::Robot(Bot::GUARD) && s.at.xz().distance(harpa.centre) > 90.0 {
             s.kind = Kind::Robot(if s.at.xz().distance(sites.trawler) < 500.0 { Bot::FISH } else { [Bot::GUARD, Bot::GUARD, Bot::ROAD, Bot::MAIL][s.id as usize % 4] });
         }
     }
-    add(&mut pop, Kind::Robot(crate::cellars::WARD), city.cellars[2].mid());
-    let p = town::hekla(city);
-    add(&mut pop, Kind::Survivor(Who::Hekla), up(p, city.ground(p)));
     // Afterwards, so that the others keep their numbers in saved games.
     pop.spawns.retain(|s| matches!(s.kind, Kind::Survivor(_)) || s.at.xz().distance(sites.speaker) > 60.0);
     info!("{} creatures and people", pop.spawns.len());

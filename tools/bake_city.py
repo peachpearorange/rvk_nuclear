@@ -1,6 +1,10 @@
 """Turn OpenStreetMap + ArcticDEM into the compact city files the game embeds.
 
-usage: python tools/bake_city.py <osm_dir> <dsm.npy or 'fetch'>   (needs: numpy scipy shapely pyproj pillow rasterio)
+usage: python tools/bake_city.py <osm_dir> <dsm.npy or 'fetch'> [beyond]   (needs: numpy scipy shapely pyproj pillow rasterio)
+
+The first run makes the old map, the middle of town. After tools/looks.py and tools/signs.py, a second one with
+'beyond' adds the strips east and south of it, and changes nothing that is there: scenes, loot and saved games
+go by the numbers of the buildings.
 
 ArcticDEM is a 2 m *surface* model, so it includes rooftops. Masking out the building
 footprints and trees and interpolating gives bare ground; roof minus ground gives building height
@@ -23,22 +27,25 @@ from shapely.ops import linemerge, polygonize, split, unary_union
 from shapely.strtree import STRtree
 
 LON0, LAT0 = -21.9325, 64.1435
-HX, HY, STEP = 1300, 1380, 5          # half extents, terrain grid spacing
-DHX, DHY, DSTEP = 1400, 1500, 2       # DSM raster extents
+BEYOND = "beyond" in sys.argv[3:]
+OLD = (-1300, -1380, 1300, 1380)
+X0, Y0, X1, Y1 = (-1300, -2100, 2300, 1380) if BEYOND else OLD
+STEP = 5                              # terrain grid spacing
+DX0, DY0, DX1, DY1, DSTEP = X0 - 100, Y0 - 120, X1 + 100, Y1 + 120, 2  # DSM raster extents
 OUT = Path(__file__).resolve().parent.parent / "assets/city"; OUT.mkdir(parents=True, exist_ok=True)
 aeqd = pyproj.CRS.from_proj4(f"+proj=aeqd +lat_0={LAT0} +lon_0={LON0} +datum=WGS84")
 proj = pyproj.Transformer.from_crs(4326, aeqd, always_xy=True)
-world = box(-HX, -HY, HX, HY)
+world, old = box(X0, Y0, X1, Y1), box(*OLD)
 
 def fetch_dsm():
     import rasterio
     from rasterio.windows import from_bounds
     g = pyproj.Transformer.from_crs(aeqd, 3413, always_xy=True)
-    c = np.array([g.transform(x, y) for x in (-DHX, DHX) for y in (-DHY, DHY)])
+    c = np.array([g.transform(x, y) for x in (DX0, DX1) for y in (DY0, DY1)])
     (x0, y0), (x1, y1) = c.min(0) - 20, c.max(0) + 20
     with rasterio.open("https://pgc-opendata-dems.s3.us-west-2.amazonaws.com/arcticdem/mosaics/v4.1/2m/14_52/14_52_2_1_2m_v4.1_dem.tif") as d:
         w = from_bounds(x0, y0, x1, y1, d.transform); a = d.read(1, window=w); T = d.window_transform(w)
-    X, Y = np.meshgrid(np.arange(-DHX, DHX + 1, DSTEP), np.arange(-DHY, DHY + 1, DSTEP))
+    X, Y = np.meshgrid(np.arange(DX0, DX1 + 1, DSTEP), np.arange(DY0, DY1 + 1, DSTEP))
     gx, gy = g.transform(X.ravel(), Y.ravel()); ci, ri = ~T * (np.array(gx), np.array(gy))
     return ndimage.map_coordinates(a, [ri - .5, ci - .5], order=1).reshape(X.shape)
 
@@ -72,7 +79,7 @@ def polys(want):
 
 # ---------------------------------------------------------------- land and sea
 coast = [LineString(pts(w)) for w, (n, t) in ways.items() if t.get("natural") == "coastline"]
-bigbox = box(-HX - 40, -HY - 40, HX + 40, HY + 40)
+bigbox = world.buffer(40, join_style=2)
 cut = unary_union([bigbox.boundary] + [c.intersection(bigbox) for c in coast])
 votes = {}
 cells = list(polygonize(cut)); tree = STRtree(cells)
@@ -88,8 +95,8 @@ print("sea fraction", round(sea.area / bigbox.area, 3))
 water = [(p, t) for p, t in polys(lambda t: t.get("natural") == "water") if p.area > 400]
 
 # ---------------------------------------------------------------- ground from the surface model
-def raster(geoms, hx, hy, step, w, h):
-    im = Image.new("L", (w, h)); d = ImageDraw.Draw(im); f = lambda c: [((x + hx) / step, (y + hy) / step) for x, y in c]
+def raster(geoms, x0, y0, step, w, h):
+    im = Image.new("L", (w, h)); d = ImageDraw.Draw(im); f = lambda c: [((x - x0) / step, (y - y0) / step) for x, y in c]
     for g in geoms:
         for p in getattr(g, "geoms", [g]):
             if p.geom_type != "Polygon": continue
@@ -99,7 +106,7 @@ def raster(geoms, hx, hy, step, w, h):
 isb = lambda t: t.get("building", "no") not in ("no", "roof", "construction", "greenhouse", "ruins") and t.get("location") != "underground"
 raw = [(p, t) for p, t in polys(isb) if world.buffer(-12).contains(p) and p.area > 12]
 H, W = dsm.shape
-seaR = raster([sea], DHX, DHY, DSTEP, W, H)
+seaR = raster([sea], DX0, DY0, DSTEP, W, H)
 datum = float(np.median(dsm[seaR])); dsm = dsm - datum; print("sea datum", datum)
 # Bare ground: hide the houses, the woods and whatever else stands up from its surroundings, and stretch
 # the ground seen round each gap across it.
@@ -111,13 +118,13 @@ def fill(a, gap):
     return f
 woods = [p for p, t in polys(lambda t: t.get("natural") == "wood" or t.get("landuse") in ("forest", "cemetery"))]
 pit = Point(2, 730).buffer(130)  # Harpa was a hole in the ground when this was surveyed
-hide = raster([p.buffer(6) for p, _ in raw] + woods + [pit] + [p.buffer(20) for p, _ in water], DHX, DHY, DSTEP, W, H)
+hide = raster([p.buffer(6) for p, _ in raw] + woods + [pit] + [p.buffer(20) for p, _ in water], DX0, DY0, DSTEP, W, H)
 # Bushes hang over the shores of the lakes, so there it is the water that says how high the ground is.
 bare = dsm.copy()
 for p, _ in water:
-    m = raster([p], DHX, DHY, DSTEP, W, H)
+    m = raster([p], DX0, DY0, DSTEP, W, H)
     if not m.any(): continue
-    m, level = raster([p.buffer(5)], DHX, DHY, DSTEP, W, H), max(float(np.percentile(dsm[m], 25)), .6)
+    m, level = raster([p.buffer(5)], DX0, DY0, DSTEP, W, H), max(float(np.percentile(dsm[m], 25)), .6)
     bare[m] = level + .4; hide &= ~m
 g = fill(bare, hide)
 for r in range(2, 15, 3): hide |= g - ndimage.grey_opening(g, footprint=DISC(r)) > .12 * r + .3
@@ -129,9 +136,9 @@ low = ndimage.zoom(low, (H / low.shape[0], W / low.shape[1]), order=1)
 seen = ndimage.binary_opening(~hide, DISC(4))
 low += ndimage.gaussian_filter(fill(g - low, ~seen), 6)
 ground = low + (g - low) * ndimage.gaussian_filter(np.clip((ndimage.gaussian_filter(seen.astype(float), 12) - .2) / .3, 0, 1), 4)
-def at(arr, x, y): return ndimage.map_coordinates(arr, [(np.asarray(y) + DHY) / DSTEP, (np.asarray(x) + DHX) / DSTEP], order=1)
+def at(arr, x, y): return ndimage.map_coordinates(arr, [(np.asarray(y) - DY0) / DSTEP, (np.asarray(x) - DX0) / DSTEP], order=1)
 
-gx, gy = np.arange(-HX, HX + 1, STEP), np.arange(-HY, HY + 1, STEP); GX, GY = np.meshgrid(gx, gy)
+gx, gy = np.arange(X0, X1 + 1, STEP), np.arange(Y0, Y1 + 1, STEP); GX, GY = np.meshgrid(gx, gy)
 T = np.maximum(at(ground, GX.ravel(), GY.ravel()).reshape(GX.shape), 1.2)
 inside = contains_xy(sea, GX, GY); depth = ndimage.distance_transform_edt(inside) * STEP
 T = np.where(inside, np.maximum(-.8 - depth * .12, -9), T)
@@ -143,7 +150,18 @@ for p, t in water:
     d = ndimage.distance_transform_edt(m) * STEP; T = np.where(m, level - .5 - np.minimum(d * .06, 1.2), T)
     p = p.intersection(world).simplify(1)
     lakes += [{"level": round(level, 2), "ring": [[round(v, 1) for v in c] for c in q.exterior.coords[:-1]]} for q in getattr(p, "geoms", [p]) if not q.is_empty]
-(OUT / "terrain.bin").write_bytes((T * 100).round().astype("<i2").tobytes())
+T = (T * 100).round()
+if BEYOND:  # as it was in the old map, and smooth across the seam
+    city = json.loads((OUT / "city.json").read_text())
+    assert "half" in city or city["hi"] == [OLD[2], -OLD[1]], "bake the old map first"
+    was = np.frombuffer((OUT / "terrain.bin").read_bytes(), "<i2").reshape(OLD[3] // STEP * 2 + 1, -1)[:, :OLD[2] // STEP * 2 + 1].astype(float)
+    j, i = (OLD[1] - Y0) // STEP, (OLD[0] - X0) // STEP; h, w = was.shape
+    out = np.ones(T.shape, bool); out[j:j + h, i:i + w] = False
+    near = ndimage.distance_transform_edt(out, return_indices=True); k = np.clip(1 - near[0] * STEP / 60, 0, 1)
+    full = T.copy(); full[j:j + h, i:i + w] = was; diff = (full - T)[tuple(near[1])]
+    sea_or_lake = T < 0
+    T = np.where(out, np.where(sea_or_lake, T, T + diff * k), full)
+(OUT / "terrain.bin").write_bytes(T.astype("<i2").tobytes())
 
 # ---------------------------------------------------------------- buildings
 USE = [("medical", {"hospital", "clinic", "doctors", "pharmacy", "dentist", "chemist"}),
@@ -216,9 +234,9 @@ print("buildings", len(B), "height source", src, "levels", np.bincount([b["level
 # ---------------------------------------------------------------- roads and ground cover
 RW = {"motorway": 11, "trunk": 11, "primary": 10, "secondary": 9, "tertiary": 8, "residential": 6.5, "unclassified": 6.5, "living_street": 5.5, "service": 4, "pedestrian": 6, "taxiway": 16, "runway": 45}
 FOOT = {"footway": 2, "path": 1.8, "cycleway": 2.4, "steps": 2}
-R, px = [], 1.25; mw, mh = int(2 * HX / px), int(2 * HY / px)
+R, px = [], 1.25; mw, mh = int((X1 - X0) / px), int((Y1 - Y0) / px)
 layers = [Image.new("L", (mw, mh)) for _ in range(3)]; draw = [ImageDraw.Draw(l) for l in layers]
-tp = lambda c: [((x + HX) / px, (HY - y) / px) for x, y in c]
+tp = lambda c: [((x - X0) / px, (Y1 - y) / px) for x, y in c]
 def fill(i, p): [draw[i].polygon(tp(q.exterior.coords), fill=255) for q in getattr(p, "geoms", [p]) if q.geom_type == "Polygon"]
 def stroke(i, c, w):
     c = tp(c); draw[i].line(c, fill=255, width=max(1, round(w / px)), joint="curve")
@@ -241,7 +259,9 @@ for w, (n, t) in ways.items():
     if kind not in ("service", "runway", "taxiway"):
         for g in getattr(LineString(c).intersection(world), "geoms", [LineString(c).intersection(world)]):
             if not g.is_empty and g.length > 8: R.append({"w": RW[kind], "pts": [[round(v, 1) for v in q] for q in g.simplify(.5).coords]})
-img = Image.merge("RGB", [l.resize((mw // 1, mh // 1)) for l in layers]); img.save(OUT / "ground.png", optimize=True)
+img = Image.merge("RGB", layers)
+if BEYOND: img.paste(Image.open(OUT / "ground.png").convert("RGB").crop((0, 0, 2080, 2208)), (0, 0))
+img.save(OUT / "ground.png", optimize=True)
 trees = [[round(v, 1) for v in P[i]] for i, t in ntags.items() if t.get("natural") == "tree" and world.contains(Point(P[i]))]
 parks = [[[round(v, 1) for v in c] for c in p.simplify(1).exterior.coords[:-1]] for p, t in polys(lambda t: t.get("leisure") in ("park", "garden") or t.get("landuse") == "cemetery") if p.area > 500 and world.contains(p)]
 
@@ -273,12 +293,38 @@ PLACES = {"Hallgrímskirkja": (64.14175, -21.92665), "Harpa": (64.15035, -21.932
           "Alþingishúsið": (64.14675, -21.94025), "Lækjartorg": (64.14765, -21.93655), "Arnarhóll": (64.14805, -21.93320), "Hlemmur": (64.14325, -21.91480),
           "Landspítali": (64.13760, -21.92530), "BSÍ": (64.13765, -21.93445), "Grandi": (64.15430, -21.94930), "Þjóðminjasafn": (64.14175, -21.94850),
           "Austurvöllur": (64.14735, -21.94005), "Klambratún": (64.13790, -21.91350), "Háskóli Íslands": (64.14060, -21.94950), "Hólavallagarður": (64.14740, -21.94830),
-          "Laugavegur": (64.14470, -21.92340), "Ingólfstorg": (64.14865, -21.94140), "Reykjavíkurflugvöllur": (64.13450, -21.94100)}
+          "Laugavegur": (64.14470, -21.92340), "Perlan": (64.12915, -21.91890), "Kringlan": (64.13060, -21.89400), "Ingólfstorg": (64.14865, -21.94140), "Reykjavíkurflugvöllur": (64.13450, -21.94100)}
 places = {n: [round(v, 1) for v in proj.transform(lo, la)] for n, (la, lo) in PLACES.items()}
-json.dump({"half": [HX, HY], "step": STEP, "buildings": B, "roads": R, "lakes": lakes, "trees": trees, "parks": parks, "places": places, "things": things, "hedges": hedges},
-          open(OUT / "city.json", "w"), ensure_ascii=False, separators=(",", ":"))
+# Garden walls and fences, which the town is full of.
+WALLS = {"wall": "wall", "retaining_wall": "wall", "fence": "fence"}
+walls = [{"kind": WALLS[t["barrier"]], "pts": [[round(v, 1) for v in q] for q in g.simplify(.3).coords]} for w, (n, t) in ways.items() if t.get("barrier") in WALLS and len(pts(w)) > 1
+         for i in [LineString(pts(w)).intersection(world)] for g in getattr(i, "geoms", [i]) if g.geom_type == "LineString" and g.length > 2]
+new = {"buildings": B, "roads": R, "lakes": lakes, "trees": trees, "parks": parks, "places": places, "things": things, "hedges": hedges}
+if BEYOND:
+    kept = STRtree(gone := [Polygon(b["ring"]).buffer(0) for b in city["buildings"]])
+    def fresh(b):
+        p = Polygon(b["ring"]).buffer(0)
+        return all(gone[i].intersection(p).area < .1 * p.area for i in kept.query(p)) and not old.buffer(-12).contains(p)
+    apart = lambda q: not old.intersects(Point(q))
+    far = lambda ring: not old.contains(Polygon(ring))
+    core = {k: len(city[k]) for k in ("buildings", "roads")}
+    city["buildings"] += [b for b in B if fresh(b)]
+    for r in R:
+        g = LineString(r["pts"]).difference(old)
+        city["roads"] += [{"w": r["w"], "pts": [[round(v, 1) for v in q] for q in l.coords]} for l in getattr(g, "geoms", [g]) if l.length > 8]
+    city["lakes"] += [l for l in lakes if far(l["ring"])]
+    city["trees"] += [t for t in trees if apart(t)]
+    city["parks"] += [p for p in parks if far(p)]
+    city["things"] += [t for t in things if apart(t["at"])]
+    city["hedges"] += [h for h in hedges if not old.contains(LineString(h))]
+    new = {**city, "places": {**places, **city["places"]}, "core": core}
+# z is south, so the north edge comes first.
+new = {**new, "lo": [X0, -Y1], "hi": [X1, -Y0], "step": STEP, "walls": walls}
+new.pop("half", None)
+B, R, lakes, trees, parks, things, hedges = (new[k] for k in ("buildings", "roads", "lakes", "trees", "parks", "things", "hedges"))
+json.dump(new, open(OUT / "city.json", "w"), ensure_ascii=False, separators=(",", ":"))
 from collections import Counter
-print(Counter(t["kind"] for t in things), len(hedges), "hedges")
+print(Counter(t["kind"] for t in things), len(hedges), "hedges", len(walls), "walls")
 print("roads", len(R), "lakes", len(lakes), "trees", len(trees), "parks", len(parks), "terrain", T.shape, round(T.min(), 1), round(T.max(), 1))
 print({f.name: f.stat().st_size // 1024 for f in OUT.iterdir()})
 print({n: (p, round(float(at(ground, *[[v] for v in p])[0]), 1)) for n, p in places.items()})

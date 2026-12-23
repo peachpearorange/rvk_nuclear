@@ -130,6 +130,57 @@ pub fn boulder(g: &mut Geo, r: &mut Rng, c: Vec3, h: Vec3, col: Vec3) {
     }
 }
 
+/// Blasted rock: flat sides with worn edges, `h` its half size.
+pub fn rock(g: &mut Geo, r: &mut Rng, c: Vec3, h: Vec3, col: Vec3) {
+    let q = Quat::from_euler(EulerRot::YXZ, r.range(0.0, 6.3), r.range(-0.3, 0.3), r.range(-0.3, 0.3));
+    g.blocks.push((c, h * 0.85, q));
+    // Three outlines with their corners cut off, the top one drawn in.
+    let ring = [(-1.0, 1.0), (0.62, 0.97), (1.0, 0.7)].map(|(y, wide)| {
+        std::array::from_fn::<Vec3, 8, _>(|i| {
+            let (a, cut) = ([(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)][i / 2], r.range(0.45, 0.8));
+            let (x, z) = if (i % 2 == 0) == (i / 2 % 2 == 0) { (1.0, cut) } else { (cut, 1.0) };
+            c + q * (h * Vec3::new(a.0 * x * wide, y + r.range(-0.1, 0.1), a.1 * z * wide) * r.range(0.9, 1.08))
+        })
+    });
+    let col = col * r.range(0.75, 1.25);
+    for i in 0..8 {
+        let k = (i + 1) % 8;
+        for b in ring.windows(2) {
+            g.face(b[0][k], b[0][i], b[1][i], b[1][k], col);
+        }
+    }
+    let t = &ring[2];
+    g.fan(&[t[7], t[6], t[5], t[4], t[3], t[2], t[1], t[0]], &[7, 6, 5, 4, 3, 2, 1, 0].map(|i: usize| t[i].xz() / 2.0), col * 1.1);
+}
+/// Bedrock that the ice has scraped round, with moss on what lies flat.
+pub fn outcrop(g: &mut Geo, r: &mut Rng, c: Vec3, h: Vec3, col: Vec3) {
+    const N: usize = 18;
+    const M: usize = 8;
+    let (q, seed) = (yaw(r.range(0.0, 6.3)), r.u() % 9999);
+    g.blocks.push((c, h * 0.7, q));
+    let p = |i: usize, j: usize| {
+        let (a, e) = (i as f32 / N as f32 * 6.2832, (j as f32 / M as f32 * 1.2 - 0.2) * 1.5708);
+        let d = Vec3::new(a.cos() * e.cos(), e.sin(), a.sin() * e.cos());
+        c + q * (d * h * (0.75 + 0.5 * noise(Vec2::new(d.x + d.y * 0.7, d.z - d.y * 0.6) * 1.7 + 9.0, seed)))
+    };
+    let k = g.v.len() as u32;
+    for j in 0..=M {
+        for i in 0..=N {
+            let at = p(i, j);
+            let up = p(i, (j + 1).min(M)) - p(i, j.min(M - 1).max(1) - 1);
+            let n = if j == M { Vec3::Y } else { up.cross(p(i + 1, j) - p(i + N - 1, j)).normalize_or(Vec3::Y) };
+            let moss = ((n.y - 0.55) * 4.0).clamp(0.0, 1.0) * ((noise(at.xz() * 1.8, seed + 1) - 0.42) * 6.0).clamp(0.0, 1.0);
+            g.vert(at, n, Vec3::X, at.xz() * 0.4 + Vec2::splat(at.y * 0.4), col.lerp(Vec3::new(0.1, 0.105, 0.045), moss) * r.range(0.93, 1.07));
+        }
+    }
+    for j in 0..M as u32 {
+        for i in 0..N as u32 {
+            let [a, b, d, e] = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)].map(|(i, j)| k + j * (N as u32 + 1) + i);
+            g.idx.extend([a, b, d, a, d, e]);
+        }
+    }
+}
+
 /// Heap of rubble you can walk up, with slabs, timber and bent steel sticking out.
 pub fn heap(city: &City, out: &mut Built, r: &mut Rng, p: Vec2, rad: f32, h: f32, col: Vec3) {
     const N: usize = 9;

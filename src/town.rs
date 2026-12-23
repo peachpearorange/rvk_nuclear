@@ -33,11 +33,11 @@ fn dip(r: f32) -> f32 {
 
 /// Shape the ground: level under the wall, a bowl inside.
 pub fn dig(city: &mut City) {
-    let (c, half) = (centre(city), Vec2::from(city.half));
+    let (c, lo) = (centre(city), city.lo());
     let base = (0..24).map(|i| city.ground(c + Vec2::from_angle(i as f32 * 0.2618) * WALL)).sum::<f32>() / 24.0;
     for j in 0..city.nz {
         for i in 0..city.nx {
-            let r = (Vec2::new(i as f32, j as f32) * city.step - half).distance(c);
+            let r = (Vec2::new(i as f32, j as f32) * city.step + lo).distance(c);
             if r < WALL + 14.0 {
                 let h = &mut city.height[j * city.nx + i];
                 let out = ((r - WALL - 3.0) / 11.0).clamp(0.0, 1.0);

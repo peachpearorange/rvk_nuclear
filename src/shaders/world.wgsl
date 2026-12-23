@@ -18,7 +18,7 @@ struct Frame {
     splits: vec4<f32>,            // cascade ends, metres; w = number of lights
     eye: vec4<f32>,
     ahead: vec4<f32>,
-    half: vec4<f32>,              // map half size, crater x and z
+    map: vec4<f32>,               // the corner of the map, and its size
     lights: array<Light, 16>,
     roof: mat4x4<f32>,            // straight down, onto layer 3 of the shadow map
     air: Air,
@@ -177,7 +177,7 @@ fn open_sky(world: vec3<f32>, n: vec3<f32>) -> f32 {
 }
 /// Beyond the shadow maps: shadows worked out when the game starts, see distance.rs.
 fn far_shade(world: vec3<f32>, n: vec3<f32>) -> f32 {
-    let uv = (world.xz + n.xz * 1.6 + F.half.xy) / (2.0 * F.half.xy);
+    let uv = (world.xz + n.xz * 1.6 - F.map.xy) / F.map.zw;
     if any(uv != clamp(uv, vec2(0.0), vec2(1.0))) { return 1.0; }
     return smoothstep(-0.9, 0.5, world.y - 127.5 * textureSampleLevel(mask, smooth_s, uv, 0.0).a);
 }
@@ -420,19 +420,21 @@ fn crease(p: vec3<f32>) -> f32 {
 @fragment fn fs_ground(i: Out) -> @location(0) vec4<f32> {
     let p = i.world.xz;
     let grey = vec3(0.333);
-    let m = textureSample(mask, smooth_s, (p + F.half.xy) / (2.0 * F.half.xy)).rgb;
+    let m = textureSample(mask, smooth_s, (p - F.map.xy) / F.map.zw).rgb;
     let r = textureSample(cols, tile, p / 5.0, 7);
     let cs = textureSample(cols, tile, p / 4.0, 8);
     let c = mix(cs.rgb, vec3(dot(cs.rgb, grey)), 0.6);
     // Volcanic soil: greyer and darker than the source photo.
     let gs = textureSample(cols, tile, p / 4.0, 9);
-    let g = mix(gs.rgb, vec3(dot(gs.rgb, grey)), 0.55) * 0.8;
+    let g = mix(gs.rgb, vec3(dot(gs.rgb, grey)), 0.8) * 0.8;
     let g2 = textureSample(cols, tile, p / 23.0, 9).rgb;
     let b = textureSample(cols, tile, p / 3.5, 6);
     let large = dot(g2, grey);           // breaks up tiling
     let fine = dot(g, grey);
-    // Dead yellow grass in what used to be parks, bare soil elsewhere.
+    // Dead yellow grass in what used to be parks, grey stone elsewhere, and moss on both.
+    let moss = smoothstep(0.42, 0.62, blobs(p / 4.3) * 0.6 + blobs(p / 1.3) * 0.25 + (large - 0.35) * 0.8);
     var col = mix(g * 0.85, g * vec3(0.92, 0.88, 0.62) + vec3(0.015, 0.013, 0.0), m.b * 0.8);
+    col = mix(col, g * vec3(0.86, 0.95, 0.4), moss * 0.85);
     // Pavement and asphalt, with soil creeping over the edges and through the cracks.
     let creep = smoothstep(0.25, 0.75, m.g + (fine - 0.35) * 0.9 + (large - 0.35) * 0.8);
     col = mix(col, c * 0.62, creep * step(0.05, m.g));
@@ -467,6 +469,7 @@ fn crease(p: vec3<f32>) -> f32 {
         let own = fract(sin(dot(id, vec2(12.99, 78.23))) * 43758.5);
         let joint = 1.0 - smoothstep(0.02, 0.05, min(e.x, e.y));
         col *= 1.0 + slab * (0.3 * (own - 0.5) - 0.5 * joint);
+        col = mix(col, vec3(0.075, 0.085, 0.03), slab * joint * moss);
         lift += slab * (0.025 * (own - 0.5) - 0.03 * joint);
     }
     let N = normalize(i.nor);

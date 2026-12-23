@@ -253,7 +253,7 @@ mod tests {
         let (city, blast, cover) = crate::world::make();
         let (mut all, mut into, mut things, mut lost) = (Built::default(), 0, 0, 0);
         let (mut houses, mut whole) = (0, 0);
-        for i in (0..city.buildings.len()).step_by(9) {
+        for i in (0..city.buildings.len()).step_by(3) {
             let plan = Plan::new(&city, &blast, i);
             let mut b = Built::default();
             plan.near(&city, &blast, &cover, &mut b);
@@ -267,6 +267,16 @@ mod tests {
             let mut solids = Solids::default();
             b.shapes.drain(..).for_each(|s| solids.add(1, s));
             solids.harden(&city, 1, b.geo.iter());
+            // A house may lean on the next one, which then has the wall between them.
+            for k in if locked { 0..plan.b.poly.len() } else { 0..0 } {
+                let (p, q) = (plan.b.poly[k], plan.b.poly[(k + 1) % plan.b.poly.len()]);
+                let m = (p + q) / 2.0;
+                if let Some(next) = [1.0, -1.0].iter().filter_map(|s| city.building_at(m + (q - p).perp().normalize_or_zero() * 0.6 * *s)).find(|n| *n != i) {
+                    let mut b = Built::default();
+                    Plan::new(&city, &blast, next).near(&city, &blast, &cover, &mut b);
+                    b.shapes.drain(..).for_each(|s| solids.add(2, s));
+                }
+            }
             // Once with every door inside unlocked, and once as it is.
             let mut found = [0, 0];
             for (k, bare) in [true, false].into_iter().enumerate() {

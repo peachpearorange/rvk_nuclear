@@ -172,12 +172,12 @@ fn wrap(s: &str, n: usize) -> String {
 
 /// Top-down map drawn from the same data as the world.
 pub fn map_image(city: &City, blast: &Blast, cover: &Cover) -> Pixels {
-    let (h, half) = (1800u32, Vec2::from(city.half));
-    let w = (h as f32 * half.x / half.y) as u32;
+    let (h, all) = (1800u32, city.all());
+    let w = (h as f32 * all.size().x / all.size().y) as u32;
     let mut d = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
         for x in 0..w {
-            let p = Vec2::new((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32) * 2.0 * half - half;
+            let p = Vec2::new((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32) * all.size() + all.lo;
             let k = if city.water(p).is_some() {
                 0.02
             } else if p.distance(blast.zero) < blast.crater_r {
@@ -207,30 +207,30 @@ pub struct MapView {
 }
 impl MapView {
     /// Metres to one screen height.
-    fn span(&self, half: Vec2) -> f32 {
-        2.0 * half.y / self.zoom
+    fn span(&self, all: Area) -> f32 {
+        all.size().y / self.zoom
     }
-    fn steer(&mut self, keys: &Input, dt: f32, half: Vec2, me: Vec2) {
+    fn steer(&mut self, keys: &Input, dt: f32, all: Area, me: Vec2) {
         let key = |a: Key, b: Key| (keys.pressed(a) || keys.pressed(b)) as i32 as f32;
         let go = Vec2::new(key(Key::KeyD, Key::ArrowRight) - key(Key::KeyA, Key::ArrowLeft), key(Key::KeyS, Key::ArrowDown) - key(Key::KeyW, Key::ArrowUp));
-        self.at += go * self.span(half) * 0.7 * dt;
+        self.at += go * self.span(all) * 0.7 * dt;
         let moved = keys.mouse / 800.0;
         if keys.button[0] {
-            self.at -= moved * self.span(half);
+            self.at -= moved * self.span(all);
         }
         self.pointer = (self.pointer + moved).clamp(Vec2::new(-0.9, -0.5), Vec2::new(0.9, 0.5));
         if keys.wheel != 0.0 {
             // What is under the pointer stays there.
-            let old = self.span(half);
+            let old = self.span(all);
             self.zoom = (self.zoom * 1.25f32.powf(keys.wheel.clamp(-3.0, 3.0))).clamp(1.0, 14.0);
-            self.at += self.pointer * (old - self.span(half));
+            self.at += self.pointer * (old - self.span(all));
         }
         if keys.just_pressed(Key::Space) {
             (self.at, self.zoom, self.pointer) = (me, self.zoom.max(5.0), Vec2::ZERO);
         }
         // No further than a little past the edge.
-        let far = (half - 0.4 * self.span(half)).max(Vec2::ZERO);
-        self.at = self.at.clamp(-far, far);
+        let (mid, far) = ((all.lo + all.hi) / 2.0, (all.size() / 2.0 - 0.4 * self.span(all)).max(Vec2::ZERO));
+        self.at = self.at.clamp(mid - far, mid + far);
     }
 }
 
@@ -400,11 +400,11 @@ pub fn menus(g: &mut Game) {
         *last = *mode;
         *cur = 0;
         *map = MapView { at: me, zoom: map.zoom.max(1.0), ..*map };
-        map.steer(keys, 0.0, Vec2::from(city.half), me);
+        map.steer(keys, 0.0, city.all(), me);
         return;
     }
     if *mode == Mode::Map {
-        map.steer(keys, *dt, Vec2::from(city.half), me);
+        map.steer(keys, *dt, city.all(), me);
         return;
     }
     if *mode == Mode::Play {
@@ -1005,11 +1005,11 @@ fn tabs(all: &[&str], open: usize) -> String {
 }
 
 fn map_page(g: &Game, u: &mut Ui) {
-    let (m, half) = (g.map, Vec2::from(g.city.half));
+    let (m, all) = (g.map, g.city.all());
     let mid = Vec2::new(u.w, u.h) / 2.0;
-    let k = u.h / m.span(half);
+    let k = u.h / m.span(all);
     let at = |p: Vec2| mid + (p - m.at) * k;
-    let (a, b) = (at(-half) * u.k, at(half) * u.k);
+    let (a, b) = (at(all.lo) * u.k, at(all.hi) * u.k);
     u.quad(a.x, a.y, b.x - a.x, b.y - a.y, [0.0, 0.0, 1.0, 1.0], GREEN, 2);
     for n in &g.found {
         let p = at(g.city.place(n));

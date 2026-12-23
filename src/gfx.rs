@@ -17,6 +17,8 @@ const FALL: f32 = 7000.0;
 const CELL: f32 = 20.0;
 /// Beyond this the ground is drawn coarsely.
 const FINE: f32 = 150.0;
+/// And how far the cars and trees of distant streets have more than a few triangles.
+const SMALL: f32 = 450.0;
 /// The nearest shadows are drawn anew every frame, the others at least once in so many.
 const KEEP: [u32; 3] = [1, 3, 8];
 const DEPTH: TextureFormat = TextureFormat::Depth32Float;
@@ -39,10 +41,19 @@ struct Cell {
     lo: Vec3,
     hi: Vec3,
 }
+/// What a static mesh is of. Some come in two versions, for near and far.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Of {
+    Things,
+    /// Parts 0 and 1.
+    Ground,
+    /// Cars, trees and lamps of distant streets, parts 1 and 3.
+    Dots,
+}
 struct Static {
     b: Buffers,
     cells: Vec<Cell>,
-    ground: bool,
+    of: Of,
     shown: bool,
     shadow: bool,
 }
@@ -98,7 +109,7 @@ pub struct Scene {
     pub turn: Quat,
     /// Vertical, radians.
     pub fov: f32,
-    pub half: Vec2,
+    pub map: crate::city::Area,
     pub lights: Vec<Light>,
     /// Rigid models where they stand.
     pub props: Vec<(usize, Mat4)>,
@@ -128,7 +139,7 @@ struct FrameData {
     splits: Vec4,
     eye: Vec4,
     ahead: Vec4,
-    half: Vec4,
+    map: Vec4,
     lights: [[Vec4; 2]; MAX_LIGHTS],
     roof: Mat4,
     air: Air,
@@ -210,7 +221,9 @@ impl Gfx {
         let samples = 4;
 
         // ---- textures
-        const TEX: [(&[u8], &[u8]); 10] = {
+        // Statics, or the compiler may put them in twice.
+        static LEAVES: &[u8] = include_bytes!("../assets/textures/leaves.png");
+        static TEX: [(&[u8], &[u8]); 10] = {
             macro_rules! t {
                 ($c:literal, $n:literal) => {
                     (include_bytes!(concat!("../assets/textures/", $c, "_col.jpg")), include_bytes!(concat!("../assets/textures/", $n, "_nor.jpg")))
@@ -221,7 +234,7 @@ impl Gfx {
         let mut cols: Vec<Pixels> = TEX.iter().map(|t| jpeg(t.0)).collect();
         let nors: Vec<Pixels> = TEX[..7].iter().map(|t| jpeg(t.1)).collect();
         cols.iter_mut().enumerate().for_each(|(i, c)| crate::relief::sink(c, nors.get(i)));
-        cols.push(png(include_bytes!("../assets/textures/leaves.png")));
+        cols.push(png(LEAVES));
         let cols = texture(&device, &queue, &cols, TextureFormat::Rgba8UnormSrgb, true);
         let nors = texture(&device, &queue, &nors, TextureFormat::Rgba8Unorm, true);
         let mask = texture(&device, &queue, std::slice::from_ref(mask), TextureFormat::Rgba8Unorm, false);
@@ -409,11 +422,11 @@ impl Gfx {
     }
     /// Upload world geometry: closed and two-sided surfaces, then those that cast no shadow. Returns a handle.
     /// For ground: the fine one, then the coarse one.
-    pub fn add_static(&mut self, parts: [&Geo; 4], ground: bool, shadow: bool) -> usize {
+    pub fn add_static(&mut self, parts: [&Geo; 4], of: Of, shadow: bool) -> usize {
         let mut cells: Vec<Cell> = vec![];
         let mut start = 0;
         // Ground and the shells of distant streets are small enough as they come.
-        let size = if ground || parts[0].is_empty() { 1e6 } else { CELL };
+        let size = if of == Of::Ground || parts[0].is_empty() { 1e6 } else { CELL };
         let sorted: Vec<Geo> = parts
             .iter()
             .enumerate()
@@ -432,7 +445,7 @@ impl Gfx {
                 Geo { v: g.v.clone(), idx: tri.iter().flat_map(|t| t.1).collect(), ..default() }
             })
             .collect();
-        let s = Some(Static { b: self.buffers([&sorted[0], &sorted[1], &sorted[2], &sorted[3]]), cells, ground, shown: true, shadow });
+        let s = Some(Static { b: self.buffers([&sorted[0], &sorted[1], &sorted[2], &sorted[3]]), cells, of, shown: true, shadow });
         (self.roof_at, self.sun_at) = (None, [None; 3]);
         match self.statics.iter().position(|s| s.is_none()) {
             Some(i) => {
@@ -507,7 +520,7 @@ impl Gfx {
         let above = (s.eye / 8.0).round() * 8.0;
         let roof = Mat4::orthographic_rh(-ROOF, ROOF, -ROOF, ROOF, 0.0, 200.0) * Mat4::look_to_rh(above + Vec3::Y * 120.0, Vec3::NEG_Y, Vec3::NEG_Z);
         let roof_old = self.roof_at.replace(above) == Some(above);
-        let data = FrameData { roof, air: s.air, clip, unclip: far_dir, shadow, splits: Vec3::from(SPLITS).extend(s.lights.len().min(MAX_LIGHTS) as f32), eye: s.eye.extend(0.0), ahead: ahead.extend(0.0), half: s.half.extend(0.0).extend(0.0), lights };
+        let data = FrameData { roof, air: s.air, clip, unclip: far_dir, shadow, splits: Vec3::from(SPLITS).extend(s.lights.len().min(MAX_LIGHTS) as f32), eye: s.eye.extend(0.0), ahead: ahead.extend(0.0), map: Vec4::from((s.map.lo, s.map.size())), lights };
         self.queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&data));
         let tan = (s.fov / 2.0).tan();
         self.queue.write_buffer(&self.view, 0, bytemuck::cast_slice(&[tan * aspect, tan, w as f32, h as f32]));
@@ -568,8 +581,11 @@ impl Gfx {
 
         // ---- draw
         let far = |c: &Cell| s.eye.distance(s.eye.clamp(c.lo, c.hi));
-        // Of the ground, one of the two versions.
-        let right = |s: &Static, c: &Cell| !s.ground || (far(c) > FINE) == (c.part == 1);
+        let right = |s: &Static, c: &Cell| match s.of {
+            Of::Things => true,
+            Of::Ground => (far(c) > FINE) == (c.part == 1),
+            Of::Dots => (far(c) > SMALL) == (c.part == 3),
+        };
         let shown = match &self.surface {
             Some(s) => match s.get_current_texture() {
                 Ok(t) => Some(t),
@@ -649,9 +665,9 @@ impl Gfx {
                 .collect();
             for (pipe, ground, part, leaf) in [(&self.pipes.world, false, 0, false), (&self.pipes.world_open, false, 1, false), (&self.pipes.ground, true, 0, false), (&self.pipes.leaf, false, 1, true)] {
                 p.set_pipeline(pipe);
-                for (s, cells) in near.iter().zip(&cells).filter(|(s, _)| s.ground == ground) {
+                for (s, cells) in near.iter().zip(&cells).filter(|(s, _)| (s.of == Of::Ground) == ground) {
                     s.b.set(&mut p);
-                    for c in cells.iter().filter(|c| s.ground || c.part % 2 == part && c.leaf == leaf) {
+                    for c in cells.iter().filter(|c| ground || c.part % 2 == part && c.leaf == leaf) {
                         p.draw_indexed(c.from..c.to, 0, 0..1);
                     }
                 }

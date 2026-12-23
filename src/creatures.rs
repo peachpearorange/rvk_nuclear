@@ -634,7 +634,7 @@ fn stella(m: &mut Rigged, open: &mut Rigged) {
 fn gunnar(m: &mut Rigged, open: &mut Rigged) {
     person(m, open, &look("gunnar"), 0.75, Some(v3(0.2, 0.15, 0.07)));
     // Checked shirt, green apron.
-    shirt(m, v3(0.3, 0.07, 0.05), 1.0, 0.05, true);
+    shirt(m, v3(0.3, 0.07, 0.05), CHECKS, 0.05, true);
     let green = v3(0.075, 0.1, 0.05);
     let mut c = cloth(green);
     c.rough.0 = 0.004;
@@ -687,7 +687,7 @@ fn citizen(m: &mut Rigged, open: &mut Rigged, name: &str) {
             goggles(m);
         }
         "disa" => {
-            shirt(m, v3(0.38, 0.36, 0.32), 2.0, 0.0, true);
+            shirt(m, v3(0.38, 0.36, 0.32), STRIPES, 0.0, true);
             overalls(m, v3(0.08, 0.16, 0.19));
             sneakers(m, v3(0.35, 0.3, 0.05));
         }
@@ -699,9 +699,9 @@ fn citizen(m: &mut Rigged, open: &mut Rigged, name: &str) {
             glasses(m, v3(0.25, 0.25, 0.25), true);
         }
         "hekla" => {
-            fatigues(m, v3(0.12, 0.13, 0.08), 3.0);
+            fatigues(m, v3(0.12, 0.13, 0.08), BLOTS);
             vest(m, v3(0.05, 0.055, 0.05));
-            pants(m, v3(0.12, 0.13, 0.08), true, 3.0);
+            pants(m, v3(0.12, 0.13, 0.08), true, BLOTS);
             work_boots(m, brown, false);
             carbine(m);
             m.bind(HELD);
@@ -771,7 +771,7 @@ fn raider(m: &mut Rigged, _open: &mut Rigged, kind: usize) {
             helmet(m, v3(0.1, 0.105, 0.075));
         }
         _ => {
-            fatigues(m, v3(0.17, 0.13, 0.075), 3.0);
+            fatigues(m, v3(0.17, 0.13, 0.075), BLOTS);
             pants(m, v3(0.05, 0.05, 0.045), true, 0.0);
             hard_hat(m, v3(0.45, 0.06, 0.03));
             m.slab(Mat::Metal, v3(0.0, 1.25, 0.172), v3(0.13, 0.14, 0.004), 0.003, rx(-0.05), v3(0.2, 0.17, 0.13));

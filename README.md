@@ -18,12 +18,12 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 | E | take, talk, read a computer, use workbench, sleep in a bed or on a mattress (saves the game) |
 | Left / right mouse, R | attack, aim, reload (hold R to put the weapon away or take it out) |
 | Looking into a container or at a body | wheel to select, E to take, R to take everything |
-| 1 2 3 | crowbar, pistol, rifle |
+| 1 2 3 | something to strike with, a pistol or submachine gun, a rifle or shotgun (again for the next one you have) |
 | G | throw a grenade |
 | C | sneak, and stand up again |
 | F | light |
 | Tab, M, P | items, map, perks (Q switches between them and the quests), on a console that runs on plutonium |
-| In lists | W/S or wheel to select (hold to keep going), A/D for the sections of items and perks |
+| In lists | W/S or wheel to select (hold to keep going), A/D for the sections of items, perks and the workbench |
 | On the map | drag or WASD to move, wheel to zoom, Space to find yourself |
 | Esc | close a menu, release the mouse |
 
@@ -32,7 +32,15 @@ A new game opens with a short film (`src/intro.rs`). Space, E, Enter or Esc skip
 Dying takes you back to where you last slept. The game keeps one save, in `~/.rvk_nuclear.json` or the browser's storage.
 
 Junk breaks down into components at a workbench: raider forts, dead hamlets and old workshops have them. Old food heals slowly and adds radiation. Radiation lowers your maximum health until you flush it.
+A computer is read on its own screen: you lean in to it, and back out when you leave.
 The clicking gets faster where it is worse: the crater, and downwind to the east.
+
+## Weapons and clothes
+
+Besides the crowbar, pistol and rifle there are knives, bats, machetes, axes, spears, sledgehammers, a submachine gun and a shotgun. They lie in containers and in raiders' pockets, are for sale, and most can be made at a workbench (the guns take the perk Byssusmiður).
+In the last section of the workbench, BREYTINGAR, you improve what you have: a sharper edge, nails, a heavier head, a wrapped grip, a longer barrel or a silencer, a big magazine, a red dot sight. They show on the weapon and are lost if you sell or drop it.
+
+You can wear one thing each on head, body, feet and back, and one kind of armour. E in the item list puts it on or takes it off. Clothes stop a little of each blow; a gas mask and a radiation suit keep radiation out, a backpack carries 25 kg more, sneakers are quick, tyres are slow, and fatigues are harder to see when you sneak. What they do is written in `Item::def` in `src/items.rs`, the rest is in `src/gear.rs`.
 
 ## Sneaking
 
@@ -122,10 +130,13 @@ and the map is wrong near Tjörnin.
 - `src/gfx.rs` and `src/shaders/`: the renderer. Three shadow maps, fog, a few point lights, one vertex format. `src/relief.rs` works out from each texture where its hollows are, for small shadows in the surface; `crevice.wgsl` darkens corners and creases at half resolution.
 - `src/creatures.rs`: people and creatures. Bodies are blobs of clay melted together and meshed (`src/sculpt.rs`), then moved by
   two-bone limbs and stepping cycles written in code.
+- `src/heads.rs`: faces are clay as well, shaped by some twenty sliders (jaw, brow, nose, lips, age and so on). Those with names have theirs written down; settlers are dealt theirs from their number. Hair, brows and beards are strips of strands that the shader cuts out, grown from the scalp and combed.
+- `src/clothes.rs`: what people wear, and the same pieces as things to find.
 - `src/weather.rs`: overcast, clear, fog, rain, snow and radiation storms, one drifting into the next.
 - `src/effects.rs`: muzzle flashes, blood, sparks, bullet holes, grenades.
 - `src/music.rs`, `src/sound.rs`: every sound and the music are computed when the game starts.
-- `src/models.rs`: weapons, furniture and junk, from boxes, lathed shapes, pipes and clay.
+- `src/arms.rs`: the newer weapons and what is fitted to them.
+- `src/models.rs`: older weapons, furniture and junk, from boxes, lathed shapes, pipes and clay.
 
 `tools/fetch_assets.py` rebuilds the textures, except the leaves, which `tools/leaves.py` draws. None of the tools are needed to play.
 

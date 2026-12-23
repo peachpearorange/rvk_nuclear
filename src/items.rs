@@ -1,5 +1,6 @@
 //! Items, what junk breaks down into, loot tables and crafting recipes. All plain data.
 use crate::city::Rng;
+use crate::gear::{Slot, Wear};
 use crate::perks::Perk;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -21,6 +22,10 @@ pub enum Item {
     AtomClock, RadioTube, MagnetCoil,
     Record, Ticket,
     Krona,
+    // to strike and shoot with
+    Knife, Bat, Machete, Axe, Spear, Sledge, Smg, Shotgun, Shells,
+    // to wear
+    Lopapeysa, Parka, LeatherJacket, Fatigues, RadSuit, Beanie, HardHat, Helmet, GasMask, SignArmour, TyreArmour, Vest, Sneakers, WorkBoots, Backpack,
 }
 use Item::*;
 
@@ -37,6 +42,7 @@ pub enum Use {
     Money,
     Ammo,
     Weapon(Weapon),
+    Wear(Wear),
     /// Damage at the centre.
     Thrown(f32),
     Quest,
@@ -49,6 +55,22 @@ pub struct Weapon {
     pub ammo: Option<Item>,
     pub clip: u32,
     pub spread: f32,
+    /// How many pellets the damage is shared between.
+    pub shots: u32,
+    /// Keeps firing while the button is held.
+    pub auto: bool,
+    /// How far away a shot is heard, metres.
+    pub loud: f32,
+    /// Degrees in view when aiming.
+    pub zoom: f32,
+}
+impl Weapon {
+    const fn melee(damage: f32, range: f32, delay: f32) -> Use {
+        Use::Weapon(Weapon { damage, range, delay, ammo: None, clip: 0, spread: 0.0, shots: 1, auto: false, loud: 0.0, zoom: 42.0 })
+    }
+    const fn gun(damage: f32, range: f32, delay: f32, ammo: Item, clip: u32, spread: f32) -> Weapon {
+        Weapon { damage, range, delay, ammo: Some(ammo), clip, spread, shots: 1, auto: false, loud: 45.0, zoom: 42.0 }
+    }
 }
 pub struct Def {
     pub name: &'static str,
@@ -110,9 +132,9 @@ impl Item {
             Steam => d("Gufa", 0.1, "inhaler", 1.0, 0.0, Drug(10.0, 0.15)),
             PistolAmmo => d("9 mm skot", 0.01, "ammo_box", 0.8, 0.0, Ammo),
             RifleAmmo => d("7,62 skot", 0.02, "ammo_box", 1.0, 0.0, Ammo),
-            Crowbar => d("Kúbein", 3.0, "crowbar", 1.0, 0.02, Weapon(self::Weapon { damage: 22.0, range: 2.4, delay: 0.55, ammo: None, clip: 0, spread: 0.0 })),
-            Pistol => d("9 mm skammbyssa", 2.0, "pistol", 1.0, 0.017, Weapon(self::Weapon { damage: 24.0, range: 90.0, delay: 0.24, ammo: Some(PistolAmmo), clip: 12, spread: 0.014 })),
-            Rifle => d("Veiðiriffill", 6.0, "rifle", 1.0, 0.024, Weapon(self::Weapon { damage: 75.0, range: 300.0, delay: 1.3, ammo: Some(RifleAmmo), clip: 5, spread: 0.002 })),
+            Crowbar => d("Kúbein", 3.0, "crowbar", 1.0, 0.02, self::Weapon::melee(22.0, 2.4, 0.55)),
+            Pistol => d("9 mm skammbyssa", 2.0, "pistol", 1.0, 0.017, Weapon(self::Weapon::gun(24.0, 90.0, 0.24, PistolAmmo, 12, 0.014))),
+            Rifle => d("Veiðiriffill", 6.0, "rifle", 1.0, 0.024, Weapon(self::Weapon { zoom: 22.0, ..self::Weapon::gun(75.0, 300.0, 1.3, RifleAmmo, 5, 0.002) })),
             Grenade => d("Handsprengja", 0.5, "grenade", 1.0, 0.03, Thrown(crate::effects::BLAST_DAMAGE)),
             ArmourPlate => d("Brynplata úr skroti", 4.0, "armour_plate", 1.0, 0.0, Component),
             PumpController => d("Dælustýring", 2.0, "pump_controller", 1.0, 0.0, Quest),
@@ -121,11 +143,38 @@ impl Item {
             MagnetCoil => d("Segulspóla", 6.0, "magnet_coil", 1.0, 0.0, Quest),
             Record => d("Plata nr. 5", 0.2, "record", 1.0, 0.0, Quest),
             Ticket => d("Boðsmiði í Hörpu", 0.0, "ticket", 1.0, 0.0, Quest),
+            Knife => d("Hnífur", 0.3, "knife", 1.0, 0.012, self::Weapon::melee(15.0, 2.0, 0.32)),
+            Bat => d("Hafnaboltakylfa", 1.0, "bat", 1.0, 0.032, self::Weapon::melee(24.0, 2.5, 0.58)),
+            Machete => d("Sveðja", 1.0, "machete", 1.0, 0.014, self::Weapon::melee(28.0, 2.4, 0.5)),
+            Axe => d("Öxi", 2.0, "axe", 1.0, 0.018, self::Weapon::melee(38.0, 2.4, 0.8)),
+            Spear => d("Spjót", 2.0, "spear", 1.0, 0.018, self::Weapon::melee(27.0, 3.4, 0.7)),
+            Sledge => d("Sleggja", 8.0, "sledge", 1.0, 0.036, self::Weapon::melee(62.0, 2.5, 1.25)),
+            Smg => d("Hríðskotabyssa", 3.5, "smg", 1.0, 0.02, Weapon(self::Weapon { auto: true, ..self::Weapon::gun(15.0, 70.0, 0.09, PistolAmmo, 30, 0.03) })),
+            Shotgun => d("Haglabyssa", 4.0, "shotgun", 1.0, 0.024, Weapon(self::Weapon { shots: 8, ..self::Weapon::gun(88.0, 45.0, 0.9, self::Item::Shells, 5, 0.045) })),
+            Shells => d("Haglaskot", 0.05, "shells", 1.0, 0.0, Ammo),
+            Lopapeysa => d("Lopapeysa", 1.0, "lopapeysa", 0.6, 0.0, Wear(self::Wear::new(Slot::Body, 0.03))),
+            Parka => d("Dúnúlpa", 1.5, "parka", 0.6, 0.0, Wear(self::Wear::new(Slot::Body, 0.05))),
+            LeatherJacket => d("Leðurjakki", 2.5, "leather_jacket", 0.6, 0.0, Wear(self::Wear::new(Slot::Body, 0.08))),
+            Fatigues => d("Felugalli", 1.5, "fatigues", 0.6, 0.0, Wear(self::Wear { seen: 0.8, ..self::Wear::new(Slot::Body, 0.04) })),
+            RadSuit => d("Geislagalli", 4.0, "rad_suit", 0.6, 0.0, Wear(self::Wear { seal: 0.5, speed: 0.95, ..self::Wear::new(Slot::Body, 0.02) })),
+            Beanie => d("Prjónahúfa", 0.1, "beanie", 1.0, 0.0, Wear(self::Wear::new(Slot::Head, 0.01))),
+            HardHat => d("Öryggishjálmur", 0.5, "hard_hat", 1.0, 0.0, Wear(self::Wear::new(Slot::Head, 0.04))),
+            Helmet => d("Stálhjálmur", 1.5, "helmet", 1.0, 0.0, Wear(self::Wear::new(Slot::Head, 0.08))),
+            GasMask => d("Gasgríma", 0.8, "gas_mask", 1.0, 0.0, Wear(self::Wear { seal: 0.2, ..self::Wear::new(Slot::Head, 0.02) })),
+            SignArmour => d("Skiltabrynja", 5.0, "sign_armour", 0.8, 0.0, Wear(self::Wear::new(Slot::Armour, 0.1))),
+            TyreArmour => d("Dekkjabrynja", 9.0, "tyre_armour", 0.7, 0.0, Wear(self::Wear { speed: 0.92, ..self::Wear::new(Slot::Armour, 0.16) })),
+            Vest => d("Skothelt vesti", 4.0, "vest", 0.7, 0.0, Wear(self::Wear::new(Slot::Armour, 0.22))),
+            Sneakers => d("Strigaskór", 0.6, "sneakers", 1.0, 0.0, Wear(self::Wear { speed: 1.06, ..self::Wear::new(Slot::Feet, 0.0) })),
+            WorkBoots => d("Stáltárskór", 1.8, "work_boots", 1.0, 0.0, Wear(self::Wear::new(Slot::Feet, 0.04))),
+            Backpack => d("Bakpoki", 1.0, "backpack", 0.8, 0.0, Wear(self::Wear { carry: 25.0, ..self::Wear::new(Slot::Back, 0.0) })),
             Krona => d("Krónur", 0.0, "coins", 1.0, 0.0, Money),
         }
     }
     pub fn weapon(self) -> Option<Weapon> {
         if let Use::Weapon(w) = self.def().usage { Some(w) } else { None }
+    }
+    pub fn wear(self) -> Option<Wear> {
+        if let Use::Wear(w) = self.def().usage { Some(w) } else { None }
     }
 }
 
@@ -136,6 +185,7 @@ impl Item {
         match self.def().usage {
             Use::Weapon(_) | Use::Thrown(_) | Use::Ammo => 0,
             Use::Aid(..) | Use::Food(..) | Use::Drug(..) => 1,
+            Use::Wear(_) => 2,
             _ if self == Item::ArmourPlate => 2,
             _ => 3,
         }
@@ -180,6 +230,17 @@ pub struct Recipe {
     /// What you have to know.
     pub perk: Option<Perk>,
 }
+/// The sections of the workbench. In the last one things are done to weapons, by gear.rs.
+pub const BENCH: [&str; 4] = ["HLUTIR", "VOPN", "FATNAÐUR", "BREYTINGAR"];
+/// Recipes in one section.
+pub fn recipes(tab: usize) -> impl Iterator<Item = &'static Recipe> {
+    RECIPES.iter().filter(move |r| tab == match r.makes.0.def().usage {
+        Use::Weapon(_) | Use::Ammo | Use::Thrown(_) => 1,
+        Use::Wear(_) => 2,
+        _ if r.makes.0 == ArmourPlate => 2,
+        _ => 0,
+    })
+}
 pub const RECIPES: &[Recipe] = &[
     Recipe { makes: (MedKit, 1), needs: &[(Cloth, 1), (Adhesive, 1), (Plastic, 1)], perk: None },
     Recipe { makes: (RadFlush, 1), needs: &[(Plastic, 2), (Glass, 2), (Oil, 1)], perk: None },
@@ -194,6 +255,26 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { makes: (ArmourPlate, 1), needs: &[(Steel, 8), (Cloth, 2), (Screws, 3), (Adhesive, 1)], perk: Some(Perk::Armourer) },
     Recipe { makes: (Pistol, 1), needs: &[(Steel, 10), (Screws, 6), (Oil, 2)], perk: None },
     Recipe { makes: (Rifle, 1), needs: &[(Steel, 16), (Wood, 4), (Screws, 8), (Glass, 2), (Oil, 3)], perk: Some(Perk::Gunsmith) },
+    Recipe { makes: (Shells, 6), needs: &[(Copper, 1), (Steel, 2), (Plastic, 2)], perk: None },
+    Recipe { makes: (Smg, 1), needs: &[(Steel, 14), (Plastic, 3), (Screws, 8), (Oil, 3)], perk: Some(Perk::Gunsmith) },
+    Recipe { makes: (Shotgun, 1), needs: &[(Steel, 14), (Wood, 5), (Screws, 6), (Oil, 2)], perk: Some(Perk::Gunsmith) },
+    Recipe { makes: (Knife, 1), needs: &[(Steel, 2), (Wood, 1)], perk: None },
+    Recipe { makes: (Bat, 1), needs: &[(Wood, 4)], perk: None },
+    Recipe { makes: (Machete, 1), needs: &[(Steel, 5), (Plastic, 1), (Screws, 1)], perk: None },
+    Recipe { makes: (Axe, 1), needs: &[(Steel, 6), (Wood, 3)], perk: None },
+    Recipe { makes: (Spear, 1), needs: &[(Steel, 3), (Wood, 4), (Adhesive, 1)], perk: None },
+    Recipe { makes: (Sledge, 1), needs: &[(Steel, 14), (Wood, 3)], perk: None },
+    Recipe { makes: (Lopapeysa, 1), needs: &[(Cloth, 6)], perk: None },
+    Recipe { makes: (Parka, 1), needs: &[(Cloth, 8), (Plastic, 3), (Screws, 1)], perk: None },
+    Recipe { makes: (Fatigues, 1), needs: &[(Cloth, 7), (Chemicals, 1)], perk: None },
+    Recipe { makes: (RadSuit, 1), needs: &[(Plastic, 10), (Cloth, 4), (Adhesive, 4)], perk: None },
+    Recipe { makes: (Beanie, 1), needs: &[(Cloth, 2)], perk: None },
+    Recipe { makes: (Helmet, 1), needs: &[(Steel, 7), (Cloth, 1), (Screws, 2)], perk: None },
+    Recipe { makes: (GasMask, 1), needs: &[(Plastic, 3), (Glass, 2), (Cloth, 1), (Adhesive, 1)], perk: None },
+    Recipe { makes: (SignArmour, 1), needs: &[(Steel, 5), (Cloth, 2), (Screws, 4)], perk: None },
+    Recipe { makes: (TyreArmour, 1), needs: &[(Plastic, 10), (Steel, 3), (Screws, 6)], perk: None },
+    Recipe { makes: (Vest, 1), needs: &[(Steel, 8), (Cloth, 8), (Adhesive, 3)], perk: Some(Perk::Armourer) },
+    Recipe { makes: (Backpack, 1), needs: &[(Cloth, 6), (Screws, 2), (Adhesive, 1)], perk: None },
 ];
 
 fn table(usage: &str) -> &'static [Item] {
@@ -218,6 +299,7 @@ pub fn stack(i: Item, r: &mut Rng) -> u32 {
     match i {
         PistolAmmo => 4 + (r.u() % 9) as u32,
         RifleAmmo => 2 + (r.u() % 4) as u32,
+        Shells => 3 + (r.u() % 5) as u32,
         _ => 1,
     }
 }
@@ -232,6 +314,11 @@ pub fn loot_bag(usage: &str, r: &mut Rng) -> Bag {
     }
     if r.chance(0.3) {
         b.add(Krona, 3 + (r.u() % 13) as u32);
+    }
+    // Dice of its own, so that everything else stays where it always was.
+    let mut q = Rng::new(r.0 ^ 0x6EA2);
+    if let Some(i) = crate::gear::find(usage, &mut q) {
+        b.add(i, stack(i, &mut q));
     }
     b
 }

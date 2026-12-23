@@ -62,6 +62,9 @@ pub struct Player {
     pub weapon: Item,
     /// Has the armour on.
     pub worn: bool,
+    /// Clothes you have on, and what has been done to your weapons.
+    pub wear: BTreeSet<Item>,
+    pub mods: BTreeSet<(Item, crate::gear::Mod)>,
     pub clip: HashMap<Item, u32>,
     pub cooldown: f32,
     pub reload: f32,
@@ -134,10 +137,6 @@ impl Player {
     pub fn turn(&self) -> Quat {
         Quat::from_euler(EulerRot::YXZ, self.yaw, (self.pitch + self.kick).min(1.55), 0.0)
     }
-    /// Share of a blow that armour stops: more plates, more of it, up to three.
-    pub fn armour(&self) -> f32 {
-        if self.worn { self.plate() * self.bag.count(Item::ArmourPlate).min(3) as f32 } else { 0.0 }
-    }
     pub fn hurt(&mut self, dmg: f32) {
         self.hp -= dmg * self.soft();
     }
@@ -152,7 +151,7 @@ impl Player {
     }
         Player {
             pos, vy: 0.0, grounded: true, sneak: false, burst: false, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(), xp: 0, perks: default(), drugs: default(), friends: vec![], trail: vec![], plan: crate::robots::Bot::PLAIN, hooked: default(), limbs: [0.0; 3],
-            weapon: Item::Pistol, worn: false, clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
+            weapon: Item::Pistol, worn: false, wear: default(), mods: default(), clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
         }
     }
 }
@@ -323,7 +322,7 @@ pub fn walk(g: &mut Game) {
     }
     let wet = city.water(pl.pos.xz()).is_some_and(|w| pl.pos.y < w - 0.6);
     let speed = if run { 6.8 } else if pl.sneak && pl.perk(Perk::Quiet) < 3 { 2.1 } else { 4.2 } * if wet && pl.perk(Perk::Seal) == 0 { 0.5 } else { 1.0 } * if pl.load() > pl.carry() { 0.45 } else { 1.0 };
-    let speed = speed * if pl.lame(Limb::Leg) { 0.7 } else { 1.0 } * if pl.perk(Perk::Light) > 0 && !pl.worn { 1.1 } else { 1.0 };
+    let speed = speed * if pl.lame(Limb::Leg) { 0.7 } else { 1.0 } * if pl.perk(Perk::Light) > 0 && !pl.armoured() { 1.1 } else { 1.0 } * pl.clothes().map(|w| w.speed).product::<f32>();
     // Slower uphill.
     let dir = dir.normalize_or_zero();
     let rise = if pl.grounded { ((solids.floor(city, pl.pos.xz() + dir * 0.5, pl.pos.y + 0.6) - pl.pos.y) / 0.5).clamp(0.0, 1.0) } else { 0.0 };
@@ -710,9 +709,12 @@ pub fn fight(g: &mut Game) {
         *busy = keys.button[0];
         return;
     }
-    for (k, w) in [(Key::Digit1, Item::Crowbar), (Key::Digit2, Item::Pistol), (Key::Digit3, Item::Rifle)] {
-        if keys.just_pressed(k) && pl.bag.count(w) > 0 {
-            pl.weapon = w;
+    for (k, rack) in [Key::Digit1, Key::Digit2, Key::Digit3].into_iter().zip(crate::gear::RACKS) {
+        let have: Vec<Item> = rack.iter().copied().filter(|w| pl.bag.count(*w) > 0).collect();
+        if keys.just_pressed(k) && !have.is_empty() {
+            // Again for the next of its kind.
+            let now = have.iter().position(|w| *w == pl.weapon && !pl.away);
+            pl.weapon = have[now.map_or(0, |n| n + 1) % have.len()];
             pl.reload = 0.0;
             pl.away = false;
         }
@@ -747,7 +749,8 @@ pub fn fight(g: &mut Game) {
         return;
     }
     let item = pl.weapon;
-    let w = item.weapon().unwrap();
+    let w = pl.arm(item);
+    let long = matches!(item, Item::Rifle | Item::Shotgun);
     let loaded = pl.clip.get(&item).copied().unwrap_or(0);
     if let Some(ammo) = w.ammo {
         if pl.reload > 0.0 {
@@ -765,7 +768,7 @@ pub fn fight(g: &mut Game) {
             return;
         }
     }
-    let trigger = if w.ammo.is_some() { keys.click } else { keys.button[0] };
+    let trigger = if w.ammo.is_some() && !w.auto { keys.click } else { keys.button[0] };
     if !trigger || pl.cooldown > 0.0 {
         return;
     }
@@ -775,68 +778,80 @@ pub fn fight(g: &mut Game) {
             return;
         }
         pl.clip.insert(item, loaded - 1);
-        snd.play(if item == Item::Rifle { Sound::Rifle } else { Sound::Shot }, 0.6);
+        let quiet = if w.loud < 20.0 { 0.25 } else { 1.0 };
+        match item {
+            Item::Rifle => snd.play(Sound::Rifle, 0.6 * quiet),
+            Item::Shotgun => snd.play_at(Sound::Rifle, 0.7, 0.75),
+            Item::Smg => snd.play_at(Sound::Shot, 0.45 * quiet, 1.15),
+            _ => snd.play(Sound::Shot, 0.6 * quiet),
+        }
     } else {
         snd.play(Sound::Swing, 0.4);
     }
     pl.cooldown = pl.pace(&w);
-    let (o, mut d) = (pl.eye(), pl.look());
-    let t = *t;
-    let spread = w.spread * if pl.lame(Limb::Arm) { 3.0 } else { 1.0 } * if keys.button[1] { 0.35 } else { 1.0 };
-    d = (d + Vec3::new(fastrand(t) - 0.5, fastrand(t + 1.3) - 0.5, fastrand(t + 2.7) - 0.5) * 2.0 * spread).normalize();
-    let mut reach = solids.ray(city, o, d, w.range).unwrap_or(w.range);
-    let mut hit = None;
-    for n in npcs.iter() {
-        if n.hp > 0.0 && let Some((t, limb)) = n.kind.ray(n.pos, o, d, if w.ammo.is_none() { 0.35 } else { 0.0 }) && t < reach && (n.act != Act::Sleep || (o + d * t).y < n.pos.y + 0.7) {
-            reach = t;
-            hit = Some((n.id, limb));
-        }
-    }
-    let at = o + d * reach;
-    if hit.is_none() && reach < w.range {
-        // Only the hole needs to know which way the wall faces.
-        let n = solids.normal(city, o, d, reach);
-        fx.strike(at, n.unwrap_or(-d), w.ammo.is_some() && n.is_some());
-        if w.ammo.is_none() {
-            snd.play(Sound::Clang, 0.5);
-        }
-    }
-    if w.ammo.is_some() {
-        let big = if item == Item::Rifle { 1.6 } else { 1.0 };
-        let muzzle = if item == Item::Rifle { Vec3::new(0.17, -0.13, -1.0) } else { Vec3::new(0.17, -0.11, -0.6) };
-        fx.shot(o + pl.turn() * muzzle, pl.look(), at, big);
-        pl.kick += if item == Item::Rifle { 0.09 } else { 0.035 };
-    }
-    for n in npcs.iter_mut() {
-        if let Some((id, limb)) = hit && n.id == id {
-            let sly = pl.ambush(n, &w);
-            if sly > 1.0 {
-                log.say(format!("Laumuárás: skaði × {sly}").replace('.', ","));
-            }
-            let (odds, times) = pl.luck();
-            let lucky = sly == 1.0 && !matches!(n.kind, Kind::Survivor(_)) && fastrand(t + 4.1) < odds;
-            if lucky {
-                log.say(format!("Heppnishögg: skaði × {times}"));
-            }
-            let dmg = pl.damage(&w) * sly * pl.against(n.kind) * if lucky { times } else { 1.0 };
-            n.hurt(dmg * if limb == Limb::Head { 2.0 + pl.perk(Perk::Headshot) as f32 } else { 1.0 });
-            if n.maim(limb, dmg * pl.breaks()) && n.hp > 0.0 {
-                log.say(format!("{}: {}", n.kind.name(), limb.lamed()));
-            }
-            snd.play(Sound::Hit, 0.6);
-            if matches!(n.kind, Kind::Robot(_)) && w.ammo.is_none() {
-                snd.play(Sound::Clang, 0.4);
-            }
-            fx.wound(n.kind, at, d);
-            if n.hp <= 0.0 {
-                pl.fell(n.kind, log);
+    let (o, now) = (pl.eye(), *t);
+    // All the pellets of a shell, or just the one bullet.
+    let (mut struck, mut slyness) = (vec![], 1.0);
+    for k in 0..w.shots {
+        let t = now + k as f32 * 7.31;
+        let spread = w.spread * if pl.lame(Limb::Arm) { 3.0 } else { 1.0 } * if keys.button[1] { 0.35 } else { 1.0 };
+        let d = (pl.look() + Vec3::new(fastrand(t) - 0.5, fastrand(t + 1.3) - 0.5, fastrand(t + 2.7) - 0.5) * 2.0 * spread).normalize();
+        let mut reach = solids.ray(city, o, d, w.range).unwrap_or(w.range);
+        let mut hit = None;
+        for n in npcs.iter() {
+            if n.hp > 0.0 && let Some((t, limb)) = n.kind.ray(n.pos, o, d, if w.ammo.is_none() { 0.35 } else { 0.0 }) && t < reach && (n.act != Act::Sleep || (o + d * t).y < n.pos.y + 0.7) {
+                reach = t;
+                hit = Some((n.id, limb));
             }
         }
-        // Gunfire carries.
-        if w.ammo.is_some() && n.pos.distance(pl.pos) < if n.act == Act::Sleep { 12.0 } else { 45.0 } {
-            n.alert = n.alert.max(8.0);
+        let at = o + d * reach;
+        if hit.is_none() && reach < w.range {
+            // Only the hole needs to know which way the wall faces.
+            let n = solids.normal(city, o, d, reach);
+            fx.strike(at, n.unwrap_or(-d), w.ammo.is_some() && n.is_some());
+            if w.ammo.is_none() {
+                snd.play(Sound::Clang, 0.5);
+            }
         }
-    }
+        if w.ammo.is_some() && k == 0 {
+            let big = if long { 1.6 } else { 1.0 };
+            let muzzle = if long { Vec3::new(0.17, -0.13, -1.0) } else { Vec3::new(0.17, -0.11, -0.6) };
+            fx.shot(o + pl.turn() * muzzle, pl.look(), at, big);
+            pl.kick += match item { Item::Shotgun => 0.13, Item::Rifle => 0.09, Item::Smg => 0.018, _ => 0.035 };
+        }
+        for n in npcs.iter_mut() {
+            if let Some((id, limb)) = hit && n.id == id {
+                let first = !struck.contains(&id);
+                struck.push(id);
+                let sly = if first { pl.ambush(n, &w) } else { slyness };
+                slyness = sly;
+                if sly > 1.0 && first {
+                    log.say(format!("Laumuárás: skaði × {sly}").replace('.', ","));
+                }
+                let (odds, times) = pl.luck();
+                let lucky = sly == 1.0 && !matches!(n.kind, Kind::Survivor(_)) && fastrand(t + 4.1) < odds;
+                if lucky && first {
+                    log.say(format!("Heppnishögg: skaði × {times}"));
+                }
+                let dmg = pl.damage(&w) / w.shots as f32 * sly * pl.against(n.kind) * if lucky { times } else { 1.0 };
+                n.hurt(dmg * if limb == Limb::Head { 2.0 + pl.perk(Perk::Headshot) as f32 } else { 1.0 });
+                if n.maim(limb, dmg * pl.breaks()) && n.hp > 0.0 {
+                    log.say(format!("{}: {}", n.kind.name(), limb.lamed()));
+                }
+                snd.play(Sound::Hit, 0.6);
+                if matches!(n.kind, Kind::Robot(_)) && w.ammo.is_none() {
+                    snd.play(Sound::Clang, 0.4);
+                }
+                fx.wound(n.kind, at, d);
+                if n.hp <= 0.0 {
+                    pl.fell(n.kind, log);
+                }
+            }
+            // Gunfire carries.
+            if w.ammo.is_some() && n.pos.distance(pl.pos) < if n.act == Act::Sleep { w.loud.min(12.0) } else { w.loud } {
+                n.alert = n.alert.max(8.0);
+            }
+        }    }
 }
 
 /// Point the camera and draw what the player holds.
@@ -862,14 +877,18 @@ pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, b
         low = k * 0.7;
     }
     let zoom = input.button[1] && *mode == Mode::Play && !pl.away;
-    s.fov = if !zoom { 65f32 } else if pl.weapon == Item::Rifle { 22.0 } else { 42.0 }.to_radians();
+    s.fov = if !zoom { 65f32 } else { pl.arm(pl.weapon).zoom }.to_radians();
     (s.eye, s.turn) = desk.view(s.eye, s.turn, s.fov, aspect);
     // The gun makes way for the console, and for a screen you read.
     low += pad.raised() + desk.near() + pl.low;
-    let swing = if pl.weapon == Item::Crowbar { pl.cooldown / pl.pace(&pl.weapon.weapon().unwrap()) } else { 0.0 };
+    let arm = pl.arm(pl.weapon);
+    let swing = if arm.ammo.is_none() { pl.cooldown / pl.pace(&arm) } else { 0.0 };
     let m = Mat4::from_rotation_translation(s.turn, s.eye) * Mat4::from_translation(Vec3::Y * (pl.bob() * 0.3 - low * 0.6)) * hold(pl.weapon, swing, pl.reload, pl.kick);
     if !bare && pl.low < 1.0 {
         s.add(model(pl.weapon.def().model, false), s.eye, 2.0, &[m], Vec3::ONE);
+        for (name, at) in pl.mods.iter().filter(|f| f.0 == pl.weapon).filter_map(|f| f.1.model(f.0)) {
+            s.add(model(name, false), s.eye, 2.0, &[m * Mat4::from_translation(at)], Vec3::ONE);
+        }
     }
     if !bare {
         if pad.up > 0.0 {
@@ -895,11 +914,16 @@ fn hold(w: Item, swing: f32, reload: f32, kick: f32) -> Mat4 {
     let dip = if reload > 0.0 { -0.35 } else { kick * 2.5 };
     let back = kick * 1.4;
     match w {
-        Item::Crowbar => {
+        Item::Spear => {
+            // Straight ahead.
+            let s = (swing * std::f32::consts::PI).sin();
+            Mat4::from_rotation_translation(Quat::from_euler(EulerRot::YXZ, 0.08, -1.45, 0.0), Vec3::new(0.24, -0.24, -0.35 - s * 0.6))
+        }
+        _ if w.weapon().is_some_and(|w| w.ammo.is_none()) => {
             let s = (swing * std::f32::consts::PI).sin();
             Mat4::from_rotation_translation(Quat::from_euler(EulerRot::YXZ, 0.3, -0.35 - s * 1.3, 0.15), Vec3::new(0.32 - s * 0.25, -0.22, -0.55 - s * 0.2))
         }
-        Item::Rifle => Mat4::from_rotation_translation(Quat::from_euler(EulerRot::XYZ, dip, 90f32.to_radians(), 0.0), Vec3::new(0.17, -0.19, -0.42 + back)),
+        Item::Rifle | Item::Shotgun => Mat4::from_rotation_translation(Quat::from_euler(EulerRot::XYZ, dip, 90f32.to_radians(), 0.0), Vec3::new(0.17, -0.19, -0.42 + back)),
         _ => Mat4::from_rotation_translation(Quat::from_euler(EulerRot::XYZ, dip, 90f32.to_radians(), 0.0), Vec3::new(0.17, -0.17, -0.45 + back)),
     }
 }

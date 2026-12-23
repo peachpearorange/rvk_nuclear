@@ -38,14 +38,14 @@ pub const BRANCHES: [(&str, &[Def]); 4] = [
         d(Lucky, "Heppnishögg", &[], &["10 % högga og skota verða að heppnishöggum, sem valda tvöföldum skaða. Annars eru þau 5 %.", "15 % högga og skota verða að heppnishöggum."]),
         d(Deadly, "Banahögg", &[(Lucky, 1)], &["Heppnishögg valda þreföldum skaða í stað tvöfalds."]),
         d(Cripple, "Beinbrjótur", &[], &["Þú lamar höfuð, handleggi og fætur með helmingi minni skaða."]),
-        d(Melee, "Barsmíð", &[], &["Kúbeinið veldur 25 % meiri skaða.", "Kúbeinið veldur 50 % meiri skaða.", "Kúbeinið veldur 75 % meiri skaða."]),
+        d(Melee, "Barsmíð", &[], &["Þú slærð og stingur 25 % fastar.", "Þú slærð og stingur 50 % fastar.", "Þú slærð og stingur 75 % fastar."]),
         d(Berserk, "Berserksgangur", &[(Melee, 2), (Tough, 1)], &["Þegar minna en þriðjungur er eftir af lífinu slærðu tvöfalt fastar og meiðist helmingi minna."]),
-        d(Frenzy, "Vígamóður", &[(Melee, 2)], &["Þú slærð 30 % hraðar með kúbeininu."]),
+        d(Frenzy, "Vígamóður", &[(Melee, 2)], &["Þú slærð 30 % hraðar."]),
         d(Hunter, "Veiðimennska", &[], &["50 % meiri skaði á refi, köngulær og járnsmiði."]),
         d(Explosives, "Sprengjur", &[], &["Þú getur búið til handsprengjur, og þær valda 40 % meiri skaða.", "Handsprengjur ná 40 % lengra.", "Þínar eigin sprengjur skaða þig ekki."]),
         d(Throw, "Kastarmur", &[(Explosives, 1)], &["Þú kastar handsprengjum 50 % fastar."]),
         d(Anomaly, "Keðjuverkun", &[(Explosives, 3), (Glow, 1)], &["Þegar lífið fer niður í 20 verður kjarnasprenging í þér. Hún drepur flest í kring, en ekki þig."]),
-        d(Ambush, "Launvíg", &[(Quiet, 1)], &["Laumuárás með byssu margfaldar skaðann með 2,5 og með kúbeini með 4.", "Laumuárás með byssu margfaldar skaðann með 3 og með kúbeini með 5.", "Laumuárás með byssu margfaldar skaðann með 3,5 og með kúbeini með 10."]),
+        d(Ambush, "Launvíg", &[(Quiet, 1)], &["Laumuárás með byssu margfaldar skaðann með 2,5 og með barefli eða blaði með 4.", "Laumuárás með byssu margfaldar skaðann með 3 og með barefli eða blaði með 5.", "Laumuárás með byssu margfaldar skaðann með 3,5 og með barefli eða blaði með 10."]),
     ]),
     ("LÍKAMI", &[
         d(Tough, "Harka", &[], &["Allt sem meiðir þig meiðir 10 % minna.", "Allt sem meiðir þig meiðir 20 % minna.", "Allt sem meiðir þig meiðir 30 % minna."]),
@@ -74,8 +74,8 @@ pub const BRANCHES: [(&str, &[Def]); 4] = [
     ("KÆNSKA", &[
         d(Scrapper, "Skrotari", &[], &["Þú getur tekið drasl í sundur hvar sem er. Veldu það í hlutalistanum.", "Einu fleira af hverju efni úr öllu drasli."]),
         d(Ammo, "Skotfæragerð", &[(Scrapper, 1)], &["Tvöfalt fleiri skot úr sama efni."]),
-        d(Gunsmith, "Byssusmiður", &[(Scrapper, 1)], &["Þú getur smíðað veiðiriffil."]),
-        d(Armourer, "Brynjusmiður", &[(Scrapper, 1), (Tough, 1)], &["Þú getur smíðað brynplötur.", "Hver brynplata ver 16 % í stað 12 %."]),
+        d(Gunsmith, "Byssusmiður", &[(Scrapper, 1)], &["Þú getur smíðað veiðiriffil, haglabyssu og hríðskotabyssu."]),
+        d(Armourer, "Brynjusmiður", &[(Scrapper, 1), (Tough, 1)], &["Þú getur smíðað brynplötur og skotheld vesti.", "Hver brynplata ver 16 % í stað 12 %."]),
         d(Robots, "Vélamál", &[(Scrapper, 1)], &["Þú getur slökkt á vélmennum ef þú kemst alveg að þeim, og þú skaðar þau 25 % meira."]),
         d(Builder, "Vélmennasmíð", &[(Robots, 1)], &["Þú getur smíðað belti, ketil, kastara og sagir á vélmenni.", "Þú getur líka smíðað svifbúnað, brynvörn, linsu og leysi."]),
         d(Finder, "Fundvísi", &[], &["Einn hlutur í viðbót í hverri hirslu.", "Tveir hlutir í viðbót í hverri hirslu."]),
@@ -219,7 +219,7 @@ impl Player {
         if self.perk(Armourer) > 1 { 0.16 } else { 0.12 }
     }
     pub fn carry(&self) -> f32 {
-        80.0 + 25.0 * self.perk(Carry) as f32 + if self.on(Item::Steroids) { 25.0 } else if self.craves(Item::Steroids) { -25.0 } else { 0.0 }
+        80.0 + 25.0 * self.perk(Carry) as f32 + if self.on(Item::Steroids) { 25.0 } else if self.craves(Item::Steroids) { -25.0 } else { 0.0 } + self.clothes().map(|w| w.carry).sum::<f32>()
     }
     /// Seconds to reload.
     pub fn handling(&self) -> f32 {
@@ -227,14 +227,14 @@ impl Player {
     }
     /// Share of radiation that gets into you.
     pub fn exposed(&self) -> f32 {
-        (1.0 - 0.25 * self.perk(RadResist) as f32) * self.high(Item::Iodine, 0.5, 1.0)
+        (1.0 - 0.25 * self.perk(RadResist) as f32) * self.high(Item::Iodine, 0.5, 1.0) * (1.0 - self.clothes().map(|w| w.seal).sum::<f32>())
     }
     /// Share of the usual distance at which you are noticed, by someone who faces you or not.
     pub fn noticed(&self, faced: bool) -> f32 {
         if !self.sneak {
             return 1.0;
         }
-        0.5 * (1.0 - 0.25 * self.perk(Quiet).min(2) as f32) * if faced { 1.0 } else { 0.25 }
+        0.5 * (1.0 - 0.25 * self.perk(Quiet).min(2) as f32) * if faced { 1.0 } else { 0.25 } * self.clothes().map(|w| w.seen).product::<f32>()
     }
     /// Highest thing you can climb, metres.
     pub fn climbs(&self) -> f32 {

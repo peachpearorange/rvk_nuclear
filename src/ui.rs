@@ -262,6 +262,8 @@ pub fn discover(g: &mut Game) {
 
 /// The section of the inventory after those for items.
 const DISKS_TAB: usize = SECTIONS.len() - 1;
+/// The section of the workbench where weapons are improved.
+const MODS_TAB: usize = BENCH.len() - 1;
 fn count(i: &Item, n: &u32) -> String {
     if *n > 1 { format!("{} ({n})", i.def().name) } else { i.def().name.to_string() }
 }
@@ -283,7 +285,8 @@ fn rows(mode: Mode, tab: usize, pl: &Player, talk: (Quest, Machine), shop: &Bag)
                 let d = i.def();
                 let (h, r) = pl.dose(*i);
                 let info = match d.usage {
-                    Use::Weapon(w) => format!("SKAÐI {:.0}{}", pl.damage(&w), if pl.weapon == *i { "  [Í HENDI]" } else { "" }),
+                    Use::Weapon(_) => format!("SKAÐI {:.0}{}{}", pl.damage(&pl.arm(*i)), if pl.weapon == *i { "  [Í HENDI]" } else { "" }, pl.mods.iter().filter(|f| f.0 == *i).map(|f| format!("  +{}", f.1.name())).collect::<String>()),
+                    Use::Wear(w) => w.text() + if pl.wears(*i) { "  [Á ÞÉR]" } else { "" },
                     Use::Aid(..) if r < 0.0 => format!("{r:.0} RAD{}", if h > 0.0 { format!("  +{h:.0} LÍF") } else { String::new() }),
                     Use::Aid(..) => format!("+{h:.0} LÍF{}", if r > 0.0 { format!("  +{r:.0} RAD") } else { String::new() }),
                     Use::Food(..) => format!("+{h:.0} LÍF HÆGT  +{r:.0} RAD"),
@@ -295,8 +298,22 @@ fn rows(mode: Mode, tab: usize, pl: &Player, talk: (Quest, Machine), shop: &Bag)
                 format!("{:<28}{:>5}  {info}", count(i, n), format!("{:.1}", pl.heft(*i) * *n as f32).replace('.', ","))
             })
             .collect(),
-        Mode::Craft => std::iter::once("TAKA ALLT DRASL Í SUNDUR".to_string())
-            .chain(RECIPES.iter().map(|r| {
+        Mode::Craft if tab == MODS_TAB => pl
+            .fittings()
+            .into_iter()
+            .map(|(i, m)| {
+                let what = format!("{:<17}{:<17}", i.def().name, m.name());
+                if pl.has(i, m) {
+                    return format!("* {what}{}", m.text(&i.weapon().unwrap()));
+                }
+                let ok = m.needs().iter().all(|(i, n)| pl.bag.count(*i) >= *n);
+                format!("{} {what}{:<25}{}", if ok { "+" } else { "-" }, m.text(&i.weapon().unwrap()), m.needs().iter().map(|(i, n)| format!("{} {}/{n}", i.def().name, pl.bag.count(*i))).collect::<Vec<_>>().join("  "))
+            })
+            .collect(),
+        Mode::Craft => (tab == 0)
+            .then(|| "TAKA ALLT DRASL Í SUNDUR".to_string())
+            .into_iter()
+            .chain(recipes(tab).map(|r| {
                 let what = count(&r.makes.0, &pl.makes(r.makes));
                 if let Some(p) = r.perk.filter(|p| pl.perk(*p) == 0) {
                     return format!("- {what:<30}KREFST: {} I", perks::def(p).name);
@@ -377,7 +394,7 @@ pub fn menus(g: &mut Game) {
         return;
     }
     let me = g.pl.pos.xz() + crate::stories::drift(g);
-    let Game { input: keys, mode, cur, tab, branch, hold, pl, quest, machine, rig, log, snd, chunks, last_mode: last, map, city, dt, boxes, sell, t, npcs, .. } = g;
+    let Game { input: keys, mode, cur, tab, branch, bench, hold, pl, quest, machine, rig, log, snd, chunks, last_mode: last, map, city, dt, boxes, sell, t, npcs, .. } = g;
     if *mode != Mode::Start && keys.just_pressed(Key::Tab) || keys.just_pressed(Key::Escape) && !matches!(*mode, Mode::Play | Mode::Start) {
         *mode = if *mode == Mode::Play && pl.dead == 0.0 { Mode::Items } else { Mode::Play };
         *cur = 0;
@@ -414,12 +431,17 @@ pub fn menus(g: &mut Game) {
     if *mode == Mode::Play {
         return;
     }
-    let tab = if *mode == Mode::Perks { branch } else { tab };
+    let tab = match *mode {
+        Mode::Perks => branch,
+        Mode::Craft => bench,
+        _ => tab,
+    };
     let mut side = *sell as usize;
     let tab = if let Mode::Trade(_) = *mode { &mut side } else { tab };
-    if matches!(*mode, Mode::Items | Mode::Perks | Mode::Trade(_)) {
+    if matches!(*mode, Mode::Items | Mode::Perks | Mode::Craft | Mode::Trade(_)) {
         let all = match *mode {
             Mode::Perks => BRANCHES.len(),
+            Mode::Craft => BENCH.len(),
             Mode::Trade(_) => 2,
             _ => SECTIONS.len(),
         };
@@ -475,7 +497,7 @@ pub fn menus(g: &mut Game) {
                 let lone = pl.weapon == i;
                 if !lone {
                     pl.bag.take(i, n);
-                    pl.worn &= i != Item::ArmourPlate;
+                    pl.tidy();
                     log.say(format!("Hent: {}", i.def().name));
                 }
             }
@@ -508,8 +530,8 @@ pub fn menus(g: &mut Game) {
                         snd.play(Sound::Pick, 0.4);
                     }
                     Use::Junk(_) if pl.perk(Perk::Scrapper) > 0 => scrap(pl, Some(i), log, snd),
-                    _ if i == Item::ArmourPlate => {
-                        pl.worn = !pl.worn;
+                    _ if i == Item::ArmourPlate || i.wear().is_some() => {
+                        pl.dress(i);
                         snd.play(Sound::Reload, 0.5);
                     }
                     _ => {}
@@ -532,7 +554,13 @@ pub fn menus(g: &mut Game) {
             *mode = Mode::Play;
             *last = Mode::Play;
         }
-        Mode::Craft if ok && *cur == 0 => {
+        Mode::Craft if ok && *tab == MODS_TAB => {
+            if let Some((i, m)) = pl.fittings().get(*cur).copied() && pl.fit(i, m) {
+                log.say(format!("{}: {}", i.def().name, m.name()));
+                snd.play(Sound::Reload, 0.5);
+            }
+        }
+        Mode::Craft if ok && *tab == 0 && *cur == 0 => {
             scrap(pl, None, log, snd);
         }
         Mode::Perks if ok => {
@@ -541,7 +569,7 @@ pub fn menus(g: &mut Game) {
             }
         }
         Mode::Craft if ok => {
-            let r = &RECIPES[*cur - 1];
+            let Some(r) = recipes(*tab).nth(*cur - (*tab == 0) as usize) else { return };
             if r.perk.is_none_or(|p| pl.perk(p) > 0) && r.needs.iter().all(|(i, n)| pl.bag.count(*i) >= *n) {
                 for (i, n) in r.needs {
                     pl.bag.take(*i, *n);
@@ -925,7 +953,7 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
         Mode::Map => " HLUTIR  [KORT]  HÆFILEIKAR  VERKEFNI   GULT: þú   RAUTT: markmið".into(),
         Mode::Perks => " HLUTIR   KORT  [HÆFILEIKAR]  VERKEFNI".into(),
         Mode::Quests => " HLUTIR   KORT   HÆFILEIKAR  [VERKEFNI]".into(),
-        Mode::Craft => "VINNUBEKKUR".into(),
+        Mode::Craft => format!("VINNUBEKKUR   {}", tabs(&BENCH, g.bench)),
         Mode::Robots => "VÉLMENNABEKKUR".into(),
         Mode::Trade(w) => format!("{}   ÞÚ: {} kr.   {}: {} kr.   ÞYNGD {:.0}/{:.0}", tabs(&["KAUPA", "SELJA"], g.sell as usize), pl.bag.count(Item::Krona), w.name().split([' ', ',']).next().unwrap().to_uppercase(), counter(mode, &g.boxes).count(Item::Krona), pl.load(), pl.carry()),
         Mode::Note(n) => NOTES[n].title.into(),
@@ -940,7 +968,7 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
         Mode::Perks => "W/S eða hjól: velja   A/D: flokkur   E: læra   Q: verkefni   TAB: loka",
         Mode::Quests => "Q: hlutir   TAB: loka",
         Mode::Map => "Draga eða WASD: færa   Hjól: stækka   BIL: finna mig   Q: hæfileikar   TAB: loka",
-        Mode::Craft => "W/S eða hjól: velja   E: búa til   TAB: loka",
+        Mode::Craft => "W/S eða hjól: velja   A/D: flokkur   E: búa til   TAB: loka",
         Mode::Robots => "W/S eða hjól: velja   A/D: skipta um hlut   E: smíða   TAB: loka",
         Mode::Trade(_) => "W/S eða hjól: velja   A/D: kaupa eða selja   E: eitt   R: allt   TAB: loka",
         Mode::Note(_) => "E: leggja frá sér",
@@ -993,6 +1021,7 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
     let n = ((w - if mode == Mode::Items { side } else { 0.0 }) / u.cell(size)) as usize;
     let tab = match mode {
         Mode::Perks => g.branch,
+        Mode::Craft => g.bench,
         Mode::Trade(_) => g.sell as usize,
         _ => g.tab,
     };

@@ -10,6 +10,8 @@ mod doors;
 mod cellars;
 mod city;
 mod clothes;
+mod arms;
+mod gear;
 mod computers;
 mod creatures;
 mod details;
@@ -104,6 +106,8 @@ pub struct Game {
     pub tab: usize,
     /// Section of the perks on show.
     pub branch: usize,
+    /// The section of the workbench.
+    pub bench: usize,
     /// How long W or S has been held in a list.
     pub hold: f32,
     pub target: player::Target,
@@ -154,7 +158,7 @@ impl Game {
         let save = save::last();
         Game {
             input: default(), city, blast, cover, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), machine: default(), rig: default(), film: default(), boxes: default(), found: default(),
-            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, looting: None, search: None, route: None, eaten: default(), sell: false, tab: 0, branch: 0, hold: 0.0, target: default(), map: default(), holo: default(), pad: default(), desk: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
+            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, looting: None, search: None, route: None, eaten: default(), sell: false, tab: 0, branch: 0, bench: 0, hold: 0.0, target: default(), map: default(), holo: default(), pad: default(), desk: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
             lamp_on: false, placed: false, ready: false, busy: false, tick: 0.0, t: 0.0, dt: 0.0,
         }
     }

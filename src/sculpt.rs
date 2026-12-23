@@ -323,9 +323,16 @@ impl Clay {
                 out.geo.idx.extend([a, a + 1, a + 6, a + 1, a + 7, a + 6]);
             }
         }
-        for (a, flip) in [(k, true), (k + (on.len() as u32 - 1) * 6, false)] {
+        // Ends, with faces of their own.
+        for (a, flip) in [(k as usize, true), (k as usize + (on.len() - 1) * 6, false)] {
+            let e = out.geo.v.len() as u32;
+            let d = (on[1].0 - on[0].0, on[on.len() - 1].0 - on[on.len() - 2].0);
+            let n = snorm(if flip { -d.0 } else { d.1 }.normalize_or(Vec3::Y));
+            out.geo.v.extend_from_within(a..a + 6);
+            out.geo.v[e as usize..].iter_mut().for_each(|v| v.nor = n);
+            out.bone.extend_from_within(a..a + 6);
             for j in 1..5 {
-                out.geo.idx.extend(if flip { [a, a + j + 1, a + j] } else { [a, a + j, a + j + 1] });
+                out.geo.idx.extend(if flip { [e, e + j + 1, e + j] } else { [e, e + j, e + j + 1] });
             }
         }
     }

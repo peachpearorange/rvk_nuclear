@@ -208,7 +208,11 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             s.bare = true;
             return Do::Still;
         }
-        "give" => *pl.bag.0.entry(serde_json::from_str(&format!("\"{}\"", a[1])).expect("item")).or_default() += 1,
+        "give" => *pl.bag.0.entry(serde_json::from_str(&format!("\"{}\"", a[1])).expect("item")).or_default() += a.get(2).map_or(1, |n| n.parse().unwrap()),
+        // fit ITEM MOD, as if at a workbench; craft opens one; wear ITEM
+        "fit" => _ = pl.mods.insert(serde_json::from_str(&format!("[\"{}\",\"{}\"]", a[1], a[2])).expect("item and mod")),
+        "craft" => *mode = Mode::Craft,
+        "wear" => pl.dress(serde_json::from_str(&format!("\"{}\"", a[1])).expect("item")),
         "perk" => _ = pl.perks.insert(serde_json::from_str(&format!("\"{}\"", a[1])).expect("perk"), f(2) as u8),
         "mob" => {
             // mob N METRES: that many draugar come for you from all sides

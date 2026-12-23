@@ -141,6 +141,13 @@ impl Kind {
                     }
                 }
                 b.add(Item::Krona, 5 + (r.u() % 21) as u32);
+                // Dice of its own, as in `loot_bag`.
+                let mut q = crate::city::Rng::new(r.0 ^ 0x6EA2);
+                for (i, p) in [(Item::Shells, 0.25), (Item::Knife, 0.15), (Item::GasMask, 0.12), (Item::LeatherJacket, 0.08), (Item::SignArmour, 0.08), (Item::TyreArmour, 0.05), (Item::Machete, 0.08), (Item::Bat, 0.08), (Item::Smg, 0.03), (Item::Shotgun, 0.04)] {
+                    if q.chance(p) {
+                        b.add(i, stack(i, &mut q));
+                    }
+                }
             }
             Kind::Robot(_) => {
                 b.add(Item::Circuitry, 2 + (r.u() % 3) as u32);

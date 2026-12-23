@@ -11,14 +11,14 @@ use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
 /// Things drawn lying on their side when dropped.
-pub const LYING: [&str; 4] = ["wrench", "crowbar", "pistol", "rifle"];
+pub const LYING: [&str; 20] = ["wrench", "crowbar", "pistol", "rifle", "knife", "bat", "machete", "axe", "spear", "sledge", "smg", "shotgun", "lopapeysa", "parka", "leather_jacket", "fatigues", "rad_suit", "vest", "tyre_armour", "sign_armour"];
 
 #[derive(Default)]
 pub struct Models(HashMap<(&'static str, bool), usize>);
 impl Models {
     /// Creatures take a moment each to sculpt, so do it before play starts.
     pub fn warm(&mut self, gfx: &mut Gfx) {
-        for name in creatures::ALL {
+        for name in creatures::ALL.into_iter().chain(crate::clothes::PIECES) {
             self.get(gfx, name, false);
             self.get(gfx, name, true);
         }
@@ -38,7 +38,11 @@ impl Models {
 pub fn build(name: &str, detail: f32) -> [Rigged; 2] {
     creatures::build(name, detail).unwrap_or_else(|| {
         let (mut m, mut open) = (Rigged { detail, ..default() }, Rigged::default());
-        object(name, &mut m, &mut open);
+        // Clothes lie about a little coarser than they are worn: nobody's nose is that close.
+        (m.detail, open.detail) = if crate::clothes::PIECES.contains(&name) { (detail * 1.5, detail * 1.5) } else { (detail, 1.0) };
+        if !crate::clothes::piece(name, &mut m, &mut open) && !crate::arms::piece(name, &mut m) {
+            object(name, &mut m, &mut open);
+        }
         [m, open]
     })
 }
@@ -1703,7 +1707,7 @@ mod tests {
     fn creatures_face_outwards() {
         creatures::ALL.into_iter().for_each(check);
     }
-    const OBJECTS: [&str; 111] = ["door", "front_door_red", "flask", "bleach", "pills_white", "pills_brown", "syringe_blue", "syringe_red", "inhaler", "coins", "record", "ticket", "turntable", "horn", "terminal", "floppy", "old_radio", "handheld", "atom_clock", "radio_tube", "magnet_coil", "time_arch", "time_hoop", "steel_bits", "wood_bits", "plastic_bits", "glass_bits", "copper_coil", "chips", "glue", "rags", "oil_bottle", "screws", "armour_plate", "mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "robot_bench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
+    const OBJECTS: [&str; 142] = ["lopapeysa", "parka", "leather_jacket", "fatigues", "rad_suit", "beanie", "hard_hat", "helmet", "gas_mask", "tyre_armour", "sign_armour", "vest", "sneakers", "work_boots", "backpack", "knife", "bat", "machete", "axe", "spear", "sledge", "smg", "shotgun", "shells", "fit_silencer", "fit_barrel", "fit_magazine", "fit_sight", "fit_nails", "fit_grip", "fit_weight", "door", "front_door_red", "flask", "bleach", "pills_white", "pills_brown", "syringe_blue", "syringe_red", "inhaler", "coins", "record", "ticket", "turntable", "horn", "terminal", "floppy", "old_radio", "handheld", "atom_clock", "radio_tube", "magnet_coil", "time_arch", "time_hoop", "steel_bits", "wood_bits", "plastic_bits", "glass_bits", "copper_coil", "chips", "glue", "rags", "oil_bottle", "screws", "armour_plate", "mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "robot_bench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
     #[test]
     fn objects_face_outwards() {
         OBJECTS.into_iter().for_each(check);

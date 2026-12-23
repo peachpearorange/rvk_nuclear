@@ -14,15 +14,11 @@ const BLACK: Vec3 = v3(0.02, 0.02, 0.021);
 const STEEL: Vec3 = v3(0.22, 0.22, 0.22);
 
 /// Patterns in world.wgsl, by number.
-const CHECKS: f32 = 1.0;
-const STRIPES: f32 = 2.0;
-const BLOTS: f32 = 3.0;
+pub const CHECKS: f32 = 1.0;
+pub const STRIPES: f32 = 2.0;
+pub const BLOTS: f32 = 3.0;
 fn mark(m: &mut Rigged, from: usize, kind: f32, own: f32) {
     m.geo.v[from..].iter_mut().for_each(|v| v.uv = [kind * 10.0 + 1.0, own]);
-}
-/// Mirror a path to the other side.
-fn twin(p: &[Vec3]) -> Vec<Vec3> {
-    p.iter().map(|p| v3(-p.x, p.y, p.z)).collect()
 }
 fn down(x: f32, z: f32, y0: f32, y1: f32) -> Vec<Vec3> {
     (0..=10).map(|i| v3(x, y0 + (y1 - y0) * i as f32 / 10.0, z)).collect()
@@ -162,7 +158,7 @@ pub fn leather_jacket(m: &mut Rigged, col: Vec3) {
     sleeves(&mut c, &MAN, 0.018);
     c.cap([-0.06, 0.93, 0.0], [0.06, 0.93, 0.0], 0.118, 0.12).on(0).k(0.02);
     for s in [-1.0, 1.0] {
-        c.cap([s * 0.085, 1.5, -0.04], [s * 0.05, 1.45, 0.09], 0.026, 0.022).on(1).k(0.015);
+        c.cap([s * 0.085, 1.5, -0.04], [s * 0.055, 1.485, 0.05], 0.026, 0.02).on(1).k(0.02);
     }
     c.cap([-0.085, 1.5, -0.05], [0.085, 1.5, -0.05], 0.03, 0.03).on(1).k(0.015);
     c.slab([0.0, 0.79, 0.0], [0.4, 0.08, 0.4], 0.01, Quat::IDENTITY).cut().k(0.008);
@@ -559,9 +555,14 @@ pub fn piece(name: &str, m: &mut Rigged, open: &mut Rigged) -> bool {
     for g in [&mut m.geo, &mut open.geo] {
         g.v.iter_mut().for_each(|v| {
             let mut p = Vec3::from(v.pos) - by;
-            if flat && name != "backpack" && name != "gas_mask" {
-                // Nobody inside: it falls flat.
-                p.z *= 0.35;
+            if flat {
+                // Nobody inside: it falls flat, with the front up once it is laid down.
+                p = v3(-p.x, p.y, -p.z * 0.35);
+                v.nor = snorm(v3(-v.nor[0] as f32, v.nor[1] as f32, -v.nor[2] as f32 / 0.35).normalize_or(Vec3::Z));
+            } else if let cut = hi.y - lo.y - (if name == "sneakers" { 0.012 } else { 0.035 }) && ["sneakers", "work_boots"].contains(&name) && p.y > cut {
+                // Open at the top.
+                p.y = cut;
+                v.col = [20, 20, 20, v.col[3]];
             }
             v.pos = p.to_array();
         });

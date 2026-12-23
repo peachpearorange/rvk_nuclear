@@ -457,8 +457,13 @@ impl<'a> Plan<'a> {
         if !self.gable {
             return 0.0;
         }
-        let w = ((p - self.o).dot(self.w) - self.mid_w()).abs() / ((self.hi.y - self.lo.y) / 2.0);
-        self.rise() * (1.0 - w).max(0.0)
+        let half = (self.hi.y - self.lo.y) / 2.0;
+        let mut deep = half - ((p - self.o).dot(self.w) - self.mid_w()).abs();
+        if self.b.look.hip {
+            let x = (p - self.o).dot(self.u);
+            deep = deep.min(x - self.lo.x).min(self.hi.x - x);
+        }
+        self.rise() * (deep / half).max(0.0)
     }
     pub fn cell_poly(&self, i: i32, j: i32, extra: Option<(Vec2, f32)>, size: f32) -> Vec<Vec2> {
         let (x, y) = (i as f32 * size, self.mid_w() + j as f32 * size);
@@ -485,6 +490,7 @@ impl<'a> Plan<'a> {
         let blank = [Vec2::splat(0.03); 4];
         // The shader draws a different window every 32 storeys.
         let style = |kind: f32, n: f32, s: f32| [Vec2::new(0.0, s + kind * 32.0), Vec2::new(n, s + kind * 32.0), Vec2::new(n, kind * 32.0), Vec2::new(0.0, kind * 32.0)];
+        let win = if self.win == Win::Arch { Win::Slim } else { self.win } as u32 as f32;
         for (ei, e) in self.edges.iter().enumerate() {
             let mut i = 0;
             while i < e.n {
@@ -497,7 +503,7 @@ impl<'a> Plan<'a> {
                 let s = (crest.iter().fold(f32::MAX, |t, c| c.1.min(t)) / STOREY).floor();
                 let wide = e.a.distance(e.b) / e.n as f32 > 1.7;
                 let n = (k - i) as f32;
-                let (low, high) = if wide { (style(if self.shop { 5.0 } else { self.win as u32 as f32 }, n, 1.0), style(self.win as u32 as f32, n, s - 1.0)) } else { (blank, blank) };
+                let (low, high) = if wide { (style(if self.shop { 5.0 } else { win }, n, 1.0), style(win, n, s - 1.0)) } else { (blank, blank) };
                 let face = |g: &mut Geo, lo: f32, hi: f32, uv, c: Vec3| {
                     if hi - lo > 0.05 {
                         g.quad([up(a, y0 + lo), up(b, y0 + lo), up(b, y0 + hi), up(a, y0 + hi)], uv, c)
@@ -527,7 +533,7 @@ impl<'a> Plan<'a> {
                 g.fan(&f.map(|k| c + q * (h * Vec3::new((k & 1) as f32 * 2.0 - 1.0, (k >> 1 & 1) as f32 * 2.0 - 1.0, (k >> 2) as f32 * 2.0 - 1.0))), &blank, col * if m == Mat::Rust { 0.45 } else { 0.64 });
             }
         }
-        let size = if self.floors.is_empty() { 1000.0 } else { CELL * 2.0 };
+        let size = if self.floors.is_empty() && !self.b.look.hip { 1000.0 } else { CELL * 2.0 };
         let (i0, i1, j0, j1) = if size > 100.0 { (-1, 1, -1, 1) } else { self.range(size) };
         let top = y0 + self.full;
         for i in i0..i1 {
@@ -908,6 +914,7 @@ impl<'a> Plan<'a> {
                             Win::Wide => ((w - 0.7).min(1.9), 0.95, 2.35),
                             Win::Ribbon => (w - 0.16, 0.95, 2.35),
                             Win::Slim => (0.8, 0.55, 2.6),
+                            Win::Arch => (1.15, 0.7, 2.6),
                             _ => (1.25, 0.95, 2.3),
                         }
                     };
@@ -968,6 +975,23 @@ impl<'a> Plan<'a> {
                                 crate::streets::shop_front(out, &mut q, o, u, n, w, None);
                             }
                         }
+                        if self.win == Win::Arch && !(door && s == 0) && !front {
+                            // Fill the corners above a half circle, with a moulding round it.
+                            let (c, r, u) = (p.lerp(q, 0.5), ww / 2.0, (q - p) / ww);
+                            let at = |i: i32, r: f32, o: f32| { let a = i as f32 * std::f32::consts::PI / 10.0; up(c + u * a.cos() * r + e.out * o, y0 + y + head - ww / 2.0 + a.sin() * r) };
+                            for (from, side) in [(0, 1.0), (5, -1.0)] {
+                                let corner = |o: f32| up(c + u * r * side + e.out * o, y0 + y + head);
+                                for i in from..from + 5 {
+                                    let t = [corner(0.0), at(i + 1, r, 0.0), at(i, r, 0.0)];
+                                    let uv = t.map(|t| Vec2::new(t.xz().distance(a), -t.y) / 2.0);
+                                    let t = if (t[1] - t[0]).cross(t[2] - t[0]).dot(up(e.out, 0.0)) > 0.0 { t } else { [t[0], t[2], t[1]] };
+                                    out.g(skin).fan(&t, &uv, tint);
+                                    let back = [t[0], t[2], t[1]].map(|t| t - up(e.out * THICK, 0.0));
+                                    out.g(Mat::Plaster).fan(&back, &uv, inner);
+                                }
+                            }
+                            (0..10).for_each(|i| out.g(Mat::Concrete).bar(at(i, r + 0.09, 0.02), at(i + 1, r + 0.09, 0.02), 0.07, tint * 1.15));
+                        }
                         // head of the opening
                         let g = out.g(Mat::Concrete);
                         let (l, t) = (y0 + y + sill, y0 + y + head);
@@ -1009,6 +1033,7 @@ impl<'a> Plan<'a> {
                                 Win::Wide => &[[-0.4, 0.0, 0.0, 1.0], [-0.7, 0.4, 0.3, 0.0]],
                                 Win::Ribbon => &[[0.0, 0.0, 0.0, 1.0], [0.5, 0.45, 0.5, 0.0]],
                                 Win::Slim => &[[0.0, 0.4, 1.0, 0.0], [0.0, -0.3, 1.0, 0.0]],
+                                Win::Arch => &[[0.0, 0.3, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
                                 Win::Glass => &[[0.0, 0.0, 0.0, 1.0], [0.0, -0.35, 1.0, 0.0], [0.0, 0.35, 1.0, 0.0]],
                             };
                             for [x, y, hx, hy] in bars.iter().filter(|_| k < 0.8) {
@@ -1045,6 +1070,12 @@ impl<'a> Plan<'a> {
                         }
                     }
                     s += 1;
+                }
+                if self.b.look.cornice && top >= self.full {
+                    let (mid, turn) = (a.lerp(b, 0.5), Quat::from_rotation_y(-(b - a).to_angle()));
+                    for (h, deep, tall) in (1..levels).map(|s| (s as f32 * STOREY, 0.07, 0.1)).chain([(self.full - 0.12, 0.3, 0.14), (self.full - 0.4, 0.15, 0.1)]) {
+                        out.g(Mat::Concrete).block(up(mid + e.out * deep / 2.0, y0 + h), Vec3::new(w / 2.0 + if i == 0 || i + 1 == e.n { deep / 2.0 } else { 0.0 }, tall, deep / 2.0 + 0.01), turn, self.tint * 1.15);
+                    }
                 }
                 if self.gable && top >= self.full {
                     self.gable_end(out.g(self.skin), a, b, self.tint, false);
@@ -1150,7 +1181,7 @@ impl<'a> Plan<'a> {
                     let plain = |j: i32| whole(i, j) && has(s, i, j) && (roof || !is_stair(i, j)) && [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].iter().all(|c| self.brink(s, c.0, c.1, stairs).is_none());
                     let pitched = roof && self.gable;
                     // A pitched roof folds at the ridge.
-                    let next = |j: i32| plain(j) && plain(j + 1) && !(pitched && j == -1);
+                    let next = |j: i32| plain(j) && plain(j + 1) && !(pitched && (j == -1 || self.b.look.hip));
                     if !next(j - 1) || !plain(j) {
                         let end = if plain(j) { (j..).find(|&j| !next(j)).unwrap() } else { j };
                         let far = self.corners(i, end);
@@ -1164,7 +1195,9 @@ impl<'a> Plan<'a> {
                         }
                     }
                     if pitched {
-                        let g = if self.cell_mid(i, j, CELL).dot(self.w) - self.o.dot(self.w) > self.mid_w() { -1.0 } else { 1.0 } * self.rise() / ((self.hi.y - self.lo.y) / 2.0) * self.w;
+                        let m = self.cell_mid(i, j, CELL);
+                        let ends = self.b.look.hip.then(|| [self.u, -self.u].into_iter().find(|d| self.roof(m + *d * 0.05) > self.roof(m) + 1e-4)).flatten();
+                        let g = if let Some(d) = ends { d * self.rise() / ((self.hi.y - self.lo.y) / 2.0) } else { (if m.dot(self.w) - self.o.dot(self.w) > self.mid_w() { -1.0 } else { 1.0 }) * self.rise() / ((self.hi.y - self.lo.y) / 2.0) * self.w };
                         out.shapes.push(Shape::Tile { p: q.clone(), c: y + self.roof(c) - g.dot(c), g });
                         continue;
                     }

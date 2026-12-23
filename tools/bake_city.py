@@ -201,7 +201,7 @@ for p, t in raw:
           "iron" if (year and year < 1928) or (not year and p.area < 160 and levels <= 3) else "concrete"
     rs = t.get("roof:shape")
     roof = "flat" if rs == "flat" or levels > 5 else "gable" if rs or (p.area < 420 and levels <= 4 and not small) else "flat"
-    cat = use(t) or (max(set(u), key=u.count) if u else "home")
+    cat = use(t) or (max(sorted(set(u)), key=u.count) if u else "home")
     keep = t.get("name") if cat in ("church", "medical", "police", "school") or t.get("tourism") in ("museum", "attraction", "gallery") or t.get("historic") or t.get("wikidata") else None
     for q in simple_parts(p):
         if q.geom_type != "Polygon" or q.area < 12: continue
@@ -209,7 +209,8 @@ for p, t in raw:
         if not q.exterior.is_ccw: ring.reverse()
         gz = at(ground, *zip(*ring))
         B.append({"ring": [[round(x, 2), round(y, 2)] for x, y in ring], "levels": int(min(max(levels, 1), 20)), "roof": roof, "mat": mat, "use": cat,
-                  "base": round(float(np.max(gz)), 2), "low": round(float(np.min(gz)), 2), **({"name": keep} if keep else {}), **({"colour": t["building:colour"]} if "building:colour" in t else {})})
+                  "base": round(float(np.max(gz)), 2), "low": round(float(np.min(gz)), 2), **({"name": keep} if keep else {}), **({"colour": t["building:colour"]} if "building:colour" in t else {}),
+                  **({"look": {"hip": True}} if roof == "gable" and rs in ("hipped", "half-hipped", "pyramidal") and q.area > .85 * q.minimum_rotated_rectangle.area else {})})
 print("buildings", len(B), "height source", src, "levels", np.bincount([b["levels"] for b in B]))
 
 # ---------------------------------------------------------------- roads and ground cover
@@ -225,6 +226,9 @@ def stroke(i, c, w):
 GREEN = {"park", "grass", "garden", "pitch", "meadow", "cemetery", "grassland", "scrub", "wood", "forest", "recreation_ground", "village_green", "heath", "flowerbed"}
 for p, t in polys(lambda t: {t.get("leisure"), t.get("landuse"), t.get("natural")} & GREEN): fill(2, p)
 for p, t in polys(lambda t: t.get("amenity") == "parking" or t.get("aeroway") == "apron" or (t.get("area") == "yes" and "highway" in t) or t.get("place") == "square"): fill(1, p)
+# The map only says that Austurvöllur is a square. The lawn, and the paving round the statue, are from an aerial photo.
+for i, v in ((1, 0), (2, 255)): draw[i].polygon(tp([(-377, 449), (-312, 425), (-330, 376), (-393, 403)]), fill=v)
+fill(1, Point(-352, 410).buffer(6))
 for w, (n, t) in ways.items():
     c = pts(w); kind = (t.get("highway") or t.get("aeroway") or "").replace("_link", "")
     if len(c) < 2 or t.get("tunnel") == "yes" or t.get("area") == "yes": continue
@@ -241,14 +245,40 @@ img = Image.merge("RGB", [l.resize((mw // 1, mh // 1)) for l in layers]); img.sa
 trees = [[round(v, 1) for v in P[i]] for i, t in ntags.items() if t.get("natural") == "tree" and world.contains(Point(P[i]))]
 parks = [[[round(v, 1) for v in c] for c in p.simplify(1).exterior.coords[:-1]] for p, t in polys(lambda t: t.get("leisure") in ("park", "garden") or t.get("landuse") == "cemetery") if p.area > 500 and world.contains(p)]
 
+# ---------------------------------------------------------------- statues, benches and the like
+walks = [LineString(pts(w)) for w, (n, t) in ways.items() if "highway" in t and len(pts(w)) > 1]; wtree = STRtree(walks)
+def turn(x, y, t):
+    """Which way it looks, in degrees east of north: as tagged, or towards the nearest path."""
+    try: return round(float(t["direction"]))
+    except (KeyError, ValueError): pass
+    p = Point(x, y); l = walks[wtree.nearest(p)]; q = l.interpolate(l.project(p))
+    if q.distance(p) > .5: return round(math.degrees(math.atan2(q.x - x, q.y - y)))
+    a = l.interpolate(max(l.project(p) - 1, 0)); b = l.interpolate(l.project(p) + 1)
+    return round(math.degrees(math.atan2(b.x - a.x, b.y - a.y))) + 90
+FLAT = {"mural", "painting", "land_art", "street_art", "plaque", "relief", "mosaic"}
+MADE = {"Sólfar", "Sæmundur á selnum"}  # by hand, elsewhere
+def thing(t):
+    art = t.get("memorial") if t.get("memorial") in ("statue", "bust", "stele", "obelisk", "stone", "plaque") else t.get("artwork_type")
+    if t.get("tourism") == "artwork" or t.get("historic") in ("memorial", "monument"):
+        if art in FLAT or t.get("name") in MADE: return None
+        return {"statue": "statue", "bust": "bust", "stele": "stone", "stone": "stone", "obelisk": "stone"}.get(art, "sculpture")
+    return "bench" if t.get("amenity") == "bench" else "flag" if t.get("man_made") == "flagpole" else None
+things = []
+for (x, y), t in [(P[i], t) for i, t in ntags.items()] + [(LineString(pts(w)).centroid.coords[0], t) for w, (n, t) in ways.items() if len(pts(w)) > 1]:
+    if thing(t) and world.contains(Point(x, y)):
+        things.append({"kind": thing(t), "at": [round(x, 1), round(y, 1)], "turn": turn(x, y, t), **({"name": t["name"]} if "name" in t and thing(t) not in ("bench", "flag") else {})})
+hedges = [[[round(v, 1) for v in q] for q in pts(w)] for w, (n, t) in ways.items() if t.get("barrier") == "hedge" and len(pts(w)) > 1 and world.contains(LineString(pts(w)))]
+
 PLACES = {"Hallgrímskirkja": (64.14175, -21.92665), "Harpa": (64.15035, -21.93245), "Sólfar": (64.14764, -21.92233), "Tjörnin": (64.1443, -21.9430),
           "Alþingishúsið": (64.14675, -21.94025), "Lækjartorg": (64.14765, -21.93655), "Arnarhóll": (64.14805, -21.93320), "Hlemmur": (64.14325, -21.91480),
           "Landspítali": (64.13760, -21.92530), "BSÍ": (64.13765, -21.93445), "Grandi": (64.15430, -21.94930), "Þjóðminjasafn": (64.14175, -21.94850),
           "Austurvöllur": (64.14735, -21.94005), "Klambratún": (64.13790, -21.91350), "Háskóli Íslands": (64.14060, -21.94950), "Hólavallagarður": (64.14740, -21.94830),
           "Laugavegur": (64.14470, -21.92340), "Ingólfstorg": (64.14865, -21.94140), "Reykjavíkurflugvöllur": (64.13450, -21.94100)}
 places = {n: [round(v, 1) for v in proj.transform(lo, la)] for n, (la, lo) in PLACES.items()}
-json.dump({"half": [HX, HY], "step": STEP, "buildings": B, "roads": R, "lakes": lakes, "trees": trees, "parks": parks, "places": places},
+json.dump({"half": [HX, HY], "step": STEP, "buildings": B, "roads": R, "lakes": lakes, "trees": trees, "parks": parks, "places": places, "things": things, "hedges": hedges},
           open(OUT / "city.json", "w"), ensure_ascii=False, separators=(",", ":"))
+from collections import Counter
+print(Counter(t["kind"] for t in things), len(hedges), "hedges")
 print("roads", len(R), "lakes", len(lakes), "trees", len(trees), "parks", len(parks), "terrain", T.shape, round(T.min(), 1), round(T.max(), 1))
 print({f.name: f.stat().st_size // 1024 for f in OUT.iterdir()})
 print({n: (p, round(float(at(ground, *[[v] for v in p])[0]), 1)) for n, p in places.items()})

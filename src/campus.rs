@@ -3,7 +3,6 @@
 use crate::buildings::*;
 use crate::city::*;
 use crate::geo::*;
-use crate::gfx::Rigged;
 use crate::prelude::*;
 use crate::sculpt::Clay;
 
@@ -129,15 +128,7 @@ fn statue(p: Vec2, y: f32, out: &mut Built) {
     c.cap([0.25, 2.2, -0.5], [0.55, 2.5, -0.3], 0.08, 0.06);
     c.k = 0.02;
     c.slab([0.68, 2.6, -0.22], [0.2, 0.05, 0.15], 0.01, Quat::from_rotation_z(0.5));
-    let mut m = Rigged::default();
-    c.mesh(&mut m, 0.05, Mat::Steel, &|_, c| c);
-    let q = Quat::from_rotation_y(-dir.to_angle());
-    let g = out.g(Mat::Steel);
-    let k = g.v.len() as u32;
-    for v in &m.geo.v {
-        g.vert(up(p, y + 0.65) + q * Vec3::from(v.pos), q * Vec3::new(v.nor[0] as f32, v.nor[1] as f32, v.nor[2] as f32) / 127.0, q * Vec3::X, v.uv.into(), Vec3::new(0.05, 0.06, 0.05));
-    }
-    g.idx.extend(m.geo.idx.iter().map(|i| i + k));
+    crate::statues::cast(&c, 0.05, Mat::Steel, up(p, y + 0.65), dir, 1.0, Vec3::new(0.05, 0.06, 0.05), out);
     out.shapes.push(Shape::Box { at: p, half: Vec2::new(1.5, 0.45), rot: yaw_rot(-dir.to_angle()), y0: y, y1: y + 2.6 });
 }
 

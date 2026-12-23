@@ -15,6 +15,8 @@ pub enum Win {
     Slim,
     /// Glass from floor to ceiling.
     Glass,
+    /// Tall, with a round top.
+    Arch,
 }
 /// What was noted about a real building in tools/looks.txt. Colours are "#rrggbb".
 #[derive(Deserialize, Default)]
@@ -31,6 +33,29 @@ pub struct Look {
     pub boards: bool,
     pub shop: bool,
     pub bal: bool,
+    /// The roof slopes at the ends too.
+    pub hip: bool,
+    /// Mouldings under the eaves and between the storeys.
+    pub cornice: bool,
+}
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Sort {
+    Statue,
+    Bust,
+    Stone,
+    Sculpture,
+    Bench,
+    Flag,
+}
+/// Something that the map says is standing about.
+#[derive(Deserialize, Clone)]
+pub struct Thing {
+    pub kind: Sort,
+    pub at: Vec2Json,
+    /// Which way it looks, in degrees east of north.
+    pub turn: f32,
+    pub name: Option<String>,
 }
 #[derive(Deserialize)]
 pub struct Building {
@@ -88,6 +113,8 @@ pub struct City {
     pub trees: Vec<Vec2Json>,
     pub parks: Vec<Vec<Vec2Json>>,
     pub places: HashMap<String, Vec2Json>,
+    pub things: Vec<Thing>,
+    pub hedges: Vec<Vec<Vec2Json>>,
     #[serde(skip)]
     pub nx: usize,
     #[serde(skip)]

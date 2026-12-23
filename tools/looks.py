@@ -16,11 +16,13 @@ if len(base["ring"]) == 11:
     city["buildings"].append({**base, "ring": tower, "base": 11.17, "low": 9.48, "added": True})
     base["ring"] = [[1205.98, 168.16], [1189.86, 167.08], [1192.29, 127.72], [1233.81, 130.28], [1233.0, 143.24], [1223.01, 151.98], [1226.98, 163.17], [1206.7, 161.78]]
     base["low"] = 10.63
+# Alþingi without the round hall at the back, which has a roof of its own (src/landmarks.rs).
+city["buildings"][2988]["ring"] = [[-362.25, 350.43], [-356.77, 367.01], [-384.22, 376.07], [-389.7, 359.49]]
 for line in (here / "looks.txt").read_text().splitlines():
     if not line or line.startswith("# "): continue
     i, *words = line.split()
     b = city["buildings"][int(i)]
-    look = b["look"] = {}
+    look = b["look"] = dict(b.get("look", {}))
     for w in words:
         k, _, v = w.partition("=")
         if re.fullmatch("#[0-9a-f]{6}", w): b["colour"] = w
@@ -31,8 +33,8 @@ for line in (here / "looks.txt").read_text().splitlines():
         elif k == "lv": b["levels"] = int(v)
         elif k == "dorm": look["dorm"] = int(v)
         elif k in ("trim", "base"): look[k] = v
-        elif w in ("shop", "bal"): look[w] = True
-        elif w in ("cross", "wide", "ribbon", "slim", "glass"): look["win"] = w.capitalize()
+        elif w in ("shop", "bal", "hip", "cornice"): look[w] = True
+        elif w in ("cross", "wide", "ribbon", "slim", "glass", "arch"): look["win"] = w.capitalize()
         else: raise SystemExit(f"{line}: {w}?")
 path.write_text(json.dumps(city, ensure_ascii=False, separators=(",", ":")))
 print(sum("look" in b for b in city["buildings"]), "buildings")

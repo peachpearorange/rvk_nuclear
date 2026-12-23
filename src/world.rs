@@ -30,6 +30,7 @@ enum Outdoor {
     Car { p: Vec2, yaw: f32 },
     Growth(Growth),
     Street(Thing),
+    Stand(crate::city::Thing),
 }
 #[derive(Default)]
 struct ChunkInfo {
@@ -147,6 +148,10 @@ pub fn make() -> (City, Blast, Cover) {
     city.places.insert(crate::stories::THIRD.into(), [c.x, -c.y]);
     (city, blast, cover)
 }
+/// Nothing was left standing here.
+fn blast_pit(blast: &Blast, p: Vec2) -> bool {
+    p.distance(blast.zero) < blast.crater_r * 2.0
+}
 /// Turn a building into a hill of itself.
 fn pile(city: &mut City, i: usize) {
     let half = Vec2::from(city.half);
@@ -187,10 +192,13 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
             chunks.map.entry(IVec2::new(x, y)).or_default(); // clutter goes everywhere
         }
     }
+    let art: Vec<_> = city.things.iter().filter(|t| crate::statues::is_art(t) && !blast_pit(blast, v(&t.at)) && city.building_at(v(&t.at)).is_none()).collect();
+    scenes.retain(|s| !art.iter().any(|t| v(&t.at).distance(s.p) < s.scene.radius().min(4.0) + 2.0));
     // Cars and trees from the walled streets went into the walls and the fires.
     let mut kept = details::kept(&scenes);
     kept.push(details::Kept::stage(church));
     kept.push(details::Kept::round(sites.speaker, 3.0));
+    kept.extend(art.iter().map(|t| details::Kept::round(v(&t.at), 2.0)));
     for c in chunks.map.values_mut() {
         c.outdoor.retain(|o| {
             let p = match o {
@@ -210,7 +218,14 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
             Outdoor::Prop(q, _) => room.take(q.pos.xz(), if q.model == "covered_car" { 2.3 } else { 0.5 }),
             Outdoor::Lamp { p, .. } | Outdoor::Tree { p, .. } => room.take(*p, 0.4),
             Outdoor::Street(t) => room.take(t.place(), 0.4),
-            Outdoor::Growth(_) => {}
+            Outdoor::Growth(_) | Outdoor::Stand(_) => {}
+        }
+    }
+    for t in &city.things {
+        let p = v(&t.at);
+        if crate::statues::is_art(t) && art.iter().any(|a| std::ptr::eq(*a, t)) || !crate::statues::is_art(t) && !blast_pit(blast, p) && city.building_at(p).is_none() && !kept.iter().any(|k| k.covers(p, 1.0)) && room.free(p, crate::statues::radius(t)) {
+            room.take(p, crate::statues::radius(t));
+            chunks.map.entry(chunk_of(p)).or_default().outdoor.push(Outdoor::Stand(t.clone()));
         }
     }
     let free = |p: Vec2| city.water(p).is_none() && p.distance(blast.zero) > blast.crater_r * 1.5 && p.distance(church.at(0.0, 14.0)) > 34.0 && !town::taken(city, p) && !sites.taken(p) && p.distance(city.place("Sólfar")) > 11.0 && p.distance(kiosk_at(city)) > 7.0 && !crate::campus::taken(city, p) && !kept.iter().any(|k| k.covers(p, 1.5));
@@ -222,6 +237,17 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
     }
     for t in trees {
         chunks.map.entry(chunk_of(t.p)).or_default().outdoor.push(Outdoor::Growth(t));
+    }
+    for h in &city.hedges {
+        for s in h.windows(2) {
+            let (a, b) = (v(&s[0]), v(&s[1]));
+            for k in 0..(a.distance(b) / 0.9) as i32 {
+                let p = a + (b - a).normalize() * (k as f32 + 0.5) * 0.9;
+                if free(p) && city.building_at(p).is_none() && room.free(p, 0.3) {
+                    chunks.map.entry(chunk_of(p)).or_default().outdoor.push(Outdoor::Growth(Growth { p, kind: distance::Tree::Willow, h: 1.0 + 0.5 * noise(p, 12) }));
+                }
+            }
+        }
     }
     for s in &scenes {
         chunks.map.entry(chunk_of(s.p)).or_default().scenes.push(s.clone());
@@ -358,7 +384,7 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     }
 
     // Landmarks are few and must show on the skyline, so they are always at full detail.
-    for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b), &|b: &mut Built| glass_hill(city, b), &|b: &mut Built| crate::campus::build(city, b), &|b: &mut Built| crate::timemachine::build(city, sites.machine, b), &|b: &mut Built| crate::intro::build(city, church, b), &|b: &mut Built| crate::stories::build(city, sites, b)] {
+    for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b), &|b: &mut Built| glass_hill(city, b), &|b: &mut Built| parliament(city, b), &|b: &mut Built| cathedral(city, b), &|b: &mut Built| crate::campus::build(city, b), &|b: &mut Built| crate::timemachine::build(city, sites.machine, b), &|b: &mut Built| crate::intro::build(city, church, b), &|b: &mut Built| crate::stories::build(city, sites, b)] {
         let mut b = Built::default();
         build(&mut b);
         gfx.add_static([&b.geo[0], &b.geo[1], &b.small[0], &b.small[1]], false, true);
@@ -382,6 +408,7 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
             match o {
                 Outdoor::Car { p, yaw } => distance::far_car(city, &mut g, *p, *yaw),
                 Outdoor::Growth(t) => t.build(city.ground(t.p), &mut g, &mut leaf, false),
+                Outdoor::Stand(t) => crate::statues::far(t, city, &mut g),
                 Outdoor::Lamp { p, state, .. } if *state <= 6.0 => g.bar(up(*p, city.ground(*p)), lamp_top(city, blast, *p, *state), 0.08, Vec3::new(0.12, 0.09, 0.07)),
                 _ => {}
             }
@@ -538,6 +565,7 @@ fn outdoor(o: &Outdoor, city: &City, blast: &Blast, out: &mut Built) {
             t.build(city.ground(t.p), solid.m(Mat::Planks), open.m(Mat::Leaf), true);
         }
         Outdoor::Street(t) => streets::build(t, city, out),
+        Outdoor::Stand(t) => crate::statues::build(t, city, out),
         Outdoor::Prop(p, solid) => {
             if let Some((half, h)) = solid {
                 out.shapes.push(Shape::Box { at: p.pos.xz(), half: *half, rot: yaw_rot(p.yaw), y0: p.pos.y - 0.3, y1: p.pos.y + h });

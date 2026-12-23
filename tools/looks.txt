@@ -2,6 +2,7 @@
 # index in city.json (which changes if bake_city.py is run on newer map data), then any of:
 #   #rrggbb wall   iron|plaster|timber skin   cross|wide|ribbon|slim|glass windows
 #   trim=#.. window frames   roof=#.. (pitched) or flat   base=#.. ground floor
+#   arch round-topped windows   hip roof sloping at the ends too   cornice mouldings
 #   lv=N storeys   dorm=N dormers a side   shop big panes at street level   bal balconies
 # --- Bankastræti, Laugavegur
 3109 #eceae4 plaster slim flat lv=3 shop
@@ -278,7 +279,7 @@
 2640 #eceae4 timber cross lv=2 roof=#c23a2a
 3101 #a89e8c plaster wide lv=5 flat shop
 3085 #2c2e34 plaster ribbon lv=4 flat shop
-2988 #5a554e plaster cross lv=2 flat
+2988 #4b4945 plaster arch lv=3 roof=#3c4246 hip cornice trim=#e8e4da
 2631 #dccf9f plaster slim lv=2 roof=#6a7a72
 2877 #dedbd0 plaster cross lv=5 flat shop
 3084 #eeeeea plaster cross lv=2 roof=#3a3d42

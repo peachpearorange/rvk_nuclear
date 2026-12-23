@@ -96,6 +96,9 @@ and the map is wrong near Tjörnin.
    without both their walls and walls with nothing to brace them come down too, and add to the rubble. Far ones are drawn simplified, and detail streams in around you.
    Some 290 of them have colours, windows, dormers and shop fronts noted by eye from Street View (`tools/looks.txt`, put into
    the city by `tools/looks.py`); the rest get likely ones. Shop signs say what OpenStreetMap has in each building (`tools/signs.py`).
+   Statues, busts, memorial stones, benches, hedges and flagpoles stand where OpenStreetMap has them (`src/statues.rs`). The best known
+   are modelled one by one; the others get a stand-in of the right sort. A building with parts of its own, like the round hall
+   of Alþingishúsið or the tower of Dómkirkjan, has them in `src/landmarks.rs`.
 
 4. `src/details.rs` decides who has lived where since, and leaves about 9,000 small scenes behind: camps, toll barricades,
    gardens, graves, shrines, wrecks, settlements, raider forts. Some settlements and all forts are streets

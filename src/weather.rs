@@ -1,5 +1,5 @@
 //! Changing weather. Everything about it that the shaders need is in `Air`.
-use crate::Game;
+use crate::{Game, Mode};
 use crate::city::Rng;
 use crate::prelude::*;
 use crate::sound::{GUSTS, Sound};
@@ -161,14 +161,15 @@ pub fn change(g: &mut Game) {
             w.thunder = w.rng.range(0.4, 2.0);
         }
     }
+    let inside = solids.ceiling(pl.pos.xz(), pl.pos.y + 1.5) < pl.pos.y + 12.0;
+    // The film has only its song.
+    let k = if *mode == Mode::Intro { 0.0 } else if inside { 0.17 } else { 0.5 };
     if w.thunder > 0.0 {
         w.thunder -= dt;
         if w.thunder <= 0.0 {
-            snd.play(Sound::Thunder, 0.7);
+            snd.play(Sound::Thunder, 0.7 * k);
         }
     }
-    let inside = solids.ceiling(pl.pos.xz(), pl.pos.y + 1.5) < pl.pos.y + 12.0;
-    let k = if inside { 0.35 } else { 1.0 };
     snd.set(Sound::Wind, (0.1 + 0.045 * wind.length().min(3.5)) * k);
     // Squalls, never the same twice: any of several, at any speed, whenever they like.
     w.gust -= dt * wind.length() / 7.0;

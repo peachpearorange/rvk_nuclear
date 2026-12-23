@@ -168,6 +168,7 @@ pub fn begin(g: &mut Game) {
     g.chunks.wait = 0.0;
     g.chunks.settled = false;
     g.snd.set(Sound::Music, 0.0);
+    g.snd.set(Sound::Wind, 0.0);
 }
 pub fn step(g: &mut Game) {
     if g.mode != Mode::Intro {

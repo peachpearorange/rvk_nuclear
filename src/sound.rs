@@ -15,7 +15,7 @@ pub enum Sound {
 
 const RATE: f32 = 22050.0;
 /// Always playing, and how loud at first.
-const LOOPS: [(Sound, f32); 6] = [(Sound::Wind, 0.2), (Sound::Rain, 0.0), (Sound::Music, MUSIC), (Sound::Radio, 0.0), (Sound::Theme, 0.0), (Sound::Tower, 0.0)];
+const LOOPS: [(Sound, f32); 6] = [(Sound::Wind, 0.1), (Sound::Rain, 0.0), (Sound::Music, MUSIC), (Sound::Radio, 0.0), (Sound::Theme, 0.0), (Sound::Tower, 0.0)];
 pub const MUSIC: f32 = 0.22;
 fn wav(len: f32, mut f: impl FnMut(f32) -> f32) -> Vec<f32> {
     (0..(len * RATE) as u32).map(|i| f(i as f32 / RATE).clamp(-1.0, 1.0)).collect()

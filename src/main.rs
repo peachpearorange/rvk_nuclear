@@ -52,6 +52,7 @@ mod town;
 mod trade;
 mod ui;
 mod weather;
+mod workware;
 mod world;
 
 use crate::gfx::{Gfx, MAX_LIGHTS, Scene};

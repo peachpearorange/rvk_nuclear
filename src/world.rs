@@ -433,7 +433,7 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     let mut far = [0; 3];
     for c in chunks.map.values_mut() {
         let mut g = Geo::of(Mat::Facade);
-        c.buildings.iter().for_each(|&i| Plan::new(city, blast, i).far(cover, &mut g));
+        c.buildings.iter().for_each(|&i| Plan::new(city, blast, i).far(city, cover, &mut g));
         g.mat = Mat::Paint;
         // Two versions of all that stands between the houses.
         let mut dots = [(); 2].map(|_| Geo::of(Mat::Paint));
@@ -761,7 +761,7 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
 impl Chunks {
     /// Where everything of this kind is in the houses close by, and how it is turned. For tests.
     pub fn all(&self, model: &str) -> Vec<(Vec3, Quat)> {
-        let props = self.map.values().flat_map(|c| &c.props).filter(|p| p.model == model && p.usage == "home").map(|p| (p.pos, Quat::from_rotation_y(p.yaw)));
+        let props = self.map.values().flat_map(|c| &c.props).filter(|p| p.model == model && !p.usage.is_empty()).map(|p| (p.pos, Quat::from_rotation_y(p.yaw)));
         self.map.values().flat_map(|c| &c.homes).flat_map(|h| &h.things).filter(|t| t.model == model).map(|t| (t.pos, t.turn)).chain(props).collect()
     }
     /// Both copies of a thing: the one that stays and the one close by.

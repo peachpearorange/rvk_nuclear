@@ -8,20 +8,20 @@ use crate::prelude::*;
 use crate::sculpt::*;
 use std::f32::consts::{PI, TAU};
 
-const fn v3(x: f32, y: f32, z: f32) -> Vec3 {
+pub const fn v3(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
 }
-const I: Quat = Quat::IDENTITY;
-const X: Vec3 = Vec3::X;
-const Y: Vec3 = Vec3::Y;
-const Z: Vec3 = Vec3::Z;
-const WHITE: Vec3 = v3(0.5, 0.49, 0.45);
-const CHROME: Vec3 = v3(0.42, 0.42, 0.42);
-const BLACK: Vec3 = v3(0.03, 0.03, 0.032);
-const PINE: Vec3 = v3(0.5, 0.36, 0.2);
-const TEAK: Vec3 = v3(0.27, 0.15, 0.08);
-const PAPER: Vec3 = v3(0.52, 0.48, 0.38);
-const SPINES: [Vec3; 7] = [v3(0.2, 0.05, 0.03), v3(0.05, 0.09, 0.16), v3(0.06, 0.11, 0.06), v3(0.25, 0.19, 0.1), v3(0.04, 0.04, 0.04), v3(0.32, 0.3, 0.24), v3(0.3, 0.16, 0.04)];
+pub const I: Quat = Quat::IDENTITY;
+pub const X: Vec3 = Vec3::X;
+pub const Y: Vec3 = Vec3::Y;
+pub const Z: Vec3 = Vec3::Z;
+pub const WHITE: Vec3 = v3(0.5, 0.49, 0.45);
+pub const CHROME: Vec3 = v3(0.42, 0.42, 0.42);
+pub const BLACK: Vec3 = v3(0.03, 0.03, 0.032);
+pub const PINE: Vec3 = v3(0.5, 0.36, 0.2);
+pub const TEAK: Vec3 = v3(0.27, 0.15, 0.08);
+pub const PAPER: Vec3 = v3(0.52, 0.48, 0.38);
+pub const SPINES: [Vec3; 7] = [v3(0.2, 0.05, 0.03), v3(0.05, 0.09, 0.16), v3(0.06, 0.11, 0.06), v3(0.25, 0.19, 0.1), v3(0.04, 0.04, 0.04), v3(0.32, 0.3, 0.24), v3(0.3, 0.16, 0.04)];
 
 #[cfg(test)]
 pub const ALL: [&str; 62] = [
@@ -32,11 +32,11 @@ pub const ALL: [&str; 62] = [
 ];
 
 /// Little round handle on a front.
-fn knob(m: &mut Rigged, x: f32, y: f32, z: f32) {
+pub fn knob(m: &mut Rigged, x: f32, y: f32, z: f32) {
     m.lathe(Steel, v3(x, y, z), Z, &[[0.007, 0.0], [0.007, 0.01], [0.015, 0.016], [0.012, 0.024], [0.0, 0.026]], 10, CHROME);
 }
 /// A front board of a cupboard, a hand's breadth ajar when `turn` isn't nothing.
-fn front(m: &mut Rigged, c: [f32; 3], h: [f32; 2], turn: f32, col: Vec3) {
+pub fn front(m: &mut Rigged, c: [f32; 3], h: [f32; 2], turn: f32, col: Vec3) {
     // Hinged on the side away from the turn.
     let edge = v3(c[0] - h[0] * turn.signum(), c[1], c[2]);
     let q = Quat::from_rotation_y(-turn);
@@ -44,11 +44,11 @@ fn front(m: &mut Rigged, c: [f32; 3], h: [f32; 2], turn: f32, col: Vec3) {
     let k = edge + q * v3(h[0] * 1.8 * turn.signum(), 0.0, 0.009);
     m.lathe(Steel, k, q * Z, &[[0.007, 0.0], [0.007, 0.01], [0.015, 0.016], [0.0, 0.026]], 10, CHROME);
 }
-fn cup(m: &mut Rigged, o: Vec3, r: f32, h: f32, col: Vec3) {
+pub fn cup(m: &mut Rigged, o: Vec3, r: f32, h: f32, col: Vec3) {
     m.lathe(Plastic, o, Y, &[[0.0, 0.0], [r * 0.8, 0.0], [r, h * 0.25], [r, h], [r - 0.004, h], [r - 0.005, h * 0.3], [0.0, 0.012]], 14, col);
 }
 /// Loose cloth, thrown down in folds.
-fn heap(m: &mut Rigged, r: &mut Rng, wide: f32, n: usize, cols: &[Vec3]) {
+pub fn heap(m: &mut Rigged, r: &mut Rng, wide: f32, n: usize, cols: &[Vec3]) {
     for i in 0..n {
         let mut k = Clay::new(cols[i % cols.len()]);
         k.rough = (0.02, v3(11.0, 11.0, 11.0));
@@ -59,7 +59,7 @@ fn heap(m: &mut Rigged, r: &mut Rng, wide: f32, n: usize, cols: &[Vec3]) {
         k.mesh(m, 0.022, Cloth, &|_, c| c);
     }
 }
-fn book(m: &mut Rigged, c: Vec3, h: Vec3, q: Quat, col: Vec3) {
+pub fn book(m: &mut Rigged, c: Vec3, h: Vec3, q: Quat, col: Vec3) {
     // The pages show at every side but the back.
     m.slab(Paper, c, h - v3(0.004, 0.003, 0.004), 0.0, q, PAPER);
     for s in [-1.0, 1.0] {
@@ -68,21 +68,21 @@ fn book(m: &mut Rigged, c: Vec3, h: Vec3, q: Quat, col: Vec3) {
     m.slab(Cloth, c - q * (X * h.x), v3(0.002, h.y, h.z), 0.0005, q, col);
 }
 #[allow(non_upper_case_globals)]
-const Paper: crate::geo::Mat = Cloth;
-fn frame(m: &mut Rigged, w: f32, h: f32, t: f32, col: Vec3) {
+pub const Paper: crate::geo::Mat = Cloth;
+pub fn frame(m: &mut Rigged, w: f32, h: f32, t: f32, col: Vec3) {
     for s in [-1.0, 1.0] {
         m.slab(Planks, v3(0.0, s * (h - t / 2.0), 0.012), v3(w, t / 2.0, 0.012), 0.003, I, col);
         m.slab(Planks, v3(s * (w - t / 2.0), 0.0, 0.012), v3(t / 2.0, h - t, 0.012), 0.003, I, col);
     }
 }
 /// Flat patch facing +z, just in front of what is behind it.
-fn patch(m: &mut Rigged, p: &[[f32; 2]], z: f32, col: Vec3) {
+pub fn patch(m: &mut Rigged, p: &[[f32; 2]], z: f32, col: Vec3) {
     m.geo.m(Cloth);
     let q: Vec<Vec3> = p.iter().map(|p| v3(p[0], p[1], z)).collect();
     m.geo.fan(&q, &vec![Vec2::ZERO; q.len()], col);
 }
 /// Dry stems with leaves that have curled up.
-fn dead(m: &mut Rigged, open: &mut Rigged, r: &mut Rng, y: f32, tall: f32, n: usize) {
+pub fn dead(m: &mut Rigged, open: &mut Rigged, r: &mut Rng, y: f32, tall: f32, n: usize) {
     for _ in 0..n {
         let a = r.range(0.0, TAU);
         let (d, h) = (v3(a.cos(), 0.0, a.sin()), tall * r.range(0.5, 1.0));
@@ -100,7 +100,7 @@ fn dead(m: &mut Rigged, open: &mut Rigged, r: &mut Rng, y: f32, tall: f32, n: us
         }
     }
 }
-fn bristles(m: &mut Rigged, c: Vec3, h: Vec3, col: Vec3) {
+pub fn bristles(m: &mut Rigged, c: Vec3, h: Vec3, col: Vec3) {
     m.slab(Cloth, c, h, 0.01, I, col);
 }
 

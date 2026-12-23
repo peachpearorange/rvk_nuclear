@@ -571,6 +571,12 @@ fn container_name(m: &str) -> &'static str {
         "cabinet" => "Skápur",
         "desk" => "Skrifborð",
         "stove" => "Eldavél",
+        "fridge" => "Ísskápur",
+        "wardrobe" => "Fataskápur",
+        "drawers" => "Kommóða",
+        "shop_counter" => "Afgreiðsluborð",
+        "drinks_cooler" => "Gosskápur",
+        "filing_cabinet" => "Skjalaskápur",
         _ => "Hirsla",
     }
 }

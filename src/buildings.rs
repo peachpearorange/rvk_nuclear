@@ -490,7 +490,7 @@ impl<'a> Plan<'a> {
     }
 
     /// Cheap version for the distance: outer walls with painted-on windows, and the roof.
-    pub fn far(&self, cover: &Cover, g: &mut Geo) {
+    pub fn far(&self, city: &City, cover: &Cover, g: &mut Geo) {
         let y0 = self.y0;
         let c = self.tint * 0.64;
         let blank = [Vec2::splat(0.03); 4];
@@ -498,10 +498,12 @@ impl<'a> Plan<'a> {
         let style = |kind: f32, n: f32, s: f32| [Vec2::new(0.0, s + kind * 32.0), Vec2::new(n, s + kind * 32.0), Vec2::new(n, kind * 32.0), Vec2::new(0.0, kind * 32.0)];
         let win = match self.win { Win::Arch => Win::Slim, w => w } as u32 as f32;
         for (ei, e) in self.edges.iter().enumerate() {
+            // Storeys with no window, as a house is in the way.
+            let shut: Vec<f32> = (0..e.n).map(|i| ((self.walled(city, ei, i) - 1.2) / STOREY).ceil().clamp(0.0, self.b.levels as f32)).collect();
             let mut i = 0;
             while i < e.n {
                 let mut k = i + 1;
-                while k < e.n && e.tops[i] >= self.full && e.tops[k] >= self.full {
+                while k < e.n && e.tops[i] >= self.full && e.tops[k] >= self.full && shut[k] == shut[i] {
                     k += 1;
                 }
                 let (a, b, top) = (e.at(i), e.at(k), e.tops[i]);
@@ -516,8 +518,11 @@ impl<'a> Plan<'a> {
                     }
                 };
                 face(g, self.b.low - y0 - 0.6, 0.0, blank, self.foot() * 0.64);
-                face(g, 0.0, s.min(1.0) * STOREY, low, self.base * 0.64);
-                face(g, STOREY, s * STOREY, high, c);
+                let shut = shut[i].min(s);
+                face(g, 0.0, s.min(1.0) * STOREY, if shut > 0.0 { blank } else { low }, self.base * 0.64);
+                face(g, STOREY, shut * STOREY, blank, c);
+                let high = if wide { style(win, n, s - shut.max(1.0)) } else { high };
+                face(g, shut.max(1.0) * STOREY, s * STOREY, high, c);
                 for w in crest.windows(2).filter(|_| top < self.full) {
                     let (p, q, y) = (a.lerp(b, w[0].0), a.lerp(b, w[1].0), y0 + s * STOREY);
                     g.quad([up(p, y), up(q, y), up(q, y0 + w[1].1), up(p, y0 + w[0].1)], blank, c);
@@ -816,6 +821,18 @@ impl<'a> Plan<'a> {
     fn gone(&self, s: i32, k: f32) -> bool {
         !(s == 0 && self.locked) && self.d.amount > 0.35 && k > 1.0 - (self.d.amount - 0.3) * 0.35
     }
+    /// Up to this height over the ground floor another house stands right in front of a panel, so that it never had a window.
+    fn walled(&self, city: &City, ei: usize, i: usize) -> f32 {
+        let e = &self.edges[ei];
+        let mut high = 0.0f32;
+        for (x, far) in [0.15, 0.5, 0.85].iter().flat_map(|x| [0.4, 1.4, 2.5].map(|f| (*x, f))) {
+            if let Some(b) = city.building_at(e.at(i).lerp(e.at(i + 1), x) + e.out * far).filter(|b| *b as u64 != self.seed) {
+                let b = &city.buildings[b];
+                high = high.max(b.base + 0.12 + b.levels as f32 * STOREY - self.y0);
+            }
+        }
+        high
+    }
     fn luck(&self, ei: usize, i: usize, s: i32) -> f32 {
         Rng::new(self.seed * 911 + ei as u64 * 131 + i as u64 * 17 + s as u64).f()
     }
@@ -856,9 +873,9 @@ impl<'a> Plan<'a> {
     fn bare(&self, room: usize) -> bool {
         Rng::new(self.seed * 1031 + room as u64).chance(0.3)
     }
-    /// An ordinary home, furnished by homes.rs.
+    /// Furnished by homes.rs: an ordinary home, a shop or an office.
     fn homely(&self) -> bool {
-        self.b.usage == "home" && ![Some(stories::BED.1), Some(stories::CELL_FOUR.1)].contains(&self.b.name.as_deref())
+        matches!(&*self.b.usage, "home" | "shop" | "office") && ![Some(stories::BED.1), Some(stories::CELL_FOUR.1)].contains(&self.b.name.as_deref())
     }
     fn raise(&self, city: &City, blast: &Blast, cover: &Cover, out: &mut Built, frame: &mut Frame) {
         let who = details::faction(city, blast, self.o);
@@ -918,6 +935,7 @@ impl<'a> Plan<'a> {
                     (0..4).for_each(|k| g.bar(p[k], p[(k + 1) % 4], 0.04, col));
                     g.bar(c - Vec3::Y * tall, c + Vec3::Y * tall, 0.025, col);
                 }
+                let walled = self.walled(city, ei, i);
                 let mut s = 0;
                 while s < levels && (s as f32) * STOREY < most - 0.05 {
                     let y = s as f32 * STOREY;
@@ -933,6 +951,8 @@ impl<'a> Plan<'a> {
                     let front = self.shop && s == 0 && open(2.5);
                     let (ww, sill, head) = if door && s == 0 {
                         (1.2, 0.0, 2.15)
+                    } else if walled > y + 1.2 {
+                        (0.0, 0.0, 0.0)
                     } else if win == Win::Glass {
                         (w - 0.25, 0.1, 2.9)
                     } else if front && w > 1.4 {
@@ -1886,6 +1906,9 @@ pub const USED: &[Furniture] = &[
     f("double_bed", 0.77, 1.0, 0.5, 0.0, Bed),
     f("desk", 1.0, 0.48, 0.79, 0.79, Container),
     f("table", 0.9, 0.33, 0.55, 0.55, Scenery),
+    f("shop_counter", 0.83, 0.32, 0.92, 0.92, Container),
+    f("drinks_cooler", 0.36, 0.33, 1.96, 0.0, Container),
+    f("filing_cabinet", 0.24, 0.31, 1.32, 1.32, Container),
 ];
 const OFFICE: &[Furniture] = &[
     f("desk", 1.0, 0.48, 0.79, 0.79, Container),
@@ -2155,5 +2178,26 @@ mod tests {
         }
         println!("reached {reached} of {all} cells, {walls} blocked steps");
         assert!(reached * 100 >= all * 93, "{reached}/{all}");
+    }
+
+    /// No window looks into the house next door.
+    #[test]
+    fn windows_look_out() {
+        let (city, blast, cover) = crate::world::make();
+        let (mut all, mut bad) = (0, 0);
+        for i in 0..city.buildings.len() {
+            let plan = Plan::new(&city, &blast, i);
+            let mut frame = Frame::default();
+            plan.raise(&city, &blast, &cover, &mut Built::default(), &mut frame);
+            for p in frame.panels.iter().filter(|p| !p.door) {
+                let Some([from, to, sill, _]) = p.hole else { continue };
+                let m = p.a.lerp(p.b, (from + to) / 2.0 / p.a.distance(p.b)) + p.out * (THICK + 0.5);
+                let y = plan.y0 + p.s as f32 * STOREY + sill.max(1.2);
+                all += 1;
+                bad += city.building_at(m).is_some_and(|b| b != i && city.buildings[b].base + city.buildings[b].levels as f32 * STOREY > y + 0.2) as i32;
+            }
+        }
+        println!("{bad} of {all} windows look into another house");
+        assert!(bad == 0);
     }
 }

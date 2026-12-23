@@ -1,9 +1,10 @@
-//! What people had at home. Every room of a home that can be got into is given a use, and then the things that go with
+//! What people had at home, and in shops and offices (`work`). Every room that can be got into is given a use, and then the things that go with
 //! it: along the walls, in the middle, on the walls, on whatever has a top, and on the floor, where much of it has
 //! ended up. Nothing is put where it would keep you from getting from one door of a room to another.
 //!
 //! What can be searched or slept in is a `Prop`, as everywhere else. All the rest is a `Thing`, which is only looked at,
 //! and is not drawn when it is too small or too well hidden to be seen.
+mod work;
 use crate::buildings::*;
 use crate::city::*;
 use crate::doors::{Bit, Frame, Rooms};
@@ -11,7 +12,7 @@ use crate::geo::*;
 use crate::items::loot_item;
 use crate::player::RADIUS;
 use crate::prelude::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 #[derive(Clone)]
@@ -83,13 +84,17 @@ impl Fill {
 
 /// A piece of furniture: half its width and depth, its height, and the height of its top if things can stand on it.
 struct Ware(&'static str, f32, f32, f32, f32);
-const WARES: [Ware; 32] = [
+const WARES: &[Ware] = &[
     Ware("counter", 0.302, 0.31, 0.9, 0.9), Ware("sink_unit", 0.302, 0.31, 0.9, 0.0), Ware("fridge", 0.31, 0.33, 1.5, 0.0), Ware("stove", 0.36, 0.32, 0.9, 0.0), Ware("dining_table", 0.7, 0.42, 0.74, 0.74),
     Ware("chair", 0.22, 0.27, 0.9, 0.0), Ware("toilet", 0.21, 0.35, 0.8, 0.0), Ware("basin", 0.28, 0.22, 0.95, 0.0), Ware("bathtub", 0.8, 0.37, 0.7, 0.0), Ware("washing_machine", 0.31, 0.3, 0.85, 0.85), Ware("wardrobe", 0.53, 0.3, 1.95, 0.0),
     Ware("drawers", 0.42, 0.23, 0.85, 0.85), Ware("nightstand", 0.23, 0.2, 0.5, 0.5), Ware("double_bed", 0.77, 1.0, 0.9, 0.0), Ware("bed", 0.98, 0.45, 0.9, 0.0), Ware("sideboard", 0.8, 0.22, 0.565, 0.565), Ware("table", 0.9, 0.33, 0.55, 0.55),
     Ware("desk", 1.0, 0.48, 0.79, 0.79), Ware("sofa", 0.8, 0.4, 0.8, 0.0), Ware("armchair", 0.43, 0.42, 1.0, 0.0), Ware("bookshelf", 0.7, 0.29, 2.06, 0.0), Ware("shelf", 0.51, 0.15, 2.08, 0.0), Ware("cabinet", 0.61, 0.33, 1.2, 1.16),
     Ware("bin", 0.3, 0.3, 0.9, 0.0), Ware("floor_lamp", 0.2, 0.2, 1.6, 0.0), Ware("house_plant", 0.2, 0.2, 1.0, 0.0), Ware("umbrella_stand", 0.13, 0.13, 0.8, 0.0), Ware("television", 0.32, 0.24, 0.46, 0.0), Ware("cardboard_box", 0.3, 0.25, 0.35, 0.0),
     Ware("suitcase", 0.36, 0.15, 0.5, 0.0), Ware("plastic_crate", 0.3, 0.22, 0.3, 0.0), Ware("broom", 0.16, 0.05, 1.35, 0.0),
+    Ware("gondola", 0.61, 0.2, 1.5, 0.0), Ware("shop_counter", 0.83, 0.32, 0.92, 0.92), Ware("clothes_rail", 0.73, 0.26, 1.46, 0.0), Ware("mannequin", 0.26, 0.2, 1.75, 0.0), Ware("shopping_trolley", 0.52, 0.28, 1.0, 0.0),
+    Ware("drinks_cooler", 0.36, 0.33, 1.96, 0.0), Ware("display_case", 0.61, 0.27, 1.02, 0.0), Ware("bar_stool", 0.18, 0.18, 0.78, 0.0), Ware("salon_chair", 0.31, 0.4, 1.1, 0.0), Ware("record_bin", 0.6, 0.29, 0.95, 0.0),
+    Ware("swivel_chair", 0.28, 0.28, 1.0, 0.0), Ware("filing_cabinet", 0.24, 0.31, 1.32, 1.32), Ware("copier", 0.54, 0.46, 1.3, 0.0), Ware("water_cooler", 0.17, 0.21, 1.35, 0.0), Ware("meeting_table", 1.21, 0.53, 0.74, 0.74),
+    Ware("partition", 0.81, 0.06, 1.42, 0.0), Ware("wastebasket", 0.15, 0.15, 0.31, 0.0),
 ];
 fn ware(name: &str) -> &'static Ware {
     WARES.iter().find(|w| w.0 == name).unwrap_or_else(|| panic!("ware {name}"))
@@ -97,11 +102,11 @@ fn ware(name: &str) -> &'static Ware {
 /// How far off things that aren't furniture can be made out: some 150 times their size.
 fn reach(model: &str) -> f32 {
     match model {
-        "mug" | "tumbler" | "bowl" | "jar" | "candle" | "toilet_roll" | "toothbrushes" | "soap_bottle" => 9.0,
-        "photo" | "photo_stand" | "plate" | "plates" | "pot_plant" | "kettle" | "wine_bottle" | "open_book" | "glass_shards" | "broken_plate" => 14.0,
-        "books_row" | "books_pile" | "magazines" | "telephone" | "teddy" | "vase" | "cereal_box" | "knife_block" | "pan" | "towels" | "blocks" | "papers" | "plaster_bits" | "table_lamp" => 20.0,
-        "portrait" | "wall_clock" | "laundry" | "mirror" | "towel_rail" | "broom" | "umbrella_stand" | "chair" | "nightstand" | "suitcase" | "cardboard_box" | "plastic_crate" | "television" | "pendant" => 32.0,
-        "rug" | "runner" | "painting" | "coat_rack" | "wall_cupboard" | "floor_lamp" | "house_plant" | "radiator" | "bin" => 38.0,
+        "mug" | "tumbler" | "bowl" | "jar" | "candle" | "carton" | "flour_bag" | "shoes" | "toilet_roll" | "toothbrushes" | "soap_bottle" => 9.0,
+        "photo" | "photo_stand" | "folded_clothes" | "calendar" | "wastebasket" | "coffee_machine" | "paper_tray" | "plate" | "plates" | "pot_plant" | "kettle" | "wine_bottle" | "open_book" | "glass_shards" | "broken_plate" => 14.0,
+        "books_row" | "binders_row" | "typewriter" | "cash_register" | "shopping_basket" | "books_pile" | "magazines" | "telephone" | "teddy" | "vase" | "cereal_box" | "knife_block" | "pan" | "towels" | "blocks" | "papers" | "plaster_bits" | "table_lamp" => 20.0,
+        "bar_stool" | "sale_poster" | "swivel_chair" | "portrait" | "wall_clock" | "laundry" | "mirror" | "towel_rail" | "broom" | "umbrella_stand" | "chair" | "nightstand" | "suitcase" | "cardboard_box" | "plastic_crate" | "television" | "pendant" => 32.0,
+        "notice_board" | "whiteboard" | "water_cooler" | "rug" | "runner" | "painting" | "coat_rack" | "wall_cupboard" | "floor_lamp" | "house_plant" | "radiator" | "bin" => 38.0,
         _ => LARGE,
     }
 }
@@ -144,13 +149,32 @@ impl Spot {
         })
     }
 }
+/// All that is in the way on a storey, by the 2 m square it reaches into.
+#[derive(Default)]
+struct Taken(HashMap<(i32, i32), Vec<Spot>>);
+impl Taken {
+    fn squares(c: &Spot) -> impl Iterator<Item = (i32, i32)> + use<> {
+        let r = c.half.x * c.d.abs() + c.half.y * c.d.perp().abs();
+        let (lo, hi) = (((c.c - r) / 2.0).floor().as_ivec2(), ((c.c + r) / 2.0).floor().as_ivec2());
+        (lo.y..=hi.y).flat_map(move |y| (lo.x..=hi.x).map(move |x| (x, y)))
+    }
+    fn push(&mut self, c: Spot) {
+        Taken::squares(&c).for_each(|k| self.0.entry(k).or_default().push(c));
+    }
+    fn hits(&self, c: &Spot) -> bool {
+        Taken::squares(c).any(|k| self.0.get(&k).is_some_and(|v| v.iter().any(|t| t.hits(c))))
+    }
+    fn remove(&mut self, c: &Spot) {
+        Taken::squares(c).for_each(|k| self.0.entry(k).or_default().retain(|t| t.c != c.c || t.half != c.half));
+    }
+}
 struct Storey {
     /// The room of every point of the grid, or none where nothing can stand.
     room: Vec<Option<u16>>,
     /// Metres to the nearest wall, no more than one.
     wall: Vec<f32>,
     walk: Vec<bool>,
-    taken: Vec<Spot>,
+    taken: Taken,
     /// Containers so far, and loose things to take.
     full: i32,
     loot: i32,
@@ -167,6 +191,21 @@ enum Room {
     Store,
     /// All there is.
     Studio,
+    // And at work:
+    Shop(work::Trade),
+    Stock,
+    Toilet,
+    Lobby,
+    Passage,
+    Office,
+    Meeting,
+    Archive,
+}
+impl Room {
+    fn work(self) -> bool {
+        use Room::*;
+        matches!(self, Shop(_) | Stock | Toilet | Lobby | Passage | Office | Meeting | Archive)
+    }
 }
 
 pub struct Home<'a> {
@@ -177,7 +216,11 @@ pub struct Home<'a> {
     grid: [i32; 4],
     storeys: Vec<Storey>,
     runs: Vec<Run>,
+    /// Which of them are in each room.
+    walls: Vec<Vec<usize>>,
     uses: Vec<(i32, Room)>,
+    /// What each storey was used for.
+    usage: Vec<&'static str>,
     /// The points of the grid in each room.
     nodes: Vec<Vec<usize>>,
     /// For finding a way: when each point was last come to.
@@ -217,8 +260,22 @@ impl<'a> Home<'a> {
         let count = (grid[2] * grid[3]) as usize;
         let at = |k: usize| Vec2::new((grid[0] + k as i32 % grid[2]) as f32, (grid[1] + k as i32 / grid[2]) as f32) * STEP;
         // The outer walls are the same on every storey.
-        let outer: Vec<f32> = (0..count).map(|k| at(k)).map(|p| plan.o + plan.u * p.x + plan.w * (p.y + plan.mid())).map(|p| if inside(&plan.b.poly, p) { edge(&plan.b.poly, p) - 0.24 } else { -1.0 }).collect();
-let mut storeys: Vec<Storey> = (0..levels)
+        let middle = |i: i32, j: i32| plan.cell_mid(i, j, CELL);
+        let size = ((i1 - i0) as usize, (j1 - j0) as usize);
+        // Well inside, the walls are too far off to matter.
+        let deep: Vec<bool> = (0..size.0 * size.1).map(|k| middle(i0 + (k % size.0) as i32, j0 + (k / size.0) as i32)).map(|p| inside(&plan.b.poly, p) && edge(&plan.b.poly, p) > 2.5).collect();
+        // Which cell a point is in.
+        let cell = |k: usize| (k % grid[2] as usize / 8, k / grid[2] as usize / 8);
+        let outer: Vec<f32> = (0..count).map(|k| {
+            let c = cell(k);
+            if c.0 < size.0 && c.1 < size.1 && deep[c.1 * size.0 + c.0] {
+                return 1.0;
+            }
+            let p = at(k);
+            let p = plan.o + plan.u * p.x + plan.w * (p.y + plan.mid());
+            if inside(&plan.b.poly, p) { edge(&plan.b.poly, p) - 0.24 } else { -1.0 }
+        }).collect();
+        let mut storeys: Vec<Storey> = (0..levels)
             .map(|s| {
                 let mut wall: Vec<f32> = outer.iter().map(|w| w.min(1.0)).collect();
                 for b in f.bits.iter().filter(|b| b.seam.0 == s) {
@@ -238,15 +295,10 @@ let mut storeys: Vec<Storey> = (0..levels)
                 }
                 // Floors broken nearby end somewhere in the next cell.
                 let whole = |i: i32, j: i32| if s == 0 { plan.corners(i, j).iter().all(|p| plan.mound(*p) < 0.12) } else { (-1..=1).all(|a| (-1..=1).all(|b| plan.has(s, i + a, j + b) || !inside(&plan.b.poly, plan.cell_mid(i + a, j + b, CELL)))) };
-                let sound: std::collections::HashMap<(i32, i32), bool> = (i0..i1).flat_map(|i| (j0..j1).map(move |j| (i, j))).map(|c| (c, whole(c.0, c.1) && !stairs.is_some_and(|(a, b)| c.1 == b && (c.0 == a || c.0 == a + 1)))).collect();
-                let room: Vec<Option<u16>> = (0..count)
-                    .map(|k| {
-                        let c = (at(k) / CELL + 0.001).floor().as_ivec2();
-                        (outer[k] > 0.0 && *sound.get(&(c.x, c.y)).unwrap_or(&false)).then(|| rooms.of.get(&(s, c.x, c.y)).map(|r| *r as u16)).flatten()
-                    })
-                    .collect();
+                let sound: Vec<Option<u16>> = (0..size.0 * size.1).map(|k| (i0 + (k % size.0) as i32, j0 + (k / size.0) as i32)).map(|c| (whole(c.0, c.1) && !stairs.is_some_and(|(a, b)| c.1 == b && (c.0 == a || c.0 == a + 1))).then(|| rooms.of.get(&(s, c.0, c.1)).map(|r| *r as u16)).flatten()).collect();
+                let room: Vec<Option<u16>> = (0..count).map(|k| { let c = cell(k); if outer[k] > 0.0 && c.0 < size.0 && c.1 < size.1 { sound[c.1 * size.0 + c.0] } else { None } }).collect();
                 let walk = (0..count).map(|k| room[k].is_some() && wall[k] > WIDE).collect();
-                Storey { room, wall, walk, taken: vec![], full: 0, loot: 0 }
+                Storey { room, wall, walk, taken: default(), full: 0, loot: 0 }
             })
             .collect();
 
@@ -367,28 +419,39 @@ let mut storeys: Vec<Storey> = (0..levels)
         let mut uses: Vec<(i32, Room)> = size.iter().map(|z| (z.0, Room::Store)).collect();
         // One home to a storey or more in a block of flats, one over all of them in a house.
         let flats = levels > 3 || plan.b.area > 220.0;
+        let usage: Vec<&str> = (0..levels).map(|s| work::usage(plan, s)).collect();
+        // The lowest storey that is lived on.
+        let first = usage.iter().position(|u| *u == "home").unwrap_or(0) as i32;
         for s in 0..levels {
             let mut left: Vec<usize> = (0..rooms.n).filter(|k| size[*k].0 == s).collect();
             left.sort_by_key(|k| (-size[*k].1, *k));
-            if left.len() == 1 {
-                uses[left[0]].1 = if flats || levels == 1 { Room::Studio } else if s == 0 { Room::Living } else { Room::Bedroom };
+            // Long and narrow, or where one comes in.
+            let hall = |k: usize| {
+                let z = size[k].3 - size[k].2 + 1;
+                z.min_element() <= 1 && gates[k] > 1 || gates[k] > 3 || entry.contains(&k) && size[k].1 <= 6 && gates[k] > 0
+            };
+            if usage[s as usize] != "home" && !left.is_empty() {
+                work::deal(plan, s, &mut r, left, |k| size[k].1, &entry, hall).into_iter().for_each(|(k, what)| uses[k].1 = what);
                 continue;
             }
-            // Long and narrow, or where one comes in.
+            if left.len() == 1 {
+                uses[left[0]].1 = if flats || levels == first + 1 { Room::Studio } else if s == first { Room::Living } else { Room::Bedroom };
+                continue;
+            }
             left.retain(|k| {
-                let z = size[*k].3 - size[*k].2 + 1;
-                let hall = z.min_element() <= 1 && gates[*k] > 1 || gates[*k] > 3 || entry.contains(k) && size[*k].1 <= 6 && gates[*k] > 0;
-                if hall {
+                if hall(*k) {
                     uses[*k].1 = Room::Hall;
                 }
-                !hall
+                !hall(*k)
             });
             let homes = if flats { left.len().div_ceil(6) } else { 1 };
-            let baths = if left.len() > 2 || s > 0 && left.len() > 1 { homes } else { 0 };
-            for k in left.split_off(left.len() - baths.min(left.len())) {
-                uses[k].1 = Room::Bath;
+            let baths = if left.len() > 2 || s > first && left.len() > 1 { homes } else { 0 };
+            for _ in 0..baths.min(left.len()) {
+                // Not where one comes in from the street.
+                let n = left.iter().rposition(|k| !entry.contains(k)).unwrap_or(left.len() - 1);
+                uses[left.remove(n)].1 = Room::Bath;
             }
-            let day: &[Room] = if flats || s == 0 { &[Room::Living, Room::Kitchen] } else { &[] };
+            let day: &[Room] = if flats || s == first { &[Room::Living, Room::Kitchen] } else { &[] };
             let night = [Room::Bedroom, *r.pick(&[Room::Child, Room::Bedroom, Room::Study]), *r.pick(&[Room::Child, Room::Study]), Room::Store];
             for (n, k) in left.into_iter().enumerate() {
                 let n = n / homes;
@@ -411,14 +474,26 @@ let mut storeys: Vec<Storey> = (0..levels)
         for (r, ways) in ways.iter().enumerate() {
             let Some(&first) = ways.first() else { continue };
             let st = &mut storeys[size[r].0 as usize];
-            let mut got = HashSet::from([first]);
-            let mut todo = vec![first];
-            while let Some(k) = todo.pop() {
-                let w = grid[2] as usize;
-                todo.extend([k.wrapping_sub(1), k + 1, k.wrapping_sub(w), k + w].into_iter().filter(|n| st.walk.get(*n) == Some(&true) && st.room[*n] == Some(r as u16) && got.insert(*n)));
+            let room = &st.room;
+            let flood = |walk: &[bool]| {
+                let mut got = HashSet::from([first]);
+                let mut todo = vec![first];
+                while let Some(k) = todo.pop() {
+                    let w = grid[2] as usize;
+                    todo.extend([k.wrapping_sub(1), k + 1, k.wrapping_sub(w), k + w].into_iter().filter(|n| walk.get(*n) == Some(&true) && room[*n] == Some(r as u16) && got.insert(*n)));
+                }
+                got
+            };
+            let mut got = flood(&st.walk);
+            if !ways.iter().all(|k| got.contains(k)) {
+                // One has to squeeze through somewhere as it is. That must stay open too.
+                nodes[r].iter().for_each(|k| st.walk[*k] = st.wall[*k] > RADIUS + 0.02);
+                got = flood(&st.walk);
             }
             nodes[r].iter().filter(|k| !got.contains(k) && !ways.contains(k)).for_each(|k| st.walk[*k] = false);
         }
+        let mut walls = vec![vec![]; rooms.n];
+        runs.iter().enumerate().for_each(|(k, r)| walls[r.room].push(k));
         Home {
             plan,
             r,
@@ -426,7 +501,9 @@ let mut storeys: Vec<Storey> = (0..levels)
             grid,
             storeys,
             runs,
+            walls,
             uses,
+            usage,
             nodes,
             seen: vec![0; count],
             turn: 0,
@@ -463,7 +540,7 @@ let mut storeys: Vec<Storey> = (0..levels)
     fn free(&self, s: i32, room: usize, c: Spot) -> bool {
         let st = &self.storeys[s as usize];
         let corner = |x: f32, y: f32| c.c + c.d * c.half.x * x + c.d.perp() * c.half.y * y;
-        !st.taken.iter().any(|t| t.hits(&c)) && [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, 0.0)].iter().all(|(x, y)| {
+        !st.taken.hits(&c) && [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, 0.0)].iter().all(|(x, y)| {
             // The point of the grid next to it on the inside.
             let p = ((corner(*x, *y) - (corner(*x, *y) - c.c).clamp_length_max(STEP * 0.7)) / STEP).round().as_ivec2();
             self.node(p.x, p.y).is_some_and(|k| st.room[k] == Some(room as u16))
@@ -520,7 +597,7 @@ let mut storeys: Vec<Storey> = (0..levels)
         };
         if ok {
             self.ways[room].extend(goal.flatten());
-            st.taken.extend(spots);
+            spots.iter().for_each(|c| st.taken.push(*c));
         } else {
             gone.into_iter().for_each(|k| st.walk[k] = true);
         }
@@ -553,7 +630,7 @@ let mut storeys: Vec<Storey> = (0..levels)
         let spot = Spot { c, half: Vec2::new(w.1, w.2), d, y: [0.0, w.3] };
         // What can be opened has to be got at.
         let used = USED.iter().find(|f| f.model == name && f.kind != PropKind::Scenery);
-        let front = (used.is_some() || matches!(name, "toilet" | "basin" | "sink_unit" | "counter" | "desk")).then(|| if name == "double_bed" { c + d * (w.1 + 0.4) } else { c + n * (w.2 + 0.4) });
+        let front = (used.is_some() || matches!(name, "toilet" | "basin" | "sink_unit" | "counter" | "desk" | "shop_counter")).then(|| if name == "double_bed" { c + d * (w.1 + 0.4) } else { c + n * (w.2 + 0.4) });
         if !self.free(s, room, spot) || !self.settle(s, room, &[spot], front) {
             return None;
         }
@@ -571,7 +648,7 @@ let mut storeys: Vec<Storey> = (0..levels)
             Some(f) if f.kind == PropKind::Bed || full < self.most[0] => {
                 self.storeys[s as usize].full += (f.kind == PropKind::Container) as i32;
                 self.id += 1;
-                out.props.push(Prop { id: self.id, model: name, scale: 1.0, pos, yaw, kind: f.kind, usage: self.plan.b.usage.clone() });
+                out.props.push(Prop { id: self.id, model: name, scale: 1.0, pos, yaw, kind: f.kind, usage: self.usage[s as usize].into() });
             }
             _ => {
                 let tint = self.any_tint();
@@ -579,13 +656,16 @@ let mut storeys: Vec<Storey> = (0..levels)
             }
         }
         if let Some(f) = USED.iter().find(|f| f.model == name && f.surface > 0.0 && f.half.x >= 0.9) {
-            self.desks.push((f, pos, yaw));
+            // Few have a computer, however large the place is.
+            if self.desks.iter().filter(|d| (d.1.y - y).abs() < 1.0).count() < 4 {
+                self.desks.push((f, pos, yaw));
+            }
         }
         Put { s, room, spot, pos, yaw, top: w.4 }
     }
     /// Somewhere along the walls of a room.
     fn along(&mut self, out: &mut Built, room: usize, name: &'static str) -> Option<Put> {
-        let mut runs: Vec<usize> = (0..self.runs.len()).filter(|k| self.runs[*k].room == room && self.runs[*k].len >= ware(name).1 * 2.0).collect();
+        let mut runs: Vec<usize> = self.walls[room].iter().copied().filter(|k| self.runs[*k].len >= ware(name).1 * 2.0).collect();
         while !runs.is_empty() {
             let k = runs.swap_remove((self.r.u() % runs.len() as u64) as usize);
             let (half, len) = (ware(name).1, self.runs[k].len);
@@ -606,11 +686,12 @@ let mut storeys: Vec<Storey> = (0..levels)
     /// facing) each, the first one in the middle. The roomiest places are tried first.
     fn middle(&mut self, out: &mut Built, room: usize, s: i32, set: &[(&'static str, Vec2, f32)]) -> Option<Vec<Put>> {
         let st = &self.storeys[s as usize];
-        let mut spots: Vec<usize> = self.nodes[room].iter().copied().filter(|k| st.wall[*k] > 0.8).collect();
+        // Not every point of a large room.
+        let mut spots: Vec<usize> = self.nodes[room].iter().copied().step_by(1 + self.nodes[room].len() / 2500).filter(|k| st.wall[*k] > 0.8 && st.walk[*k]).collect();
         let mid = spots.iter().map(|k| self.at(*k)).sum::<Vec2>() / spots.len().max(1) as f32;
         spots.sort_by(|a, b| self.at(*a).distance_squared(mid).total_cmp(&self.at(*b).distance_squared(mid)));
         let first = self.r.chance(0.5);
-        for k in spots.into_iter().step_by(3).take(40) {
+        for k in spots.into_iter().step_by(3).take(60) {
             for d in if first { [Vec2::X, Vec2::Y] } else { [Vec2::Y, Vec2::X] } {
                 let all: Vec<(Spot, Vec2)> = set.iter().map(|(name, o, a)| {
                     let (w, n) = (ware(name), Vec2::from_angle(*a).rotate(d.perp()));
@@ -627,7 +708,7 @@ let mut storeys: Vec<Storey> = (0..levels)
     /// Hang something on a wall, its middle at that height. (Half width, half height, how far it sticks out.)
     fn hang(&mut self, room: usize, name: &'static str, size: [f32; 3], high: f32) -> bool {
         for _ in 0..10 {
-            let runs: Vec<usize> = (0..self.runs.len()).filter(|k| self.runs[*k].room == room && self.runs[*k].len > size[0] * 2.0 + 0.1).collect();
+            let runs: Vec<usize> = self.walls[room].iter().copied().filter(|k| self.runs[*k].len > size[0] * 2.0 + 0.1).collect();
             if runs.is_empty() {
                 return false;
             }
@@ -650,7 +731,7 @@ let mut storeys: Vec<Storey> = (0..levels)
         let st = &self.storeys[s as usize];
         // Clear of what is there, and with floor under it.
         let p = ((c + n * 0.3) / STEP).round().as_ivec2();
-        if st.taken.iter().any(|x| x.hits(&spot)) || self.node(p.x, p.y).is_none_or(|k| st.room[k] != Some(room as u16)) {
+        if st.taken.hits(&spot) || self.node(p.x, p.y).is_none_or(|k| st.room[k] != Some(room as u16)) {
             return false;
         }
         self.storeys[s as usize].taken.push(spot);
@@ -692,7 +773,7 @@ let mut storeys: Vec<Storey> = (0..levels)
             let Some(name) = names.get(i) else {
                 if self.r.chance(0.55) && self.storeys[p.s as usize].loot < self.most[1] {
                     self.storeys[p.s as usize].loot += 1;
-                    let item = loot_item(&self.plan.b.usage, &mut self.r);
+                    let item = loot_item(self.usage[p.s as usize], &mut self.r);
                     self.id += 1;
                     out.props.push(item_prop(self.id, item, at(z, y), p.yaw + turn));
                 }
@@ -726,12 +807,14 @@ let mut storeys: Vec<Storey> = (0..levels)
     }
     /// Somewhere on the floor.
     fn strew(&mut self, s: i32, room: usize, name: &'static str) {
-        let st = &self.storeys[s as usize];
-        let spots: Vec<usize> = self.nodes[room].iter().copied().filter(|k| st.wall[*k] > 0.2).collect();
-        if !spots.is_empty() {
-            let k = *self.r.pick(&spots);
-            let c = self.at(k);
-            self.drop(s, room, name, c, false);
+        for _ in 0..8 {
+            if self.nodes[room].is_empty() {
+                return;
+            }
+            let k = *self.r.pick(&self.nodes[room]);
+            if self.storeys[s as usize].wall[k] > 0.2 {
+                return self.drop(s, room, name, self.at(k), false);
+            }
         }
     }
     /// A flat thing under everything else: laid where most of it is on the floor of the room.
@@ -759,6 +842,10 @@ let mut storeys: Vec<Storey> = (0..levels)
         let area = self.nodes[room].len() as f32 * STEP * STEP;
         if area < 2.0 {
             return;
+        }
+        if kind.work() {
+            self.work(out, room, s, kind, area);
+            return self.windows(room, s, kind, area);
         }
         self.arrange(out, room, s, kind, area);
         // Where the walls between them are gone there is more than one room's worth.
@@ -794,7 +881,7 @@ let mut storeys: Vec<Storey> = (0..levels)
             Study => {
                 if let Some(p) = self.along(out, room, "desk") {
                     self.lay(out, &p, &["books_pile", "telephone", "table_lamp", "papers"], true);
-                    self.seat(out, &p);
+                    self.seat(out, &p, "chair");
                 }
                 for _ in 0..1 + (area > 12.0) as i32 {
                     self.along(out, room, "bookshelf");
@@ -852,7 +939,7 @@ let mut storeys: Vec<Storey> = (0..levels)
                     self.hang(room, name, size, 1.55);
                 }
             }
-            Store => {
+            _ => {
                 self.shelved(out, room, &["jar", "cardboard_box", "books_pile", "jar", "wine_bottle"]);
                 self.shelved(out, room, &["jar", "jar", "towels", "wine_bottle", "cereal_box"]);
                 for name in ["cardboard_box", "suitcase", "plastic_crate", "cardboard_box", "broom", "washing_machine", "bin", "cabinet"] {
@@ -865,16 +952,13 @@ let mut storeys: Vec<Storey> = (0..levels)
     }
     /// Heating and curtains go with the windows, and rubbish with everything.
     fn windows(&mut self, room: usize, s: i32, kind: Room, area: f32) {
-        for k in 0..self.runs.len() {
-            if self.runs[k].room != room {
-                continue;
-            }
+        for k in self.walls[room].clone() {
             for w in self.runs[k].wins.clone() {
                 let mid = (w[0] + w[1]) / 2.0;
                 if w[2] > 0.7 && w[2] < 1.2 {
                     self.pin(k, "radiator", mid, [0.55, 0.32, 0.12], 0.33);
                 }
-                if kind == Room::Bath || w[2] < 0.3 || self.r.chance(0.25) {
+                if kind == Room::Bath || kind.work() || w[2] < 0.3 || self.r.chance(0.25) {
                     continue;
                 }
                 for (x, side) in [(w[0], -1.0), (w[1], 1.0)] {
@@ -883,7 +967,7 @@ let mut storeys: Vec<Storey> = (0..levels)
                     let r = &self.runs[k];
                     let (c, n) = (r.o + r.d * t, r.n);
                     let spot = Spot { c: c + n * 0.06, half: Vec2::new(0.18, 0.05), d: r.d, y: [0.9, 2.5] };
-                    if t < 0.18 || t > r.len - 0.18 || self.r.chance(self.mess * 0.7) || self.storeys[s as usize].taken.iter().any(|x| x.hits(&spot)) {
+                    if t < 0.18 || t > r.len - 0.18 || self.r.chance(self.mess * 0.7) || self.storeys[s as usize].taken.hits(&spot) {
                         continue;
                     }
                     self.storeys[s as usize].taken.push(spot);
@@ -895,13 +979,13 @@ let mut storeys: Vec<Storey> = (0..levels)
         }
         // What has come down since.
         for _ in 0..(area * (0.08 + self.mess * 0.35)).ceil().min(20.0) as i32 {
-            let name = *self.r.pick(&["plaster_bits", "plaster_bits", "papers", "glass_shards", "plaster_bits", "books_pile", "wine_bottle"]);
+            let name = *self.r.pick(&["plaster_bits", "plaster_bits", "papers", "glass_shards", "plaster_bits", if kind.work() { "glass_shards" } else { "books_pile" }, "wine_bottle"]);
             self.strew(s, room, name);
         }
     }
     fn kitchen(&mut self, out: &mut Built, room: usize, s: i32, table: bool) {
         // Along one wall, as long as there is room for.
-        let mut runs: Vec<usize> = (0..self.runs.len()).filter(|k| self.runs[*k].room == room).collect();
+        let mut runs: Vec<usize> = self.walls[room].clone();
         runs.sort_by(|a, b| self.runs[*b].len.total_cmp(&self.runs[*a].len));
         let units: &[&'static str] = if self.r.chance(0.5) { &["fridge", "counter", "sink_unit", "counter", "stove", "counter", "counter"] } else { &["counter", "counter", "stove", "counter", "sink_unit", "counter", "fridge"] };
         let mut done: HashSet<&str> = default();
@@ -1069,7 +1153,7 @@ let mut storeys: Vec<Storey> = (0..levels)
     }
     /// On the wall above something.
     fn over(&mut self, p: &Put, name: &'static str, size: [f32; 3], high: f32) {
-        let hit = (0..self.runs.len()).find_map(|k| {
+        let hit = self.walls[p.room].iter().find_map(|&k| {
             let r = &self.runs[k];
             let q = p.spot.c - r.o;
             let off = q.dot(r.n);
@@ -1085,19 +1169,19 @@ let mut storeys: Vec<Storey> = (0..levels)
         self.drop(p.s, p.room, name, c, false);
     }
     /// A chair pushed in under a desk.
-    fn seat(&mut self, out: &mut Built, p: &Put) {
+    fn seat(&mut self, out: &mut Built, p: &Put, name: &'static str) {
         let n = p.spot.d.perp();
-        let w = ware("chair");
+        let w = ware(name);
         let spot = Spot { c: p.spot.c + n * (p.spot.half.y + 0.02), half: Vec2::new(w.1, w.2), d: -p.spot.d, y: [0.0, w.3] };
         // The desk is no longer reached from where the chair is, but from behind it.
-        let desk = self.storeys[p.s as usize].taken.iter().position(|t| t.c == p.spot.c && t.half == p.spot.half).map(|k| self.storeys[p.s as usize].taken.swap_remove(k));
+        self.storeys[p.s as usize].taken.remove(&p.spot);
         let way = self.ways[p.room].pop();
         if self.free(p.s, p.room, spot) && self.settle(p.s, p.room, &[spot], Some(spot.c + n * (w.2 + 0.5))) {
-            self.set(out, p.s, p.room, "chair", spot, -n);
+            self.set(out, p.s, p.room, name, spot, -n);
         } else {
             self.ways[p.room].extend(way);
         }
-        self.storeys[p.s as usize].taken.extend(desk);
+        self.storeys[p.s as usize].taken.push(p.spot);
     }
     /// Computers on the desks, and everything handed over.
     pub fn finish(self, out: &mut Built) {
@@ -1114,11 +1198,12 @@ mod tests {
     #[test]
     fn homes_are_full() {
         let (city, blast, cover) = crate::world::make();
+        for (usage, step) in [("home", 5), ("shop", 1), ("office", 1)] {
         let (mut homes, mut things, mut full, mut loot, mut beds, mut slow, mut all) = (0, 0, 0, 0, 0, (0, 0), 0);
         let mut empty = 0usize;
-        for i in (0..city.buildings.len()).step_by(5) {
+        for i in (0..city.buildings.len()).step_by(step) {
             let plan = Plan::new(&city, &blast, i);
-            if city.buildings[i].usage != "home" || plan.locked || blast.damage[i].amount > 0.9 {
+            if city.buildings[i].usage != usage || plan.locked || blast.damage[i].amount > 0.9 {
                 continue;
             }
             let mut b = Built::default();
@@ -1134,7 +1219,8 @@ mod tests {
             loot += b.props.iter().filter(|p| matches!(p.kind, PropKind::Item(_))).count();
             beds += b.props.iter().filter(|p| p.kind == PropKind::Bed).count();
         }
-        println!("{homes} homes, {:.0} things each, {empty} next to empty; {:.1} containers, {:.1} items and {:.1} beds each; {:.1} ms each, {:.0} ms for the slowest, {}", things as f32 / homes as f32, full as f32 / homes as f32, loot as f32 / homes as f32, beds as f32 / homes as f32, all as f32 / homes as f32 / 1000.0, slow.0 as f32 / 1000.0, slow.1);
+        println!("{homes} {usage}s, {:.0} things each, {empty} next to empty; {:.1} containers, {:.1} items and {:.1} beds each; {:.1} ms each, {:.0} ms for the slowest, {}", things as f32 / homes as f32, full as f32 / homes as f32, loot as f32 / homes as f32, beds as f32 / homes as f32, all as f32 / homes as f32 / 1000.0, slow.0 as f32 / 1000.0, slow.1);
         assert!(things > homes * 60 && empty * 20 < homes);
+        }
     }
 }

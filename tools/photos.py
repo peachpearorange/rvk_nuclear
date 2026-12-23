@@ -1,7 +1,7 @@
 """Street photos of a place from Mapillary, cropped towards it, to compare the game with.
 
-usage: MAPILLARY_TOKEN=... python tools/photos.py CACHE_DIR OUT.png NAME=X,Y[,PITCH] ...
-X is metres east and Y metres north, as in city.json. The first run lists every photo in town (half a minute).
+usage: MAPILLARY_TOKEN=... python tools/photos.py CACHE_DIR OUT.png NAME=X,Y[,PITCH] NUMBER ...
+X is metres east and Y metres north, as in city.json. NUMBER is a building there: every long wall of it is looked at. The first run lists every photo in town (half a minute).
 Prints where each photo was taken and which way it looks. N, NEAR, FAR and BEST choose how many and how far off.
 """
 import json,sys,math,io,urllib.request,urllib.parse,os,concurrent.futures as cf
@@ -21,7 +21,7 @@ def box(b):
     u='https://graph.mapillary.com/images?'+urllib.parse.urlencode({'fields':F,'limit':2000,'bbox':f'{a[0]:.6f},{a[1]:.6f},{c[0]:.6f},{c[1]:.6f}'})
     return json.load(urllib.request.urlopen(urllib.request.Request(u,headers={'Authorization':'OAuth '+tok}),timeout=25))['data']
 if not (S/'all.json').exists():
-    with cf.ThreadPoolExecutor(8) as ex: found=[i for d in ex.map(box,[(x,y) for x in range(-1000,1400,200) for y in range(-900,900,200)]) for i in d]
+    with cf.ThreadPoolExecutor(8) as ex: found=[i for d in ex.map(box,[(x,y) for x in range(-1300,1300,200) for y in range(-1400,1400,200)]) for i in d]
     (S/'all.json').write_text(json.dumps(list({i['id']:i for i in found}.values())))
 A=json.load(open(S/'all.json'))
 for i in A:
@@ -46,6 +46,27 @@ def pick(x,y):
         if all(math.dist(q[1]['p'],o[1]['p'])>9 for o in out): out.append(q)
         if len(out)==N: break
     return out
+def walls(k):
+    """The best photo of each long wall of a building, from anywhere in front of it."""
+    q=P[k]; r=list(q.simplify(1.5).exterior.coords); s=1 if q.exterior.is_ccw else -1; c=[]
+    for a,b in zip(r,r[1:]):
+        l=math.dist(a,b)
+        if l<8: continue
+        n=((b[1]-a[1])/l*s,(a[0]-b[0])/l*s); m=((a[0]+b[0])/2+n[0]*.5,(a[1]+b[1])/2+n[1]*.5)
+        for i in A:
+            dx,dy=i['p'][0]-m[0],i['p'][1]-m[1]; d=math.hypot(dx,dy)
+            if not NEAR<d<FAR or (dx*n[0]+dy*n[1])/d<.35 or q.buffer(2).contains(Point(i['p'])): continue
+            off=(math.degrees(math.atan2(-dx,-dy))-i['h']+180)%360-180
+            if not i.get('is_pano') and abs(off)>32: continue
+            l2=LineString([i['p'],m])
+            if any(P[j].intersection(l2).length>1 for j in tree.query(l2)): continue
+            year=1970+i['captured_at']/31557600000
+            c.append((abs(d-l*.9-12)/12+(0 if i.get('is_pano') else abs(off)/14)-(year-2017)*.1-(i.get('width') or 0)/4000-l/25,i,off,d,(a,b)))
+    c.sort(key=lambda q:q[0]); out=[]; seen={}
+    for q in c:
+        if seen.get(q[4],0)<1+(len(seen)<2) and all(math.dist(q[1]['p'],o[1]['p'])>12 for o in out): out.append(q[:4]); seen[q[4]]=seen.get(q[4],0)+1
+        if len(out)==N: break
+    return out
 def load(i):
     f=S/f"{i['id']}.jpg"
     if not os.path.exists(f):
@@ -66,6 +87,7 @@ def view(i,off,pitch=8,fov=80,w=900,h=640):
 if __name__=='__main__':
     rows=[]
     for arg in sys.argv[3:]:
+        if '=' not in arg: rows.append((arg,[0,0,10],walls(int(arg)))); continue
         n,c=arg.split('='); c=[float(v) for v in c.split(',')]; rows.append((n,c,pick(c[0],c[1])))
     with cf.ThreadPoolExecutor(6) as ex:
         ims=list(ex.map(lambda q:view(q[1],q[2],q[4]),[(*q,(r[1]+[8])[2]) for r in rows for q in r[2]]))

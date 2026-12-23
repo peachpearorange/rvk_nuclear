@@ -18,10 +18,7 @@ if len(base["ring"]) == 11:
     base["low"] = 10.63
 # Alþingi without the round hall at the back, which has a roof of its own (src/landmarks.rs).
 city["buildings"][2988]["ring"] = [[-362.25, 350.43], [-356.77, 367.01], [-384.22, 376.07], [-389.7, 359.49]]
-for line in (here / "looks.txt").read_text().splitlines():
-    if not line or line.startswith("# "): continue
-    i, *words = line.split()
-    b = city["buildings"][int(i)]
+def dress(b, words, line):
     look = b["look"] = dict(b.get("look", {}))
     for w in words:
         k, _, v = w.partition("=")
@@ -37,5 +34,17 @@ for line in (here / "looks.txt").read_text().splitlines():
         elif w in ("shop", "bal", "hip", "cornice", "stone"): look[w] = True
         elif w in ("cross", "wide", "ribbon", "slim", "glass", "arch", "blank"): look["win"] = w.capitalize()
         else: raise SystemExit(f"{line}: {w}?")
+ring = lambda words: [[float(v) for v in w.split(",")] for w in words]
+for line in (here / "looks.txt").read_text().splitlines():
+    if not line or line.startswith("# "): continue
+    i, *words = line.split()
+    if i == "ring":  # another outline
+        city["buildings"][int(words[0])]["ring"] = ring(words[1:])
+    elif i == "add":  # a part of it that is higher or lower: a building of its own, after all the others
+        at = words.index(":")
+        b = {**city["buildings"][int(words[0])], "ring": ring(words[1:at]), "added": True}
+        dress(b, words[at + 1:], line)
+        city["buildings"].append(b)
+    else: dress(city["buildings"][int(i)], words, line)
 path.write_text(json.dumps(city, ensure_ascii=False, separators=(",", ":")))
 print(sum("look" in b for b in city["buildings"]), "buildings")

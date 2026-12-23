@@ -224,7 +224,6 @@
 2713 #d5d2ca plaster cross lv=2
 # --- Tjarnargata
 1880 #e0d6b4 iron cross trim=#3f5f4c lv=2 roof=#b06a5e
-1870 #a9a6a0 plaster ribbon lv=3 flat
 2957 #7a7773 plaster wide lv=4 flat
 2954 #7a7773 plaster wide lv=4 flat
 2955 #e2e4e8 plaster cross lv=3
@@ -309,3 +308,30 @@
 3296 #c9c7c0 plaster slim lv=4 flat
 1014 #a09887 plaster slim lv=3 flat
 2647 #8b8d8b plaster arch lv=4 flat trim=#8b8d8b
+# Big ones that are not one block. "ring N x,y ..." gives another outline, "add N x,y ... : looks" a part with a height of its own.
+2628 #ecebe6 plaster ribbon lv=2 flat trim=#3a3f42
+3295 #ecebe6 plaster ribbon lv=8 flat trim=#dcdcd8
+ring 3880 -1113,-318 -1108,-320 -1109,-326 -1086,-345 -1078,-345 -1047,-341 -1044,-329 -1060,-321 -1110,-308
+3880 #d8d4c8 plaster glass lv=2 flat
+add 3880 -1121,-360 -1127,-358 -1129,-366 -1098,-375 -1096,-367 -1099,-366 -1089,-342 -1109,-326 -1116,-324 : #bdb8ac plaster blank lv=3 flat
+add 3880 -1085,-372 -1076,-375 -1070,-368 -1061,-376 -1052,-371 -1053,-361 -1050,-362 -1036,-360 -1033,-350 -1045,-341 -1078,-345 -1081,-354 -1079,-355 -1086,-362 : #f0efea plaster blank lv=5 flat
+ring 1870 -462,287 -490,301 -493,296 -495,298 -492,303 -502,307 -504,302 -502,301 -504,298 -508,301 -516,285 -457,254 -445,278
+1870 #a9a6a0 plaster glass lv=3 flat
+add 1870 -458,288 -444,281 -434,299 -470,317 -480,299 : #a9a6a0 plaster glass lv=3 flat
+ring 23 20,590 25,588 26,578 37,573 65,633 54,639 46,636 42,628
+23 #303236 plaster ribbon lv=5 flat trim=#202224
+add 23 42,628 27,635 1,626 -4,616 -11,613 -18,596 16,582 20,590 : #303236 plaster slim lv=2 flat trim=#202224
+552 #c6c6c0 plaster wide lv=5 flat
+ring 718 301,-504 293,-503 293,-495 299,-495 299,-491 246,-490 246,-495 239,-494 213,-493 201,-493 200,-505 197,-504 197,-510 200,-510 200,-514 243,-515 241,-565 243,-567 259,-567 259,-565 291,-566 291,-537 310,-538 311,-516 304,-515 304,-508 301,-508
+718 #cfc8b4 plaster wide lv=5 flat
+add 718 240,-465 214,-464 213,-493 239,-494 : #ecebe6 plaster slim lv=3 flat
+3287 #3a3a38 plaster glass lv=6 flat trim=#2a2c2e
+3602 #86643c plaster slim lv=3 flat trim=#3a2e20
+3866 #86683a plaster slim low=wide base=#a9a9a4 lv=3 flat trim=#3a3226
+3712 #c9c4b0 plaster wide low=blank lv=2 flat
+3204 #e4e1d6 plaster cross low=glass lv=6 flat
+1867 #b3b5ab plaster wide lv=3 flat base=#a89f8c
+3898 #d8ceb6 plaster wide lv=3 flat
+3275 #26282c plaster glass lv=6 flat trim=#26282c
+3280 #a8452e plaster wide lv=6 flat
+3259 #5c5f62 plaster glass lv=6 flat

@@ -3,6 +3,11 @@
 #   box x0 x1 y0 y1 z0 z1          man x0 x1 z0 z1 y0 y1 lean (narrows upwards)      pyr x0 x1 z0 z1 y0 y1
 #   gab x0 x1 z0 z1 y0 y1 (gable)   cyl, cone, dome: x z radius y0 y1
 #   win, arc: from to y0 y1 wall    clock: along height wall radius    (on the side f, b, l or r of something)
+#   vault x0 x1 z0 z1 y0 y1 (a barrel along x)
+#   wed x0 x1 z0 z1 y0 and the height of the corners: front left, front right, back right, back left
+# Right round the building, for which the heading needs no front:
+#   band y0 y1 out      fins every width out y0 y1      strata y0 y1
+# "@ Name/2" is the second building of that name (see "add" in tools/looks.txt), "@ #12" is building 12.
 #   *n dx dz: n times, that far apart
 
 @ Alþingishúsið | -356.77 367.01 -384.22 376.07
@@ -139,3 +144,121 @@ arc 1.7 3.1 15.5 21 0 #8b8d8b *2 2.6 0
 arc l -5.4 -4.1 15.5 21 0 #8b8d8b *2 0 2.4
 arc r -5.4 -4.1 15.5 21 7.4 #8b8d8b *2 0 2.4
 arc 2.3 5.1 0.2 4.2 0 #3a2c22
+
+@ Tollhúsið | -342 592 -275 556
+box 0 76 8.4 15.6 -17 0.6 #ecebe6 plaster
+box 62 76 8.4 15.6 -34 -17 #ecebe6 plaster
+box 1.5 2.3 6 8.4 -1.5 -0.7 #ecebe6 *11 7.2 0
+box 1.5 2.3 6 8.4 -15.5 -14.7 #ecebe6 *11 7.2 0
+box 0.6 75.4 9.2 11.5 0.55 0.66 #203a3c glass
+box 0.6 75.4 12.5 14.9 0.55 0.66 #203a3c glass
+box 0.6 0.72 9.2 14.9 0.6 0.78 #2a3032 *63 1.21 0
+box 0.6 75.4 10.2 10.3 0.6 0.74 #2a3032
+box 0.6 75.4 13.5 13.6 0.6 0.74 #2a3032
+win l -15.6 -14 9.5 11 0 #2a3032 *6 0 2.5
+win l -15.6 -14 12.8 14.3 0 #2a3032 *6 0 2.5
+win b 63 64.6 12.8 14.3 -34 #2a3032 *5 2.6 0
+win b 63 64.6 9.5 11 -34 #2a3032 *5 2.6 0
+box 1.5 28 0.4 5.2 0 0.1 #202a2c glass
+box 1.5 1.62 0.4 5.2 0.05 0.2 #2a3032 *19 1.47 0
+box 29.5 72 1.4 5.2 0 0.12 #4f6f78
+box 30 33.4 1.7 4.6 0.1 0.16 #8c7a4a *7 6.1 0
+box 32.6 35.2 2.5 5 0.12 0.18 #2f4f66 *7 6.1 0
+box 31.4 33.8 3.2 4.8 0.15 0.2 #a9b3a8 *7 6.1 0
+
+@ Saga | -942 -241 -1004 -211
+box -0.5 0.05 -1 24 -15.8 0.5 #f0efea plaster
+box 68.8 69.4 -1 24 -15.8 0.5 #f0efea plaster
+box -0.6 -0.45 4 22 -9.2 -7.4 #20262a glass
+box 69.35 69.5 4 22 -9.2 -7.4 #20262a glass
+box 5 64 24 26.6 -13 -3 #e4e3de plaster
+box 5.5 63.5 24.5 26 -3.05 -2.95 #20262a glass
+box 2 67 26.6 26.9 -14.5 -1.4 #f0efea
+fins 1.25 0.14 0.3 3.2 23.6 #f0efea
+band 3 3.3 0.35 #f0efea
+band 5.95 6.9 0.12 #3f4c78
+band 8.95 9.9 0.12 #3f4c78
+band 11.95 12.9 0.12 #3f4c78
+band 14.95 15.9 0.12 #3f4c78
+band 17.95 18.9 0.12 #3f4c78
+band 20.95 21.9 0.12 #3f4c78
+band 23.5 24.2 0.4 #f0efea
+
+@ Háskólabíó
+band 5.4 6.2 0.9 #efeee8
+@ Háskólabíó/2
+band 8.4 9.3 0.3 #8a867c
+@ Háskólabíó/3
+band 14.6 15.4 0.25 #fbfaf6
+fins 2.6 0.5 0.45 0 14.6 #f6f5f0
+
+@ Ráðhús Reykjavíkur | -516 285 -457 254
+vault -1.5 67.5 -28 1.6 9 13 #b9bec2
+cyl 1.5 1.5 0.38 -4 9.2 #b5b2aa *16 4.24 0
+box -1.2 67.6 8.7 9.1 -0.2 2 #b5b2aa
+box 0.5 1.1 0 9 0 0.5 #a9a6a0 *32 2.12 0
+@ Ráðhús Reykjavíkur/2 | -434 299 -470 317
+vault -1.5 41.7 -22 1.6 9 13 #b9bec2
+cyl 1.5 1.5 0.38 -4 9.2 #b5b2aa *10 4.24 0
+box -1.2 41.5 8.7 9.1 -0.2 2 #b5b2aa
+box 0.5 1.1 0 9 0 0.5 #a9a6a0 *19 2.12 0
+
+@ Seðlabanki Íslands
+band 14.2 15.4 0.5 #26282b
+band 2.6 3.4 0.3 #26282b
+@ Seðlabanki Íslands/2 | 42 628 -4 616
+band 2.7 4 2.2 #96999a
+fins 0.8 0.12 2.3 2.7 4 #83868a
+wed 10 26 -15 -1.5 6 14.5 8.5 8 10.5 #2b2d31
+wed 26 46 -13 -1.5 6 9.5 7 7 8 #2b2d31
+wed 44 60 -30 -8 6 7 9.5 12.5 7.5 #2b2d31
+wed 14 40 -40 -28 6 7 7 9.5 11 #2b2d31
+
+@ Barnaspítali Hringsins | 94 -531 94 -549
+box 4 11 3.6 14.6 3.9 4.9 #1a1b1e
+win 4.5 7.3 3.9 14.2 4.9 #3a3d40 *2 3.2 0
+box 43 50.2 3.6 14.6 5.9 6.9 #1a1b1e
+win 43.5 46.4 3.9 14.2 6.9 #3a3d40 *2 3.3 0
+band 14.7 15.4 0.15 #b4b4ae
+
+@ #718
+band 14.8 15.2 0.6 #8a8c88
+
+@ #3287
+strata 3.2 4 #a99c84
+strata 5.6 6.9 #a99c84
+strata 8.5 9.9 #a99c84
+strata 11.4 12.9 #a99c84
+strata 14.4 15.9 #a99c84
+strata 17.3 18.6 #a99c84
+
+@ Edda
+fins 0.7 0.12 0.22 0.4 8.7 #a57c48 steel
+band 8.6 9.3 0.35 #8a6a40 steel
+band 4.3 4.6 0.3 #8a6a40 steel
+
+@ Veröld – hús Vigdísar
+fins 0.45 0.14 0.2 3.1 9 #a8803e
+band 8.95 9.3 0.25 #a8803e
+
+@ Íþróttahús | -929 -461 -918 -467
+vault -0.4 13 -7.7 -0.1 6 8.2 #d6d2c2 plaster *4 0 -7.75
+band 5.7 6.1 0.3 #d6d2c2
+
+@ #3204
+band 17.7 18.1 1 #d6d3c8
+@ #1867
+band 8.9 9.3 0.6 #6a6c66
+@ #3275
+fins 2.1 0.45 0.25 0 18.2 #1f2124
+band 5.9 6.3 0.25 #1f2124
+band 11.9 12.3 0.25 #1f2124
+band 17.8 18.4 0.3 #1f2124
+@ #3259
+fins 1.7 0.4 0.3 0 18.2 #6a6d70
+band 2.9 3.3 0.35 #6a6d70
+band 5.9 6.3 0.3 #6a6d70
+band 8.9 9.3 0.3 #6a6d70
+band 11.9 12.3 0.3 #6a6d70
+band 14.9 15.3 0.3 #6a6d70
+band 17.8 18.4 0.4 #6a6d70

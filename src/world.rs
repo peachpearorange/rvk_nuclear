@@ -129,7 +129,7 @@ pub fn make() -> (City, Blast, Cover) {
     let harpa = city.named("Harpa");
     blast.damage[harpa].amount = 1.6;
     // Cast to last, and nobody would know the place without it.
-    for i in crate::parts::names().chain(["Aðalbygging"]).map(|n| city.named(n)).collect::<Vec<_>>() {
+    for i in crate::parts::all(&city).into_iter().chain([city.named("Aðalbygging")]) {
         blast.damage[i].amount = blast.damage[i].amount.min(0.4);
     }
     town::dig(&mut city);

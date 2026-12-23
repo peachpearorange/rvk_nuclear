@@ -253,9 +253,12 @@ pub fn vehicle(at: At, out: &mut Built, r: &mut Rng, kind: Auto) {
             x.block(out.g(Mat::Paint), [s * w, belt + 0.12, z - 0.2], [w * 0.3, 0.32, 0.07], Vec3::new(0.09, 0.08, 0.07));
         }
     }
+    let mut bed = None;
     if kind == Auto::Truck {
         // flatbed or box
+        bed = Some(wheel * 1.9);
         if r.chance(0.5) {
+            bed = Some(wheel * 1.9 + 2.2);
             x.block(out.g(Mat::Iron), [0.0, wheel * 1.9 + 1.1, (cab.0 - l) / 2.0 - 0.1], [w, 1.1, (cab.0 + l) / 2.0 - 0.15], paint.lerp(Vec3::splat(0.4), 0.5));
         } else {
             for _ in 0..6 {
@@ -281,7 +284,13 @@ pub fn vehicle(at: At, out: &mut Built, r: &mut Rng, kind: Auto) {
         }
     }
     let top = at.city.ground(at.p);
-    out.shapes.push(Shape::Box { at: at.p, half: Vec2::new(w, l), rot: yaw_rot(at.yaw), y0: top - 0.5, y1: top + rh - sunk });
+    let mut solid = |z0: f32, z1: f32, h: f32| out.shapes.push(Shape::Box { at: at.xz(0.0, (z0 + z1) / 2.0), half: Vec2::new(w, (z1 - z0) / 2.0), rot: yaw_rot(at.yaw), y0: top - 0.5, y1: top + h - sunk });
+    if let Some(h) = bed {
+        solid(-l, cab.0, h);
+        solid(cab.0, l, rh);
+    } else {
+        solid(-l, l, rh);
+    }
 }
 
 /// Shipping container; `open` ones can be walked into from +z.

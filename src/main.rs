@@ -3,6 +3,7 @@ mod prelude;
 mod blast;
 mod body;
 mod buildings;
+mod campus;
 mod doors;
 mod cellars;
 mod city;

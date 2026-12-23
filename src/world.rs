@@ -121,14 +121,15 @@ impl Cover {
 pub fn make() -> (City, Blast, Cover) {
     let mut city = City::load();
     let mut cover = Cover::load(&city);
-    city.roughen(|p| {
-        let m = cover.at(p);
-        1.0 - 0.88 * m.x - 0.7 * m.y * (1.0 - m.x)
-    });
+    city.refine();
+    crate::campus::level(&mut city);
     let mut blast = simulate(&mut city);
     // Glass does not stand up to this, whatever the sums say.
     let harpa = city.named("Harpa");
     blast.damage[harpa].amount = 1.6;
+    // Cast to last, and nobody would know the place without it.
+    let main = city.named("Aðalbygging");
+    blast.damage[main].amount = blast.damage[main].amount.min(0.4);
     town::dig(&mut city);
     cover.strew(&city, &blast);
     city.index_buildings();
@@ -178,7 +179,7 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
     let keep_off = |p: Vec2| p.distance(church.at(0.0, 30.0)) < 44.0 || p.distance(blast.zero) < blast.crater_r * 1.3 || p.distance(city.place("Sólfar")) < 11.0 || sites.taken(p) || town::taken(city, p) || p.distance(kiosk_at(city)) < 7.0;
     let mut scenes = details::plan(city, blast, cover, &keep_off);
     // Afterwards, so that the others keep their numbers in saved games.
-    scenes.retain(|s| s.p.distance(sites.speaker) > 9.0);
+    scenes.retain(|s| s.p.distance(sites.speaker) > 9.0 && !crate::campus::taken(city, s.p));
     info!("{} scenes", scenes.len());
     let (lo, hi) = (chunk_of(-half), chunk_of(half));
     for x in lo.x..=hi.x {
@@ -197,7 +198,7 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
                 Outdoor::Prop(q, _) => q.pos.xz(),
                 _ => return true,
             };
-            !kept.iter().any(|k| k.covers(p, 1.5))
+            !kept.iter().any(|k| k.covers(p, 1.5)) && !crate::campus::taken(city, p)
         });
     }
     // Last of all, so that everything else stays where it was: more cars, and what has grown since.
@@ -212,7 +213,7 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
             Outdoor::Growth(_) => {}
         }
     }
-    let free = |p: Vec2| city.water(p).is_none() && p.distance(blast.zero) > blast.crater_r * 1.5 && p.distance(church.at(0.0, 14.0)) > 34.0 && !town::taken(city, p) && !sites.taken(p) && p.distance(city.place("Sólfar")) > 11.0 && p.distance(kiosk_at(city)) > 7.0 && !kept.iter().any(|k| k.covers(p, 1.5));
+    let free = |p: Vec2| city.water(p).is_none() && p.distance(blast.zero) > blast.crater_r * 1.5 && p.distance(church.at(0.0, 14.0)) > 34.0 && !town::taken(city, p) && !sites.taken(p) && p.distance(city.place("Sólfar")) > 11.0 && p.distance(kiosk_at(city)) > 7.0 && !crate::campus::taken(city, p) && !kept.iter().any(|k| k.covers(p, 1.5));
     let cars = distance::park(city, blast, cover, &mut room, &|p| free(p) && city.building_at(p).is_none());
     let trees = distance::grow(city, blast, cover, &mut room, &free);
     info!("{} more cars, {} trees", cars.len(), trees.len());
@@ -357,7 +358,7 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     }
 
     // Landmarks are few and must show on the skyline, so they are always at full detail.
-    for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b), &|b: &mut Built| glass_hill(city, b), &|b: &mut Built| crate::timemachine::build(city, sites.machine, b), &|b: &mut Built| crate::intro::build(city, church, b), &|b: &mut Built| crate::stories::build(city, sites, b)] {
+    for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b), &|b: &mut Built| glass_hill(city, b), &|b: &mut Built| crate::campus::build(city, b), &|b: &mut Built| crate::timemachine::build(city, sites.machine, b), &|b: &mut Built| crate::intro::build(city, church, b), &|b: &mut Built| crate::stories::build(city, sites, b)] {
         let mut b = Built::default();
         build(&mut b);
         gfx.add_static([&b.geo[0], &b.geo[1], &b.small[0], &b.small[1]], false, true);

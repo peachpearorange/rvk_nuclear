@@ -238,7 +238,9 @@ impl<'a> Street<'a> {
             for w in hits.windows(2) {
                 let ((x0, z0, a), (x1, z1, b)) = (w[0], w[1]);
                 let deep = x0.max(x1) + 0.5;
-                let shut = (0..=((z1 - z0) * 10.0) as i32).all(|i| k.at.city.building_at(self.at.xz(side * deep, z0 + i as f32 * 0.1)).is_some());
+                let solid = |x: f32, z: f32| k.at.city.building_at(self.at.xz(side * x, z)).is_some();
+                // Nothing but house at the back of the gap, nor behind the corners on the way there.
+                let shut = (0..=((z1 - z0) * 10.0) as i32).all(|i| solid(deep, z0 + i as f32 * 0.1)) && [(x0, z0), (x1, z1)].iter().all(|&(x, z)| (2..=((deep - x) * 10.0) as i32).all(|i| solid(x + i as f32 * 0.1, z)));
                 if a == b && z1 - z0 < 1.5 && (x1 - x0).abs() < 1.5 || shut {
                     continue;
                 }

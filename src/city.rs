@@ -99,6 +99,8 @@ pub struct City {
     pub grid: BuildingGrid,
     #[serde(skip)]
     pub cellars: Vec<crate::cellars::Cellar>,
+    #[serde(skip)]
+    pub bank: Vec<crate::campus::Bank>,
 }
 
 /// Map file coordinates are (east, north).
@@ -163,34 +165,11 @@ impl City {
         let k = *self.wet.get(c.y * nx + c.x.min(nx - 1))?;
         self.lakes.get((k as usize).checked_sub(1)?)
     }
-    /// The survey is a smooth 5 m grid. Double it and add the bumps, sinkholes and spoil of decades.
-    /// `open` says how rough a spot may get: 0 on roads, 1 on bare soil.
-    pub fn roughen(&mut self, open: impl Fn(Vec2) -> f32) {
+    /// The survey is a 5 m grid. Double it, for craters and the like.
+    pub fn refine(&mut self) {
         let (nx, nz, step) = (self.nx * 2 - 1, self.nz * 2 - 1, self.step / 2.0);
         let half = Vec2::from(self.half);
-        // keep building plots level
-        let mut calm = vec![1.0f32; nx * nz];
-        for b in &self.buildings {
-            let (lo, hi) = b.poly.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
-            let (lo, hi) = (((lo - 4.0 + half) / step).max(Vec2::ZERO).as_uvec2(), ((hi + 4.0 + half) / step).as_uvec2().min(UVec2::new(nx as u32 - 1, nz as u32 - 1)));
-            for j in lo.y..=hi.y {
-                for i in lo.x..=hi.x {
-                    calm[j as usize * nx + i as usize] = 0.15;
-                }
-            }
-        }
-        let mut h = Vec::with_capacity(nx * nz);
-        for j in 0..nz {
-            for i in 0..nx {
-                let p = Vec2::new(i as f32, j as f32) * step - half;
-                let y = self.ground(p);
-                // The banks must keep their height, also where only the edge of a square is wet.
-                let wet = [-0.1, 0.1].iter().any(|a| [-0.1, 0.1].iter().any(|b| self.lake(p + Vec2::new(*a, *b)).is_some()));
-                let k = if y < 0.4 || wet { 0.0 } else { calm[j * nx + i] * open(p) * ((y - 0.4) / 2.0).min(1.0) };
-                let n = if k > 0.0 { (noise(p / 13.0, 61) - 0.5) * 2.6 + (noise(p / 5.0, 62) - 0.5) * 1.4 } else { 0.0 };
-                h.push((y + n * k).max(y.min(0.3)));
-            }
-        }
+        let h = (0..nx * nz).map(|k| self.ground(Vec2::new((k % nx) as f32, (k / nx) as f32) * step - half)).collect();
         (self.nx, self.nz, self.step, self.height) = (nx, nz, step, h);
     }
     pub fn place(&self, name: &str) -> Vec2 {

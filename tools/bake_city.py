@@ -3,7 +3,7 @@
 usage: python tools/bake_city.py <osm_dir> <dsm.npy or 'fetch'>   (needs: numpy scipy shapely pyproj pillow rasterio)
 
 ArcticDEM is a 2 m *surface* model, so it includes rooftops. Masking out the building
-footprints and interpolating gives bare ground; roof minus ground gives building height
+footprints and trees and interpolating gives bare ground; roof minus ground gives building height
 wherever OSM has no height/levels tag.
 
 Outputs: assets/city/city.json  buildings, roads, water, trees, places
@@ -101,11 +101,34 @@ raw = [(p, t) for p, t in polys(isb) if world.buffer(-12).contains(p) and p.area
 H, W = dsm.shape
 seaR = raster([sea], DHX, DHY, DSTEP, W, H)
 datum = float(np.median(dsm[seaR])); dsm = dsm - datum; print("sea datum", datum)
-# Roofs blur outwards into streets and yards, so masking footprints is not enough: take the low
-# envelope over ~90 m, then smooth. Real slopes survive, rooftops do not.
-low = ndimage.percentile_filter(dsm[::3, ::3], 12, size=15)
-low = ndimage.gaussian_filter(low, 2.5)
-ground = ndimage.zoom(low, (H / low.shape[0], W / low.shape[1]), order=1)
+# Bare ground: hide the houses, the woods and whatever else stands up from its surroundings, and stretch
+# the ground seen round each gap across it.
+DISC = lambda r: np.hypot(*np.mgrid[-r:r + 1, -r:r + 1]) <= r
+def fill(a, gap):
+    f = a[tuple(ndimage.distance_transform_edt(gap, return_distances=False, return_indices=True))]
+    for s in (12, 6, 3, 1.5):
+        for _ in range(6): f = np.where(gap, ndimage.gaussian_filter(f, s, truncate=2.5), a)
+    return f
+woods = [p for p, t in polys(lambda t: t.get("natural") == "wood" or t.get("landuse") in ("forest", "cemetery"))]
+pit = Point(2, 730).buffer(130)  # Harpa was a hole in the ground when this was surveyed
+hide = raster([p.buffer(6) for p, _ in raw] + woods + [pit] + [p.buffer(20) for p, _ in water], DHX, DHY, DSTEP, W, H)
+# Bushes hang over the shores of the lakes, so there it is the water that says how high the ground is.
+bare = dsm.copy()
+for p, _ in water:
+    m = raster([p], DHX, DHY, DSTEP, W, H)
+    if not m.any(): continue
+    m, level = raster([p.buffer(5)], DHX, DHY, DSTEP, W, H), max(float(np.percentile(dsm[m], 25)), .6)
+    bare[m] = level + .4; hide &= ~m
+g = fill(bare, hide)
+for r in range(2, 15, 3): hide |= g - ndimage.grey_opening(g, footprint=DISC(r)) > .12 * r + .3
+g = ndimage.gaussian_filter(fill(bare, ndimage.binary_dilation(hide)), 2)
+# In the packed old town only blurred slivers show between the roofs. There take the low envelope over
+# ~90 m, which cuts into the edges of hills, raised to meet the open ground around it.
+low = ndimage.gaussian_filter(ndimage.percentile_filter(dsm[::3, ::3], 12, size=15), 2.5)
+low = ndimage.zoom(low, (H / low.shape[0], W / low.shape[1]), order=1)
+seen = ndimage.binary_opening(~hide, DISC(4))
+low += ndimage.gaussian_filter(fill(g - low, ~seen), 6)
+ground = low + (g - low) * ndimage.gaussian_filter(np.clip((ndimage.gaussian_filter(seen.astype(float), 12) - .2) / .3, 0, 1), 4)
 def at(arr, x, y): return ndimage.map_coordinates(arr, [(np.asarray(y) + DHY) / DSTEP, (np.asarray(x) + DHX) / DSTEP], order=1)
 
 gx, gy = np.arange(-HX, HX + 1, STEP), np.arange(-HY, HY + 1, STEP); GX, GY = np.meshgrid(gx, gy)

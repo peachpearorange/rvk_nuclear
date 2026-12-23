@@ -131,7 +131,7 @@ Every push builds the web version and puts it on GitHub Pages (`.github/workflow
 ## Credits
 
 - Map data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). `assets/city/` is derived from it and stays under ODbL. The suburbs come from it by way of [Overture Maps](https://overturemaps.org), with some footprints from Microsoft's ML Buildings (ODbL).
-- Elevation: ArcticDEM v4.1, Polar Geospatial Center, CC BY 4.0.
+- Elevation: ArcticDEM v4.1, Polar Geospatial Center, CC BY 4.0. It is a surface model: `bake_city.py` takes out houses and trees to get the ground. The lawn, wall and paths by the university (`src/campus.rs`) follow OpenStreetMap.
 - Land around the city: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen), here derived from ArcticDEM and other public sources.
 - Textures: [Poly Haven](https://polyhaven.com), CC0.
 - Font: Share Tech Mono, SIL Open Font License.

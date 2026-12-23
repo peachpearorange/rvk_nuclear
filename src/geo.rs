@@ -39,6 +39,15 @@ pub enum Mat {
     Land,
     /// Trunks and boughs made by `Geo::limb`.
     Bark,
+    /// Strips of strands, cut out by the shader. See heads.rs.
+    Hair,
+    /// Measured from the pupil.
+    Eye,
+    /// Woollens, with the stitches they are made of.
+    Knit,
+    /// The skin of what should not be walking.
+    Flesh,
+    Fur,
 }
 /// Which tree it comes from. Must match `bark()` in world.wgsl.
 #[derive(Clone, Copy, PartialEq, Debug)]

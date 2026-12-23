@@ -54,6 +54,10 @@ impl Blob {
         self.col = c;
         self
     }
+    /// Flatten a limb to this share of its height, to make a roll of it.
+    pub fn slim(&mut self, k: f32) {
+        (self.s.y, self.a.y, self.b.y) = (self.s.y * k, self.a.y, self.b.y);
+    }
     pub fn on(&mut self, bone: u8) -> &mut Blob {
         self.bone = bone;
         self
@@ -101,7 +105,33 @@ impl Clay {
         b.slab = Some((h.into(), q));
         b
     }
-    fn dist(&self, p: Vec3) -> f32 {
+    /// Where something thrown from p along d comes to rest on it.
+    pub fn drop(&self, mut p: Vec3, d: Vec3) -> Vec3 {
+        for _ in 0..40 {
+            let s = self.dist(p);
+            if s < 1e-4 {
+                break;
+            }
+            p += d * s * 0.9;
+        }
+        p
+    }
+    /// Straight out from the surface.
+    pub fn slope(&self, p: Vec3) -> Vec3 {
+        let g = |a: Vec3| self.dist(p + a * 0.002) - self.dist(p - a * 0.002);
+        Vec3::new(g(Vec3::X), g(Vec3::Y), g(Vec3::Z)).normalize_or(Vec3::Y)
+    }
+    /// Grow by f about the origin and move there.
+    pub fn placed(mut self, f: f32, to: Vec3, bone: u8) -> Clay {
+        for b in &mut self.blobs {
+            b.scale(f, to);
+            b.bone = bone;
+        }
+        self.rough.0 *= f;
+        self.rough.1 /= f;
+        self
+    }
+    pub fn dist(&self, p: Vec3) -> f32 {
         let mut d = f32::MAX;
         for b in &self.blobs {
             let e = b.dist(p);
@@ -120,6 +150,14 @@ impl Clay {
         }
         d
     }
+    /// Only what makes a difference within r of p.
+    fn within(&self, p: Vec3, r: f32) -> Clay {
+        let ds: Vec<f32> = self.blobs.iter().map(|b| b.dist(p)).collect();
+        let min = self.blobs.iter().zip(&ds).filter(|b| !b.0.cut).map(|b| *b.1).fold(f32::MAX, f32::min);
+        // Stretched shapes measure up to a third too far.
+        let blobs = self.blobs.iter().zip(&ds).filter(|(b, d)| **d < 1.35 * if b.cut { b.k - min + 2.0 * r + self.rough.0 } else { min.max(0.0) + 2.0 * r + b.k.max(self.bend) * 1.5 } + 0.01).map(|(b, _)| b.clone()).collect();
+        Clay { blobs, ..*self }
+    }
     /// Turn it into triangles about `step` across. `paint` gets each point and its clay colour.
     pub fn mesh(&self, out: &mut Rigged, step: f32, mat: Mat, paint: &dyn Fn(Vec3, Vec3) -> Vec3) {
         let step = step * out.detail.max(1.0);
@@ -135,14 +173,17 @@ impl Clay {
         let n = ((hi + pad - lo) / step / B as f32).ceil().as_uvec3().to_array().map(|v| v as usize * B + 1);
         let id = |x: usize, y: usize, z: usize| (z * n[1] + y) * n[0] + x;
         let at = |x: usize, y: usize, z: usize| lo + Vec3::new(x as f32, y as f32, z as f32) * step;
-        // Whole blocks far from the surface are only marked in or out.
+        // Whole blocks far from the surface are only marked in or out. The others keep just the clay that reaches them.
         let mut f = vec![f32::NAN; n[0] * n[1] * n[2]];
+        let blocks = n.map(|n| (n - 1) / B);
+        let mut near: Vec<Option<Clay>> = vec![None; blocks[0] * blocks[1] * blocks[2]];
         for z in (0..n[2] - 1).step_by(B) {
             for y in (0..n[1] - 1).step_by(B) {
                 for x in (0..n[0] - 1).step_by(B) {
                     let half = B as f32 / 2.0 * step;
                     let c = self.dist(at(x, y, z) + half);
                     let far = c.abs() > half * 2.4 + self.rough.0;
+                    let part = (!far).then(|| self.within(at(x, y, z) + half, half * 2.2));
                     for k in z..=z + B {
                         for j in y..=y + B {
                             for i in x..=x + B {
@@ -152,11 +193,12 @@ impl Clay {
                                         *v = c;
                                     }
                                 } else if v.is_nan() || v.abs() > half * 2.4 {
-                                    *v = self.dist(at(i, j, k));
+                                    *v = part.as_ref().unwrap().dist(at(i, j, k));
                                 }
                             }
                         }
                     }
+                    near[(z / B * blocks[1] + y / B) * blocks[0] + x / B] = part;
                 }
             }
         }
@@ -182,7 +224,8 @@ impl Clay {
                         }
                     }
                     let p = at(x, y, z) + sum / m * step;
-                    vert[id(x, y, z)] = self.vertex(out, p, step, mat, paint);
+                    let part = near[(z / B * blocks[1] + y / B) * blocks[0] + x / B].as_ref().unwrap_or(self);
+                    vert[id(x, y, z)] = part.vertex(out, p, step, mat, paint);
                 }
             }
         }
@@ -215,11 +258,20 @@ impl Clay {
         // Colour and bones come from whatever is closest.
         let ds: Vec<f32> = self.blobs.iter().map(|b| if b.cut { f32::MAX } else { b.dist(p) }).collect();
         let min = ds.iter().copied().fold(f32::MAX, f32::min);
-        let (mut col, mut sum, mut bones) = (Vec3::ZERO, 0.0, [0.0f32; 32]);
+        let (mut col, mut sum) = (Vec3::ZERO, 0.0);
         for (b, d) in self.blobs.iter().zip(&ds) {
             let c = (-(d - min) / (b.k * 0.35).max(0.002)).exp();
             col += b.col * c;
             sum += c;
+        }
+        out.bone.push(self.grip(&ds, min));
+        out.geo.mat = mat;
+        out.geo.vert(p, n, Vec3::X, Vec2::new(p.x + p.z, p.y) / 2.0, paint(p, col / sum) * (0.45 + 0.55 * open))
+    }
+    /// The two bones that move a point, given how far it is from each piece.
+    fn grip(&self, ds: &[f32], min: f32) -> [u8; 4] {
+        let mut bones = [0.0f32; 32];
+        for (b, d) in self.blobs.iter().zip(ds) {
             let w = (1.0 - (d - min) / self.bend).max(0.0);
             bones[b.bone as usize] = bones[b.bone as usize].max(w * w);
         }
@@ -227,9 +279,55 @@ impl Clay {
         order.sort_by(|a, b| bones[*b as usize].total_cmp(&bones[*a as usize]));
         let (a, b) = (order[0], order[1]);
         let share = bones[b as usize] / (bones[a as usize] + bones[b as usize]);
-        out.bone.push([a, b, (share * 255.0) as u8, 0]);
+        [a, b, (share * 255.0) as u8, 0]
+    }
+    /// Sew a band onto the surface along a path outside it, moving as the surface does.
+    pub fn lay(&self, out: &mut Rigged, path: &[Vec3], wide: f32, thick: f32, mat: Mat, col: Vec3) {
+        // Seams are lost at a distance.
+        if out.detail > 1.5 && wide < 0.012 {
+            return;
+        }
+        // Points well away are in front of, behind or beside the body and go straight in, past the arms. Others go to what is nearest.
+        let mut trunk = self.clone();
+        trunk.blobs.retain(|b| !(3..=8).contains(&b.bone));
+        let on: Vec<(Vec3, Vec3)> = path.iter().map(|p| {
+            let flat = p.with_y(0.0);
+            let dir = if (flat.length() - 0.4).abs() < 0.0015 { -flat.normalize() } else if p.z.abs() > 0.25 { -Vec3::Z * p.z.signum() } else if p.x.abs() > 0.399 { -Vec3::X * p.x.signum() } else { Vec3::ZERO };
+            if dir != Vec3::ZERO {
+                let q = trunk.drop(*p, dir);
+                return (q, trunk.slope(q));
+            }
+            let mut p = *p;
+            for _ in 0..12 {
+                p -= self.slope(p) * self.dist(p) * 0.9;
+            }
+            (p, self.slope(p))
+        }).collect();
+        let k = out.geo.v.len() as u32;
         out.geo.mat = mat;
-        out.geo.vert(p, n, Vec3::X, Vec2::new(p.x + p.z, p.y) / 2.0, paint(p, col / sum) * (0.45 + 0.55 * open))
+        for (i, (p, n)) in on.iter().enumerate() {
+            let d = (on[(i + 1).min(on.len() - 1)].0 - on[i.saturating_sub(1)].0).normalize_or(Vec3::Y);
+            let s = d.cross(*n).normalize_or(Vec3::X);
+            let ds: Vec<f32> = self.blobs.iter().map(|b| if b.cut { f32::MAX } else { b.dist(*p) }).collect();
+            let grip = self.grip(&ds, ds.iter().copied().fold(f32::MAX, f32::min));
+            let (w, e) = (wide / 2.0, (wide * 0.12).min(0.0015));
+            for (x, y, m) in [(-w, -0.004, -s), (-w, thick - e, (*n - s).normalize()), (-w + e, thick, *n), (w - e, thick, *n), (w, thick - e, (*n + s).normalize()), (w, -0.004, s)] {
+                let q = *p + s * x + *n * y;
+                out.geo.vert(q, m, s, Vec2::new(q.x + q.z, q.y) / 2.0, col);
+                out.bone.push(grip);
+            }
+        }
+        for i in 0..on.len() as u32 - 1 {
+            for j in 0..5 {
+                let a = k + i * 6 + j;
+                out.geo.idx.extend([a, a + 1, a + 6, a + 1, a + 7, a + 6]);
+            }
+        }
+        for (a, flip) in [(k, true), (k + (on.len() as u32 - 1) * 6, false)] {
+            for j in 1..5 {
+                out.geo.idx.extend(if flip { [a, a + j + 1, a + j] } else { [a, a + j, a + j + 1] });
+            }
+        }
     }
 }
 

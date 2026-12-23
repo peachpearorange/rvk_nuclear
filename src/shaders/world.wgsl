@@ -287,6 +287,8 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
     let p = i.own;
     let next = Next(dpdx(i.world), dpdy(i.world), dpdx(p), dpdy(p));
     let px = length(abs(next.px) + abs(next.py));
+    let ux = dpdx(i.uv);
+    let uy = dpdy(i.uv);
     if i.mat < 7u {
         col *= tex.rgb * 1.5;
         pit = tex.a;
@@ -357,27 +359,116 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
         rough = mix(0.5, 0.9, chip);
         metal = 0.2;
     } else if i.mat == 12u { // cloth
-        n = dent(n, p, next);
-        let weave = sin(p.x * 900.0) * sin(p.y * 900.0 + p.z * 700.0);
-        col *= (0.62 + 0.6 * cloud(p * 7.0)) * (0.94 + 0.12 * weave * smoothstep(0.004, 0.0005, length(abs(next.px) + abs(next.py))));
-        col = mix(col, vec3(0.07, 0.055, 0.04), 0.45 * smoothstep(0.5, 0.75, cloud(p * 4.0 + 7.0)));
+        let k = u32(i.uv.x / 10.0);
+        let q = laid(p, next);
+        let h = woven(p, q, px);
+        n = tilt(dent(n, p, next), next, woven(p + next.px, q + laid(next.px, next), px) - h, woven(p + next.py, q + laid(next.py, next), px) - h);
+        if k == 1u { // checks
+            col *= select(1.0, 0.33, fract(q.x / 0.05) < 0.44) * select(1.0, 0.38, fract(q.y / 0.05) < 0.44);
+        } else if k == 2u { // stripes
+            col *= mix(vec3(1.0), vec3(0.3, 0.12, 0.1), step(0.5, fract(q.y / 0.042)));
+        } else if k == 3u { // blots of camouflage
+            let c = cloud(p * vec3(11.0, 17.0, 11.0)) * 0.8 + cloud(p * 47.0) * 0.2;
+            col = select(select(col, col * vec3(0.38, 0.36, 0.3), c > 0.56), col * vec3(1.5, 1.35, 1.1), c < 0.4);
+        }
+        col *= (0.72 + 0.44 * cloud(p * 7.0)) * (1.0 + 900.0 * h) * (1.0 + 0.5 * fine(p, px));
+        // Stains have edges.
+        let dirt = cloud(p * 5.0 + 7.0) * 0.66 + cloud(p * 26.0) * 0.22 + cloud(p * 120.0) * 0.12;
+        col = mix(col, vec3(0.05, 0.038, 0.027), 0.3 * smoothstep(0.54, 0.64, dirt) + 0.07 * smoothstep(0.49, 0.51, dirt));
     } else if i.mat == 13u { // skin
-        col *= 0.8 + 0.35 * cloud(p * 26.0) - 0.12 * cloud(p * 110.0);
-        rough = 0.6;
+        let h = pores(p, px, i.uv);
+        n = tilt(n, next, pores(p + next.px, px, i.uv).x - h.x, pores(p + next.py, px, i.uv).x - h.x);
+        col *= (0.85 + 0.25 * cloud(p * 26.0)) * (1.0 + 0.35 * fine(p, px)) * (1.0 - h.y);
+        // Moles and freckles.
+        col *= 1.0 - 0.4 * smoothstep(0.80, 0.83, cloud(p * 210.0)) * smoothstep(0.45, 0.7, cloud(p * 15.0 + 3.0));
+        rough = 0.52 + 0.2 * cloud(p * 60.0);
     } else if i.mat == 14u { // plastic
         col = mix(col, vec3(0.09, 0.075, 0.055), 0.55 * smoothstep(0.42, 0.8, cloud(p * 8.0) * 0.7 + cloud(p * 40.0) * 0.3 + 0.3 * grain(p, px)));
         rough = 0.45;
     } else if i.mat == 15u { // gloss
         rough = 0.12;
+        if i.uv.x >= 10.0 { // pitted shell
+            let h = pits(p);
+            let near = 0.0035 * (1.0 - smoothstep(0.0012, 0.004, px));
+            n = tilt(n, next, near * (pits(p + next.px) - h), near * (pits(p + next.py) - h));
+            col *= (0.5 + 0.7 * h) * (0.7 + 0.7 * cloud(p * 25.0));
+            rough = 0.22 + 0.3 * smoothstep(0.5, 0.62, cloud(p * 9.0) * 0.6 + cloud(p * 60.0) * 0.4);
+        }
     } else if i.mat == 16u { // steel
         let c = cloud(p * 14.0) * 0.6 + cloud(p * 70.0) * 0.4 + 0.35 * grain(p, px);
         col = mix(col, vec3(0.12, 0.07, 0.04), smoothstep(0.55, 0.75, c) * 0.7);
         rough = 0.35 + 0.35 * c;
         metal = 0.75;
     } else if i.mat == 17u { // leather
-        col *= 0.65 + 0.6 * cloud(p * 18.0);
-        rough = 0.65;
+        let q = laid(p, next);
+        let h = hide(p, q, px);
+        n = tilt(dent(n, p, next), next, hide(p + next.px, q + laid(next.px, next), px) - h, hide(p + next.py, q + laid(next.py, next), px) - h);
+        col *= (0.7 + 0.5 * cloud(p * 18.0)) * (1.0 + 700.0 * h);
+        // Rubbed pale where it folds, scratched here and there.
+        let worn = smoothstep(0.62, 0.7, cloud(p * 13.0 + 4.0) * 0.6 + cloud(p * 70.0) * 0.25 + cloud(p * 320.0) * 0.15);
+        col = mix(col, col * 1.9 + vec3(0.02, 0.014, 0.008), 0.6 * worn);
+        rough = 0.5 + 0.3 * worn;
+    } else if i.mat == 22u { // eye
+        let kind = floor((i.uv.x + 4.0) / 8.0);
+        let q = vec2(i.uv.x - 8.0 * kind, i.uv.y);
+        let r = length(q);
+        let e = max(fw.y, 0.004);
+        let way = q / max(r, 0.001);
+        let ray = cloud(vec3(way * 9.0, r * 7.0)) * 0.7 + cloud(vec3(way * 23.0, r * 3.0)) * 0.5;
+        var iris = i.col * (0.45 + 1.1 * ray) * mix(1.25, 0.8, smoothstep(0.25, 0.45, r)) * mix(1.0, 0.25, smoothstep(0.43, 0.5, r));
+        let red = smoothstep(0.9, 0.99, 1.0 - abs(cloud(vec3(q * 5.0, 3.0)) - 0.5) * 2.0) * smoothstep(0.6, 1.1, r);
+        var white = mix(vec3(0.37, 0.33, 0.3), vec3(0.34, 0.15, 0.12), max(0.5 * red, 0.7 * smoothstep(0.75, 1.3, abs(q.x))));
+        var pupil = vec3(0.003);
+        if kind == 1.0 { iris = i.col * (0.7 + 0.5 * ray); pupil = iris * 0.55; white = vec3(0.42, 0.37, 0.24) * (1.0 - 0.5 * red); }
+        if kind == 2.0 { white *= vec3(1.0, 0.65, 0.5); }
+        col = mix(mix(pupil, iris, smoothstep(0.2 - e, 0.2 + e, r)), white, smoothstep(0.5 - e, 0.5 + e, r));
+        // The lid above throws its shadow.
+        col *= 1.0 - 0.7 * smoothstep(0.02, 0.36, q.y);
+        if kind == 2.0 { return finish(light(i.world, n, n, col, 0.1, 0.0, open_sky(i.world, n), 1.0) + i.col * 1.6 * (1.0 - smoothstep(0.35, 0.52, r)) * smoothstep(0.15, 0.25, r), i.world); }
+        rough = 0.1;
+    } else if i.mat == 23u { // wool, stitch by stitch
+        let q = laid(p, next);
+        let size = vec2(0.0062, 0.0052);
+        let h = stitch(q / size);
+        let near = 1.0 - smoothstep(0.35, 0.8, px / size.y);
         n = dent(n, p, next);
+        n = tilt(n, next, 0.0011 * near * (stitch((q + laid(next.px, next)) / size) - h), 0.0011 * near * (stitch((q + laid(next.py, next)) / size) - h));
+        if i.uv.x >= 10.0 {
+            // The yoke of a lopapeysa: rings of small figures round the neck, one colour to a stitch.
+            let ring = i32(length(vec3(p.x, (p.y - 1.5) * 0.9, p.z)) / 0.0068) - 11;
+            let turn = i32(floor(atan2(p.z, p.x) * 19.0986));      // 120 to the round
+            let c = ((turn % 12) + 12) % 12;
+            let d = abs(c - 6);
+            let light = vec3(0.52, 0.47, 0.38);
+            let dark = vec3(0.04, 0.032, 0.028);
+            let own = array(vec3(0.3, 0.05, 0.03), vec3(0.05, 0.13, 0.24), vec3(0.07, 0.16, 0.08), vec3(0.32, 0.2, 0.05))[u32(i.uv.y) % 4u];
+            if ring >= 0 && ring < 19 {
+                if ring == 0 || ring == 1 { col = dark; }
+                else if ring < 4 { col = select(light, dark, (c % 2) == 0); }
+                else if ring < 12 { col = select(light, own, d <= 3 - abs(ring - 8)); if d == 6 || (d == 5 && ring > 6 && ring < 10) { col = dark; } }
+                else if ring < 14 { col = dark; }
+                else if ring < 17 { col = select(i.col, light, (c % 4) == abs(ring - 15) * 2); }
+                else { col = select(i.col, dark, (c % 4) == 2 && ring == 17); }
+            }
+        }
+        col *= mix(0.8, 0.4 + 0.75 * h, near) * (0.8 + 0.35 * cloud(p * 9.0)) * (1.0 + 0.9 * fine(p, px));
+    } else if i.mat == 24u { // dead flesh
+        let h = max(rotten(p, px), vec3(-1.0, gash(col, p), 0.0));
+        n = tilt(n, next, rotten(p + next.px, px).x - h.x, rotten(p + next.py, px).x - h.x);
+        col *= (0.7 + 0.6 * cloud(p * 19.0)) * (1.0 + 0.7 * fine(p, px));
+        col = mix(col, col * vec3(0.3, 0.32, 0.42), 0.75 * h.z);
+        let gore = mix(vec3(0.15, 0.02, 0.014), vec3(0.05, 0.012, 0.01), cloud(p * 80.0));
+        col = mix(col, gore, h.y);
+        rough = mix(0.7, 0.28, h.y);
+    } else if i.mat == 25u { // short fur, lying backwards
+        let q = p + 0.02 * vec3(cloud(p * 14.0), cloud(p * 14.0 + 5.0), 0.0);
+        let near = 1.0 - smoothstep(0.0008, 0.0035, px);
+        let h = furry(q, near);
+        n = tilt(n, next, furry(q + next.px, near) - h, furry(q + next.py, near) - h);
+        let bare = gash(col, p);
+        col *= (0.75 + 0.45 * cloud(p * 11.0)) * (1.0 + 260.0 * (h - 0.0012));
+        col = mix(col, vec3(0.17, 0.04, 0.028) * (0.6 + 0.8 * cloud(p * 60.0)), bare);
+        rough = mix(rough, 0.35, bare);
     } else if i.mat == 19u { // hills and mountains
         let q = i.world.xz;
         // Gullies run down the slope.
@@ -394,7 +485,7 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
     } else if i.mat == 20u {
         // Its own derivatives: the pattern runs round and along, whatever way the limb points.
         let b = bark(i.uv, fw.y);
-        n = tilt(n, next, bark(i.uv + dpdx(i.uv), fw.y).a - b.a, bark(i.uv + dpdy(i.uv), fw.y).a - b.a);
+        n = tilt(n, next, bark(i.uv + ux, fw.y).a - b.a, bark(i.uv + uy, fw.y).a - b.a);
         col *= b.rgb;
         pit = clamp(0.55 + b.a * 45.0, 0.3, 1.0);
         rough = 0.9;
@@ -420,6 +511,28 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
     return vec4(finish(light(i.world, n, n, i.col * t.rgb, 0.95, 0.0, open_sky(i.world, n), 1.0), i.world).rgb, cover);
 }
 
+/// Hair: strands side by side on a strip, each with its own width, colour and end.
+@fragment fn fs_hair(i: Out) -> @location(0) vec4<f32> {
+    let e = fwidth(i.uv.x);
+    let own = hash2(vec2(floor(i.uv.x), 3.0));
+    let more = hash2(vec2(floor(i.uv.x), 11.0));
+    let end = 0.6 + 0.42 * own.x;
+    let left = 1.0 - smoothstep(0.35 * end, end, i.uv.y);
+    let wide = (0.2 + 0.3 * own.y) * (0.25 + 0.75 * left) * step(i.uv.y, end);
+    let off = abs(fract(i.uv.x) - 0.5 - 0.16 * sin(i.uv.y * 8.0 + own.x * 40.0));
+    // Thinner than a pixel, only their share of it counts. A little extra, as nobody is see-through.
+    let sharp = clamp((wide - off) / max(e, 0.001) + 0.5, 0.0, 1.0);
+    let cover = mix(sharp, min(wide * 2.7, 1.0), smoothstep(0.5, 1.1, e)) * smoothstep(0.0, 0.04, i.uv.y + 0.02);
+    if cover <= 0.03 { discard; }
+    // Light runs along the strand: tilt the normal round it, and shift the shine from one to the next.
+    let t = normalize(i.tan);
+    let v = normalize(F.eye.xyz - i.world);
+    let up = normalize(i.nor);
+    let n = normalize(up * 0.8 + 0.35 * v + t * 0.5 * (more.x - 0.5));
+    let col = i.col * mix(1.0, 0.45 + 1.0 * more.y, 1.0 - smoothstep(0.7, 1.4, e));
+    return vec4(finish(light(i.world, up, normalize(n - 0.6 * t * dot(n, t)), col, 0.45, 0.0, open_sky(i.world, up), 1.0), i.world).rgb, cover);
+}
+
 /// Steps to the next pixel, in the world and on the model.
 struct Next { wx: vec3<f32>, wy: vec3<f32>, px: vec3<f32>, py: vec3<f32> }
 /// Tilt a normal by how much the surface rises to the next pixels, in metres.
@@ -432,6 +545,100 @@ fn tilt(n: vec3<f32>, d: Next, hx: f32, hy: f32) -> vec3<f32> {
 fn dent(n: vec3<f32>, p: vec3<f32>, d: Next) -> vec3<f32> {
     let h = crease(p);
     return tilt(n, d, crease(p + d.px) - h, crease(p + d.py) - h);
+}
+// Detail from a centimetre down, for whatever may be looked at from close by.
+fn fine(p: vec3<f32>, px: f32) -> f32 {
+    var s = 0.0;
+    var f = 90.0;
+    var k = 0.5;
+    for (var i = 0; i < 5 && f * px < 0.7; i++) {
+        s += (cloud(p * f) - 0.5) * k * (1.0 - smoothstep(0.3, 0.7, f * px));
+        f *= 2.3;
+        k *= 0.85;
+    }
+    return s;
+}
+/// Which two axes a pattern runs along here: those the surface faces least.
+fn facing_axis(d: Next) -> u32 {
+    let g = abs(cross(d.px, d.py));
+    if g.y > 1.6 * max(g.x, g.z) { return 1u; }
+    return select(2u, 0u, g.x > g.z);
+}
+fn laid(p: vec3<f32>, d: Next) -> vec2<f32> {
+    let a = facing_axis(d);
+    if a == 1u { return p.xz; }
+    return select(p.xy, p.zy, a == 0u);
+}
+/// Threads over and under each other, thicker here and there. Metres.
+fn woven(p: vec3<f32>, q: vec2<f32>, px: f32) -> f32 {
+    let t = q * 3140.0; // 2 mm to a pair
+    let near = 1.0 - smoothstep(0.0007, 0.0016, px);
+    let slub = cloud(vec3(q.x * 500.0, q.y * 30.0, 1.0)) + cloud(vec3(q.x * 30.0, q.y * 500.0, 7.0)) - 1.0;
+    return 0.00016 * near * (sin(t.x) * sin(t.y) + 0.7 * sin(t.x + t.y)) + 0.0002 * slub * (1.0 - smoothstep(0.001, 0.003, px)) + 0.0004 * fine(p, px);
+}
+/// One column of V-shaped loops to a unit of u, one row to a unit of v.
+fn stitch(q: vec2<f32>) -> f32 {
+    let u = fract(q.x) - 0.5;
+    let v = fract(q.y - 1.1 * abs(u) + 0.3) - 0.5;
+    let leg = 1.0 - smoothstep(0.1, 0.27, abs(abs(u) - 0.24));
+    return leg * (1.0 - 2.2 * v * v * 1.6);
+}
+/// Grain: small plates with creases between them. Metres.
+fn hide(p: vec3<f32>, q: vec2<f32>, px: f32) -> f32 {
+    let near = 1.0 - smoothstep(0.0006, 0.002, px);
+    var h = 0.0005 * fine(p, px);
+    if near > 0.0 { h += 0.00028 * near * (smoothstep(0.0, 0.35, cracks(q * 420.0 + 2.0 * cloud(p * 60.0))) - 0.7); }
+    return h;
+}
+/// Height of skin in metres, and how much darker hair and folds make it. For faces `uv` is stubble + 10, and age.
+fn pores(p: vec3<f32>, px: f32, uv: vec2<f32>) -> vec2<f32> {
+    let near = 1.0 - smoothstep(0.0004, 0.0012, px);
+    var h = 0.00035 * fine(p, px);
+    var dark = 0.0;
+    if near > 0.0 {
+        let pit = smoothstep(0.62, 0.8, cloud(p * 820.0)) * near;
+        h -= 0.00014 * pit;
+        dark += 0.12 * pit;
+    }
+    if uv.x >= 10.0 {
+        let q = p - vec3(0.0, 1.652, 0.008);
+        let x = abs(q.x);
+        let sway = 0.6 * cloud(vec3(q.x * 45.0, q.y * 20.0, 2.0));
+        // Across the forehead, out from the corners of the eyes, and round the mouth.
+        let brow = smoothstep(0.03, 0.036, q.y) * (1.0 - smoothstep(0.058, 0.068, q.y)) * (1.0 - smoothstep(0.03, 0.05, x)) * step(0.03, q.z);
+        let l1 = 1.0 - smoothstep(0.05, 0.22, abs(fract(q.y * 105.0 + sway) - 0.5));
+        let c = vec2(x - 0.04, q.y + 0.002);
+        let side = smoothstep(0.011, 0.014, c.x) * (1.0 - smoothstep(0.02, 0.028, length(c))) * (1.0 - smoothstep(0.009, 0.016, abs(c.y)));
+        let l2 = 1.0 - smoothstep(0.05, 0.25, abs(fract(atan2(c.y, c.x) * 2.6 + sway * 0.5) - 0.5));
+        let fold = clamp(brow * l1 + side * l2, 0.0, 1.0) * uv.y;
+        h -= 0.0007 * fold;
+        dark += 0.22 * fold;
+        // Stubble, hair by hair.
+        let line = select(-0.04 - (1.0 - min(x / 0.055, 1.0)) * 0.004, -0.02, x > 0.06);
+        let grows = (1.0 - smoothstep(line - 0.012, line, q.y)) * smoothstep(-0.135, -0.112, q.y) * smoothstep(-0.01, 0.01, q.z) * (1.0 - (1.0 - smoothstep(0.022, 0.029, x)) * (1.0 - smoothstep(0.008, 0.012, abs(q.y + 0.0625))));
+        let dots = mix(0.3, smoothstep(0.6, 0.72, cloud(p * vec3(1100.0, 750.0, 1100.0))), near);
+        dark += (uv.x - 10.0) * grows * (0.62 * dots + 0.16);
+    }
+    return vec2(h, min(dark, 0.85));
+}
+/// Dried and split skin: height in metres, raw flesh, and veins.
+fn rotten(p: vec3<f32>, px: f32) -> vec3<f32> {
+    let bend = p + 0.03 * vec3(cloud(p * 17.0), cloud(p * 17.0 + 5.0), cloud(p * 17.0 + 9.0));
+    let sore = smoothstep(0.6, 0.625, cloud(p * 13.0) * 0.6 + cloud(p * 41.0) * 0.25 + cloud(p * 170.0) * 0.15);
+    let vein = 1.0 - smoothstep(0.012, 0.045, abs(cloud(bend * 20.0 + 3.0) - 0.5) + 0.02 * cloud(p * 300.0));
+    let near = 1.0 - smoothstep(0.0012, 0.004, px);
+    let split = 1.0 - smoothstep(0.0, 0.07, abs(cloud(bend * vec3(95.0, 40.0, 95.0)) - 0.5));
+    return vec3(0.0012 * fine(p, px) - 0.0006 * split * near - 0.0022 * sore + 0.0007 * vein, sore, vein * (1.0 - sore));
+}
+/// Where the colour laid on is red enough to be raw flesh, with a torn edge.
+fn gash(col: vec3<f32>, p: vec3<f32>) -> f32 {
+    let red = col.r / max(col.g, 0.001);
+    return smoothstep(1.9, 1.98, red + 0.7 * (cloud(p * 28.0) * 0.6 + cloud(p * 110.0) * 0.4 - 0.5));
+}
+/// Rows of pits, 1 between them and 0 at the bottom.
+fn pits(p: vec3<f32>) -> f32 { return smoothstep(0.25, 0.45, cloud(p * vec3(140.0, 140.0, 90.0))) * (0.75 + 0.25 * cloud(p * 400.0)); }
+fn furry(p: vec3<f32>, near: f32) -> f32 {
+    return 0.0012 * mix(0.5, 0.55 * cloud(p * vec3(620.0, 620.0, 70.0)) + 0.45 * cloud(p * vec3(1300.0, 1300.0, 150.0) + 3.0), near) + 0.0012 * cloud(p * vec3(130.0, 130.0, 30.0));
 }
 /// Colour of bark, and how far it stands out in metres. `uv` is the turn round the limb and metres along it, plus 64
 /// for each kind of tree in `Bark`. `px` is the metres to a pixel.

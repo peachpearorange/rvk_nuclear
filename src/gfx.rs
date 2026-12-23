@@ -151,6 +151,7 @@ struct Pipes {
     ground: RenderPipeline,
     model: RenderPipeline,
     model_open: RenderPipeline,
+    hair: RenderPipeline,
     sky: RenderPipeline,
     sprite: RenderPipeline,
     fall: RenderPipeline,
@@ -319,8 +320,8 @@ impl Gfx {
                 // Depth runs from 1 at the eye to 0 far away, which keeps distant walls from flickering.
                 depth_stencil: Some(DepthStencilState { format: DEPTH, depth_write_enabled: depth, depth_compare: if depth { CompareFunction::Greater } else { CompareFunction::GreaterEqual }, stencil: Default::default(), bias: Default::default() }),
                 // The alpha of leaves says how much of the pixel they cover.
-                multisample: MultisampleState { count: samples, alpha_to_coverage_enabled: f == "fs_leaf", ..Default::default() },
-                fragment: Some(FragmentState { module: &shader, entry_point: Some(f), compilation_options: Default::default(), targets: &[Some(ColorTargetState { format, blend, write_mask: if f == "fs_leaf" { ColorWrites::COLOR } else { ColorWrites::ALL } })] }),
+                multisample: MultisampleState { count: samples, alpha_to_coverage_enabled: matches!(f, "fs_leaf" | "fs_hair"), ..Default::default() },
+                fragment: Some(FragmentState { module: &shader, entry_point: Some(f), compilation_options: Default::default(), targets: &[Some(ColorTargetState { format, blend, write_mask: if matches!(f, "fs_leaf" | "fs_hair") { ColorWrites::COLOR } else { ColorWrites::ALL } })] }),
                 multiview: None,
                 cache: None,
             })
@@ -366,6 +367,7 @@ impl Gfx {
             ground: make("vs_world", "fs_ground", w1, true, true),
             model: make("vs_model", "fs_world", &m1, true, true),
             model_open: make("vs_model", "fs_world", &m1, false, true),
+            hair: make("vs_model", "fs_hair", &m1, false, true),
             sky: make("vs_sky", "fs_sky", &[], false, false),
             sprite: make("vs_sprite", "fs_sprite", &[sprite], false, false),
             fall: make("vs_fall", "fs_sprite", &[], false, false),
@@ -468,8 +470,17 @@ impl Gfx {
     }
     /// Closed parts and two-sided parts of one model.
     pub fn add_model(&mut self, parts: &[Rigged; 2], coarse: Option<usize>) -> usize {
-        let none = Geo::default();
-        let b = self.buffers([&parts[0].geo, &parts[1].geo, &none, &none]);
+        // Hair comes last: it has a shader of its own.
+        let (mut open, mut hair) = (parts[1].clone(), Rigged::default());
+        if let Some(k) = open.geo.v.iter().position(|v| v.col[3] == Mat::Hair as u8) {
+            let (is, not): (Vec<[u32; 3]>, Vec<[u32; 3]>) = open.geo.idx.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).partition(|t| open.geo.v[t[0] as usize].col[3] == Mat::Hair as u8);
+            open.geo.idx = not.concat();
+            hair.geo.idx = is.iter().flatten().map(|i| i - k as u32).collect();
+            hair.geo.v = open.geo.v[k..].to_vec();
+            hair.bone = open.bone[k..].to_vec();
+        }
+        let parts = [&parts[0], &open, &hair];
+        let b = self.buffers([&parts[0].geo, &parts[1].geo, &parts[2].geo, &Geo::default()]);
         let bones: Vec<[u8; 4]> = parts.iter().flat_map(|p| p.bone.iter().copied().chain(std::iter::repeat([0; 4])).take(p.geo.v.len())).collect();
         let bones = self.device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&bones), usage: BufferUsages::VERTEX });
         self.models.push(Model { b, bones, coarse });
@@ -629,7 +640,7 @@ impl Gfx {
                 let m = &self.models[m];
                 m.b.set(&mut p);
                 p.set_vertex_buffer(1, m.bones.slice(..));
-                p.draw_indexed(0..m.b.ends[1], 0, first..first + n);
+                p.draw_indexed(0..m.b.ends[2], 0, first..first + n);
             }
         }
         {
@@ -640,11 +651,11 @@ impl Gfx {
             });
             p.set_bind_group(0, &self.frame_bind, &[]);
             p.set_bind_group(1, &self.insts_bind, &[]);
-            for open in [false, true] {
-                p.set_pipeline(if open { &self.pipes.model_open } else { &self.pipes.model });
+            for (k, pipe) in [&self.pipes.model, &self.pipes.model_open, &self.pipes.hair].into_iter().enumerate() {
+                p.set_pipeline(pipe);
                 for &(m, first, n) in &main_runs {
                     let m = &self.models[m];
-                    let r = if open { m.b.ends[0]..m.b.ends[1] } else { 0..m.b.ends[0] };
+                    let r = if k == 0 { 0 } else { m.b.ends[k - 1] }..m.b.ends[k];
                     if !r.is_empty() {
                         m.b.set(&mut p);
                         p.set_vertex_buffer(1, m.bones.slice(..));

@@ -607,7 +607,8 @@ pub fn think(g: &mut Game) {
             n.ask = if whole { 0.5 } else { 6.0 };
         }
     }
-    for n in npcs.iter_mut() {
+    // Number 0 is only posing for a picture.
+    for n in npcs.iter_mut().filter(|n| n.id != 0) {
         if n.act == Act::Sleep && n.hp > 0.0 {
             // Costs next to nothing: one distance, and a look only when that is short.
             let near = inside && !(pl.sneak && pl.perk(Perk::Quiet) > 1) && pl.dead == 0.0 && n.pos.distance(pl.pos) < STIRS * pl.noticed(true) && (n.pos.y - pl.pos.y).abs() < 1.5;
@@ -818,6 +819,14 @@ pub fn show(g: &Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, bool) -
             }
             continue;
         }
-        s.add(model(name, far), n.pos + Vec3::Y * h / 2.0, h, &bones, Vec3::ONE);
+        let mid = n.pos + Vec3::Y * h / 2.0;
+        let name = if n.kind == Kind::Raider { ["raider", "raider_b", "raider_c"][(n.id ^ n.id >> 7) as usize % 3] } else { name };
+        s.add(model(name, far), mid, h, &bones, Vec3::ONE);
+        // Settlers dress from the same few chests, in cloth more or less washed out.
+        if let Kind::Survivor(Who::Settler(k)) = n.kind {
+            let k = k as usize;
+            let tint = [Vec3::ONE, Vec3::new(0.75, 0.85, 1.0), Vec3::new(1.1, 0.95, 0.75), Vec3::splat(0.65), Vec3::new(0.8, 1.05, 0.8)][(k / 8 + k) % 5];
+            s.add(model(creatures::OUTFITS[(k * 3 + k / 8) % 8], far), mid, h, &bones, tint);
+        }
     }
 }

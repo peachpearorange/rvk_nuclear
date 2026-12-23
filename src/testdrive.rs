@@ -158,7 +158,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
                         let at = n.pos + Quat::from_rotation_y(n.yaw) * Vec3::Z * f(2);
                         pl.pos = Vec3::new(at.x, solids.floor(city, at.xz(), at.y + 1.0) + 0.1, at.z);
                     }
-                    aim(pl, n.pos + Vec3::Y * if n.hp > 0.0 { (n.kind.stats().height * 0.7).min(1.2) } else { 0.3 });
+                    aim(pl, n.pos + Vec3::Y * if a.len() > 3 { f(3) } else if n.hp > 0.0 { (n.kind.stats().height * 0.7).min(1.2) } else { 0.3 });
                     info!("TEST face {:?} hp {} at {:.1} m", n.kind, n.hp, n.pos.distance(pl.pos));
                 }
                 None => info!("TEST face: no {}", a[1]),

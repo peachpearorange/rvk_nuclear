@@ -37,6 +37,19 @@ pub enum Mat {
     Leaf,
     /// Hills and mountains beyond the map.
     Land,
+    /// Trunks and boughs made by `Geo::limb`.
+    Bark,
+}
+/// Which tree it comes from. Must match `bark()` in world.wgsl.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Bark {
+    Birch,
+    Willow,
+    Spruce,
+    Poplar,
+    Rowan,
+    /// Long dead: the bark has fallen off.
+    Bare,
 }
 impl Mat {
     pub fn two_sided(self) -> bool {
@@ -126,6 +139,33 @@ impl Geo {
     pub fn bar(&mut self, a: Vec3, b: Vec3, r: f32, col: Vec3) {
         let d = b - a;
         self.block((a + b) / 2.0, Vec3::new(r, r, d.length() / 2.0), Quat::from_rotation_arc(Vec3::Z, d.normalize_or(Vec3::Z)), col);
+    }
+    /// Round trunk or bough through points with a radius each. `from` is how far along the tree it starts, in metres:
+    /// the foot of a trunk has rougher bark. The pattern needs the turn round it, and metres along.
+    pub fn limb(&mut self, line: &[(Vec3, f32)], sides: u32, bark: Bark, from: f32, col: Vec3) {
+        let first = self.v.len() as u32;
+        let mut along = from;
+        let mut side = (line[line.len() - 1].0 - line[0].0).any_orthogonal_vector().normalize_or(Vec3::X);
+        for (i, (p, r)) in line.iter().enumerate() {
+            let d = (line[(i + 1).min(line.len() - 1)].0 - line[i.saturating_sub(1)].0).normalize_or(Vec3::Y);
+            side = side.reject_from(d).normalize_or(d.any_orthonormal_vector());
+            if i > 0 {
+                let (a, w) = (line[i - 1].0, line[i - 1].1.max(*r));
+                along += a.distance(*p);
+                self.blocks.push(((a + *p) / 2.0, Vec3::new(w, w, a.distance(*p) / 2.0), Quat::from_rotation_arc(Vec3::Z, (*p - a).normalize_or(Vec3::Z))));
+            }
+            for k in 0..=sides {
+                let t = k as f32 / sides as f32;
+                let n = Quat::from_axis_angle(d, t * std::f32::consts::TAU) * side;
+                self.vert(*p + n * *r, n, d.cross(n), Vec2::new(t, bark as u32 as f32 * 64.0 + along), col);
+            }
+        }
+        for i in 0..line.len() as u32 - 1 {
+            for k in 0..sides {
+                let a = first + i * (sides + 1) + k;
+                self.idx.extend([a, a + 1, a + sides + 2, a, a + sides + 2, a + sides + 1]);
+            }
+        }
     }
     /// Flat (or planar) polygon with a height function, facing up or down. Handles concave outlines.
     pub fn poly(&mut self, p: &[Vec2], y: impl Fn(Vec2) -> f32, up: bool, col: Vec3) {

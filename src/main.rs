@@ -108,6 +108,7 @@ pub struct Game {
     pub map: ui::MapView,
     pub holo: ui::Holo,
     pub pad: handheld::Handheld,
+    pub desk: computers::Desk,
     pub log: player::Log,
     pub fx: effects::Effects,
     pub sky: weather::Weather,
@@ -151,7 +152,7 @@ impl Game {
         let save = save::last();
         Game {
             input: default(), city, blast, cover, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), machine: default(), rig: default(), film: default(), boxes: default(), found: default(),
-            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, looting: None, search: None, route: None, eaten: default(), sell: false, tab: 0, branch: 0, hold: 0.0, target: default(), map: default(), holo: default(), pad: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
+            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, looting: None, search: None, route: None, eaten: default(), sell: false, tab: 0, branch: 0, hold: 0.0, target: default(), map: default(), holo: default(), pad: default(), desk: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
             lamp_on: false, placed: false, ready: false, busy: false, tick: 0.0, t: 0.0, dt: 0.0,
         }
     }
@@ -167,6 +168,7 @@ impl Game {
         player::target(self);
         player::interact(self);
         self.pad.step(&self.input, self.mode, self.dt);
+        self.desk.step(self.mode, self.dt);
         intro::step(self);
         ui::menus(self);
         ui::discover(self);

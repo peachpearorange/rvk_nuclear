@@ -95,6 +95,15 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             info!("TEST scene {} at {p:.0}", a[1]);
             s.wait = 3;
         }
+        "tree" => {
+            // tree KIND METRES: by the trunk of the nearest grown one, or Bare for a dead one
+            let all = if a[1] == "Bare" { chunks.dead() } else { chunks.trees().into_iter().filter(|t| format!("{:?}", t.kind) == a[1] && t.h > 3.5).map(|t| t.p).collect() };
+            let p = all.into_iter().filter(|p| city.building_at(*p).is_none()).min_by(|x, y| x.distance(pl.pos.xz()).total_cmp(&y.distance(pl.pos.xz()))).expect("tree");
+            let at = p + Vec2::new(-0.75, 0.66) * f(2);
+            pl.pos = up2(at, city.ground(at) + 0.1);
+            aim(pl, up2(p, city.ground(p) + 1.1));
+            s.wait = 3;
+        }
         "front" => {
             let n = scenes.iter().filter(|s| format!("{:?}{:?}", s.scene, s.folk).starts_with(a[1])).nth(f(2) as usize).expect("scene");
             let at = n.p + Vec2::from_angle(-f(5).to_radians()).rotate(Vec2::new(n.yaw.sin(), n.yaw.cos())) * f(3);
@@ -188,7 +197,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
                 let g = |i: usize| part.get(i).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
                 let kinds = [Kind::Draugur, Kind::Fox, Kind::Raider, Kind::Robot(Bot::GUARD), Kind::Robot(Bot::ROAD), Kind::Robot(Bot::MAIL), Kind::Robot(Bot::FISH), Kind::Ember, Kind::Haugbui, Kind::Spider, Kind::Beetle, Kind::Survivor(Who::Sigrun), Kind::Survivor(Who::Bjarki), Kind::Survivor(Who::Una), Kind::Survivor(Who::Stella), Kind::Survivor(Who::Gunnar), Kind::Survivor(Who::Ragna), Kind::Survivor(Who::Otto), Kind::Survivor(Who::Disa), Kind::Survivor(Who::Kari), Kind::Survivor(Who::Isleifur), Kind::Survivor(Who::Hekla)];
                 let yaw = (-f.x).atan2(-f.z);
-                if let Some(k) = kinds.into_iter().find(|k| (format!("{k:?}") + if let Kind::Robot(b) = k { b.name() } else { "" }).contains(part[0])) {
+                if let Some(k) = kinds.into_iter().chain((0..20).map(|n| Kind::Survivor(Who::Settler(n)))).find(|k| (format!("{k:?}") + if let Kind::Robot(b) = k { b.name() } else { "" }).contains(part[0])) {
                     let act = [Act::Idle, Act::Walk, Act::Run, Act::Attack, Act::Die, Act::Sleep].into_iter().find(|x| part.get(1).is_some_and(|p| format!("{x:?}") == *p)).unwrap_or(Act::Idle);
                     npcs.push(Npc::posed(k, p, yaw + g(3).to_radians(), act, g(2)));
                 } else {

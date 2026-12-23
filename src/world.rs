@@ -599,7 +599,7 @@ fn outdoor(o: &Outdoor, city: &City, blast: &Blast, out: &mut Built) {
             // The strongest trees stay up to about 10 psi; below that they lean.
             let dir = if psi * r.range(0.7, 1.3) > 10.0 { up(away, 0.06) } else { up(away * psi * 0.05, 1.0) }.normalize();
             let c = Vec3::new(0.2, 0.17, 0.14) * if psi > 4.0 { 0.45 } else { 1.0 };
-            branch(out.g(Mat::Planks), &mut r, up(*p, y), dir, 2.4 * size, 0.1 * size, 3, c);
+            branch(out.g(Mat::Bark), &mut r, up(*p, y), dir, 2.4 * size, 0.1 * size, 3, c);
             if dir.y > 0.5 {
                 out.shapes.push(Shape::Box { at: *p, half: Vec2::splat(0.12), rot: Vec2::X, y0: y, y1: y + 4.0 });
             }
@@ -641,7 +641,7 @@ fn outdoor(o: &Outdoor, city: &City, blast: &Blast, out: &mut Built) {
         }
         Outdoor::Growth(t) => {
             let [solid, open] = &mut out.geo;
-            t.build(city.ground(t.p), solid.m(Mat::Planks), open.m(Mat::Leaf), Detail::Fine);
+            t.build(city.ground(t.p), solid.m(Mat::Bark), open.m(Mat::Leaf), Detail::Fine);
         }
         Outdoor::Street(t) => streets::build(t, city, out),
         Outdoor::Stand(t) => crate::statues::build(t, city, out),
@@ -656,7 +656,9 @@ fn outdoor(o: &Outdoor, city: &City, blast: &Blast, out: &mut Built) {
 #[allow(clippy::too_many_arguments)]
 fn branch(g: &mut Geo, r: &mut Rng, a: Vec3, dir: Vec3, len: f32, w: f32, depth: u32, c: Vec3) {
     let b = a + dir * len;
-    g.bar(a, b, w, c);
+    // Boughs carry on from where they fork, and end in a point.
+    let end = if depth == 0 { 0.15 } else { 0.65 };
+    g.limb(&[(a, w * 1.15), (a.lerp(b, 0.5) + dir.any_orthonormal_vector() * len * 0.03, w * (1.15 + end) / 2.0), (b, w * end)], if depth > 1 { 9 } else { 5 }, Bark::Bare, 5.0, c);
     if depth == 0 {
         return;
     }
@@ -742,6 +744,10 @@ impl Chunks {
     /// Everything that has grown since.
     pub fn trees(&self) -> Vec<Growth> {
         self.map.values().flat_map(|c| &c.outdoor).filter_map(|o| if let Outdoor::Growth(t) = o { Some(*t) } else { None }).collect()
+    }
+    /// Where trees stand that have not come back to life, for tests.
+    pub fn dead(&self) -> Vec<Vec2> {
+        self.map.values().flat_map(|c| &c.outdoor).filter_map(|o| if let Outdoor::Tree { p, .. } = o { Some(*p) } else { None }).collect()
     }
     pub fn sleepers(&self) -> impl Iterator<Item = &Spawn> {
         self.map.values().flat_map(|i| &i.sleepers)

@@ -636,7 +636,7 @@ pub fn draw(g: &mut Game, atlas: &mut Atlas, w: u32, h: u32, fov: f32) -> Vec<Ui
             hud(g, &mut u);
             choice(g, &mut u, id);
         }
-        Mode::Items | Mode::Map | Mode::Perks | Mode::Quests => {}
+        Mode::Items | Mode::Map | Mode::Perks | Mode::Quests | Mode::Computer(..) => {}
         Mode::Intro => {
             let (dark, words) = crate::intro::curtain(g.film.t);
             let (w, h) = (u.w, u.h);
@@ -649,6 +649,9 @@ pub fn draw(g: &mut Game, atlas: &mut Atlas, w: u32, h: u32, fov: f32) -> Vec<Ui
         m => panel(g, &mut u, m),
     }
     let mut all = u.v;
+    if g.desk.up > 0.0 {
+        all.extend(on_computer(g, atlas, Vec2::new(w as f32, h as f32), fov));
+    }
     if g.pad.up > 0.0 {
         all.extend(on_handheld(g, atlas, Vec2::new(w as f32, h as f32), fov));
     }
@@ -663,11 +666,30 @@ fn on_handheld(g: &mut Game, atlas: &mut Atlas, win: Vec2, fov: f32) -> Vec<UiVe
         g.holo.show(chosen(g).map(|i| i.def().model));
     }
     panel(g, &mut u, g.pad.page);
+    onto(u, g.pad.place(fov, aspect), SCREEN, win, fov, g.pad.up == 1.0)
+}
+/// A page on the screen of the computer you sit at.
+fn on_computer(g: &Game, atlas: &mut Atlas, win: Vec2, fov: f32) -> Vec<UiVert> {
+    let (mid, half) = crate::computers::SCREEN;
+    let (eye, turn) = g.desk.view(g.pl.eye(), g.pl.turn(), fov, win.x / win.y);
+    let m = Mat4::from_rotation_translation(turn, eye).inverse() * g.desk.place() * Mat4::from_translation(mid);
+    // At first it may still be beside or behind you.
+    if m.transform_point3(Vec3::ZERO).z > -half.x - 0.05 {
+        return vec![];
+    }
+    let w = 900.0;
+    let k = half.x / ((fov / 2.0).tan() * crate::computers::Desk::reach(fov, win.x / win.y)) * win.y / w;
+    let mut u = Ui { a: atlas, v: vec![], k, w, h: w * half.y / half.x };
+    panel(g, &mut u, g.desk.page);
+    onto(u, m, half, win, fov, g.desk.up == 1.0)
+}
+/// Lay what is drawn on a screen of this half-size, given where it is from the eye.
+fn onto(mut u: Ui, place: Mat4, half: Vec2, win: Vec2, fov: f32, still: bool) -> Vec<UiVert> {
     let size = Vec2::new(u.w, u.h) * u.k;
-    let m = Mat4::perspective_infinite_reverse_rh(fov, aspect, 0.05) * g.pad.place(fov, aspect);
-    let at = |p: Vec2| (m.project_point3(((p / size * 2.0 - 1.0) * Vec2::new(SCREEN.x, -SCREEN.y)).extend(0.0)).xy() * Vec2::new(0.5, -0.5) + 0.5) * win;
+    let m = Mat4::perspective_infinite_reverse_rh(fov, win.x / win.y, 0.05) * place;
+    let at = |p: Vec2| (m.project_point3(((p / size * 2.0 - 1.0) * Vec2::new(half.x, -half.y)).extend(0.0)).xy() * Vec2::new(0.5, -0.5) + 0.5) * win;
     // Held still, letters fall on whole pixels.
-    let nudge = if g.pad.up == 1.0 { at(Vec2::ZERO).round() - at(Vec2::ZERO) } else { Vec2::ZERO };
+    let nudge = if still { at(Vec2::ZERO).round() - at(Vec2::ZERO) } else { Vec2::ZERO };
     u.v.iter_mut().for_each(|v| v.pos = (at(v.pos.into()) + nudge).to_array());
     u.v
 }

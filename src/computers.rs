@@ -1,5 +1,47 @@
 //! What is still on the screens, and on the disks: what went on in these places before, and in the last days.
 use crate::city::{Building, Rng};
+use crate::player::Mode;
+use crate::prelude::*;
+
+/// Middle of the screen on the model "terminal", and half its size.
+pub const SCREEN: (Vec3, Vec2) = (Vec3::new(0.0, 0.258, 0.1525), Vec2::new(0.132, 0.097));
+/// The computer you lean in to read.
+#[derive(Default)]
+pub struct Desk {
+    /// Where it stands, and the way its screen faces.
+    pub at: Vec3,
+    pub yaw: f32,
+    /// 0 where you stand, 1 right in front of the screen.
+    pub up: f32,
+    /// What it shows, also while you step back.
+    pub page: Mode,
+}
+impl Desk {
+    pub fn step(&mut self, mode: Mode, dt: f32) {
+        let open = matches!(mode, Mode::Computer(..));
+        if open {
+            self.page = mode;
+        }
+        self.up = (self.up + dt / if open { 0.4 } else { -0.4 }).clamp(0.0, 1.0);
+    }
+    /// 0 to 1, starting and stopping gently.
+    pub fn near(&self) -> f32 {
+        self.up * self.up * (3.0 - 2.0 * self.up)
+    }
+    /// From the model to the world.
+    pub fn place(&self) -> Mat4 {
+        Mat4::from_rotation_translation(Quat::from_rotation_y(self.yaw), self.at)
+    }
+    /// How far from the screen it fills the view, with a little of its frame.
+    pub fn reach(fov: f32, aspect: f32) -> f32 {
+        SCREEN.1.y.max(SCREEN.1.x / aspect) * 1.25 / (fov / 2.0).tan()
+    }
+    /// Eye and turn between where you stand and right in front of the screen.
+    pub fn view(&self, eye: Vec3, turn: Quat, fov: f32, aspect: f32) -> (Vec3, Quat) {
+        let to = self.place().transform_point3(SCREEN.0 + Vec3::Z * Self::reach(fov, aspect));
+        (eye.lerp(to, self.near()), turn.slerp(Quat::from_rotation_y(self.yaw), self.near()))
+    }
+}
 
 pub struct Page {
     /// Use of the building, or the name of one in particular. Empty fits anywhere.

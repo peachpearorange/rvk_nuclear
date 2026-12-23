@@ -391,9 +391,16 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
         let snow = smoothstep(620.0, 800.0, i.world.y + 260.0 * (0.5 - gully)) * (1.0 - 0.75 * steep);
         col = mix(col, vec3(0.6, 0.63, 0.67), max(snow, F.air.white * 0.8));
         return finish(light(i.world, n, n, col, 0.95, 0.0, 1.0, 1.0), i.world);
+    } else if i.mat == 20u {
+        // Its own derivatives: the pattern runs round and along, whatever way the limb points.
+        let b = bark(i.uv, fw.y);
+        n = tilt(n, next, bark(i.uv + dpdx(i.uv), fw.y).a - b.a, bark(i.uv + dpdy(i.uv), fw.y).a - b.a);
+        col *= b.rgb;
+        pit = clamp(0.55 + b.a * 45.0, 0.3, 1.0);
+        rough = 0.9;
     }
     let open = open_sky(i.world, flat_n);
-    if i.mat < 7u {
+    if i.mat < 7u || i.mat == 20u {
         // Rain darkens what it reaches; snow settles on what faces up.
         let out_of_doors = smoothstep(0.3, 0.6, open);
         col *= 1.0 - 0.35 * F.air.wet * out_of_doors;
@@ -415,12 +422,62 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
 
 /// Steps to the next pixel, in the world and on the model.
 struct Next { wx: vec3<f32>, wy: vec3<f32>, px: vec3<f32>, py: vec3<f32> }
-/// Tilt a normal by the slope of the creases.
-fn dent(n: vec3<f32>, p: vec3<f32>, d: Next) -> vec3<f32> {
+/// Tilt a normal by how much the surface rises to the next pixels, in metres.
+fn tilt(n: vec3<f32>, d: Next, hx: f32, hy: f32) -> vec3<f32> {
     let a = cross(d.wy, n);
     let det = dot(d.wx, a);
+    return normalize(abs(det) * n - sign(det) * (hx * a + hy * cross(n, d.wx)));
+}
+/// Tilt a normal by the slope of the creases.
+fn dent(n: vec3<f32>, p: vec3<f32>, d: Next) -> vec3<f32> {
     let h = crease(p);
-    return normalize(abs(det) * n - sign(det) * ((crease(p + d.px) - h) * a + (crease(p + d.py) - h) * cross(n, d.wx)));
+    return tilt(n, d, crease(p + d.px) - h, crease(p + d.py) - h);
+}
+/// Colour of bark, and how far it stands out in metres. `uv` is the turn round the limb and metres along it, plus 64
+/// for each kind of tree in `Bark`. `px` is the metres to a pixel.
+fn bark(uv: vec2<f32>, px: f32) -> vec4<f32> {
+    let kind = u32(uv.y / 64.0);
+    let y = uv.y - f32(kind) * 64.0;
+    let round = vec2(cos(uv.x * 6.28319), sin(uv.x * 6.28319));
+    let near = 1.0 - smoothstep(0.004, 0.02, px);
+    let foot = 1.0 - smoothstep(0.15, 1.1, y + 0.5 * cloud(vec3(round * 1.5, y * 2.0)));
+    let fine = (cloud(vec3(round * 22.0, y * 160.0)) - 0.5) * near;
+    // Furrows: long plates between dark cracks that wander and meet.
+    let wander = vec3(round * 4.2, y * 4.5) + 0.8 * vec3(cloud(vec3(round * 3.0, y * 5.0)), cloud(vec3(round * 3.0, y * 5.0 + 40.0)), 0.0);
+    let furrow = smoothstep(0.0, 0.28, abs(cloud(wander) - 0.5) + 0.35 * abs(cloud(wander * vec3(2.1, 2.1, 2.6) + 9.0) - 0.5) - 0.02);
+    // Lenticels: short dark lines across.
+    let line = smoothstep(0.68, 0.76, cloud(vec3(round * 2.6, y * 75.0)) * 0.75 + cloud(vec3(round * 5.0 + 7.0, y * 9.0)) * 0.3);
+    var c = vec3(1.0);
+    var h = 0.0;
+    if kind == 0u { // birch: white sheets, dark scars, and a black, broken foot
+        let scar = smoothstep(0.66, 0.74, cloud(vec3(round * 1.7 + 20.0, y * 6.5)) + 0.12 * (cloud(vec3(round * 9.0, y * 30.0)) - 0.5));
+        let peel = smoothstep(0.5, 0.56, cloud(vec3(round * 1.3 + 50.0, y * 13.0)));
+        c = mix(vec3(1.0), vec3(0.92, 0.77, 0.63), 0.75 * peel) * (0.82 + 0.3 * cloud(vec3(round * 2.0, y * 3.0)));
+        c = mix(c, vec3(0.2, 0.17, 0.15), max(line * 0.8, scar));
+        c = mix(c, mix(vec3(0.09, 0.08, 0.075), vec3(0.42, 0.38, 0.34), furrow), foot);
+        h = 0.0012 * peel - 0.0015 * line - 0.004 * scar + 0.011 * furrow * foot;
+    } else if kind == 1u { // willow
+        c = mix(vec3(0.28, 0.24, 0.2), vec3(1.15), furrow);
+        h = 0.012 * furrow;
+    } else if kind == 2u { // spruce: small round scales
+        let q = vec3(round * 5.0, y * 24.0);
+        let scale = smoothstep(0.02, 0.2, abs(cloud(q) - 0.5)) * 0.7 + 0.3 * smoothstep(0.02, 0.2, abs(cloud(q * 1.9 + 5.0) - 0.5));
+        c = mix(vec3(0.38, 0.3, 0.27), mix(vec3(1.25, 1.05, 0.95), vec3(0.95, 1.0, 1.0), cloud(q * 0.6 + 9.0)), scale);
+        h = 0.005 * scale;
+    } else if kind == 5u { // bare: grey wood that splits along the grain
+        let grown = cloud(vec3(round * 9.0, y * 1.3)) * 0.6 + cloud(vec3(round * 26.0, y * 4.0)) * 0.4 * near + 0.2 * (1.0 - near);
+        let split = smoothstep(0.0, 0.07, abs(cloud(vec3(round * 3.2 + 3.0, y * 0.9)) - 0.5) + 0.05 * grown);
+        c = vec3(1.0) * (0.5 + grown) * mix(0.25, 1.0, split);
+        h = 0.003 * grown + 0.006 * split;
+    } else { // poplar and rowan: smooth and grey, cracked at the foot
+        c = vec3(1.0) * (0.8 + 0.35 * cloud(vec3(round * 2.5, y * 4.0)));
+        c = mix(c, vec3(0.45, 0.4, 0.36), line * 0.85);
+        c = mix(c, mix(vec3(0.3, 0.27, 0.23), vec3(0.95), furrow), foot);
+        // Moss and yellow lichen on the weather side.
+        c = mix(c, vec3(1.1, 1.05, 0.5), 0.5 * smoothstep(0.62, 0.72, cloud(vec3(round * 3.0 + 80.0, y * 7.0))));
+        h = 0.0015 * line + 0.011 * furrow * foot;
+    }
+    return vec4(c * (1.0 + 0.7 * fine), h + 0.0012 * fine);
 }
 /// Creases in worn cloth: sharp valleys, mostly running across the body.
 fn crease(p: vec3<f32>) -> f32 {

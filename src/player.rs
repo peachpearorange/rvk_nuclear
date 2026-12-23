@@ -602,7 +602,7 @@ pub fn interact(g: &mut Game) {
         crate::stories::wake(&mut g.pop, &mut g.npcs, &bed, g.pl.pos, bed.pos.y);
         return;
     }
-    let Game { input: keys, pl, mode, target, boxes, chunks, solids, log, snd, cur, looting, busy, npcs, search, .. } = g;
+    let Game { input: keys, pl, mode, target, boxes, chunks, solids, log, snd, cur, looting, busy, npcs, search, desk, .. } = g;
     if *mode == Mode::Play && *search != target.loot {
         *search = None;
     }
@@ -655,6 +655,7 @@ pub fn interact(g: &mut Game) {
             }
             PropKind::Note(n) => *mode = Mode::Note(n),
             PropKind::Computer(n, disk) => {
+                (desk.at, desk.yaw) = (p.pos, p.yaw);
                 *mode = Mode::Computer(n, disk.map(|d| (d, p.id + 1)).filter(|d| !chunks.taken.contains(&d.1)));
                 snd.play(Sound::Beep, 0.3);
             }
@@ -840,7 +841,7 @@ pub fn fight(g: &mut Game) {
 
 /// Point the camera and draw what the player holds.
 pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, bool) -> usize, aspect: f32, bare: bool) {
-    let Game { pl, input, mode, lamp_on, t, pad, .. } = g;
+    let Game { pl, input, mode, lamp_on, t, pad, desk, .. } = g;
     s.eye = pl.eye();
     s.turn = pl.turn();
     let mut low = 0.0;
@@ -862,8 +863,9 @@ pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, b
     }
     let zoom = input.button[1] && *mode == Mode::Play && !pl.away;
     s.fov = if !zoom { 65f32 } else if pl.weapon == Item::Rifle { 22.0 } else { 42.0 }.to_radians();
-    // The gun makes way for the console.
-    low += pad.raised() + pl.low;
+    (s.eye, s.turn) = desk.view(s.eye, s.turn, s.fov, aspect);
+    // The gun makes way for the console, and for a screen you read.
+    low += pad.raised() + desk.near() + pl.low;
     let swing = if pl.weapon == Item::Crowbar { pl.cooldown / pl.pace(&pl.weapon.weapon().unwrap()) } else { 0.0 };
     let m = Mat4::from_rotation_translation(s.turn, s.eye) * Mat4::from_translation(Vec3::Y * (pl.bob() * 0.3 - low * 0.6)) * hold(pl.weapon, swing, pl.reload, pl.kick);
     if !bare && pl.low < 1.0 {

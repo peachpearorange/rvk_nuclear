@@ -219,13 +219,14 @@ impl Growth {
         if kind == Tree::Lupin {
             return lupin(foot + Vec3::Y * 0.2, h, &mut r, leaf, fine);
         }
-        let bark = match kind {
-            Tree::Birch => Vec3::new(0.36, 0.33, 0.29),
-            Tree::Willow => Vec3::new(0.16, 0.13, 0.1),
-            Tree::Spruce => Vec3::new(0.13, 0.09, 0.07),
-            Tree::Poplar => Vec3::new(0.25, 0.25, 0.21),
-            _ => Vec3::new(0.2, 0.17, 0.15),
+        let (bark, c) = match kind {
+            Tree::Birch => (Bark::Birch, Vec3::new(0.42, 0.385, 0.34)),
+            Tree::Willow => (Bark::Willow, Vec3::new(0.19, 0.165, 0.13)),
+            Tree::Spruce => (Bark::Spruce, Vec3::new(0.17, 0.12, 0.092)),
+            Tree::Poplar => (Bark::Poplar, Vec3::new(0.27, 0.27, 0.225)),
+            _ => (Bark::Rowan, Vec3::new(0.225, 0.2, 0.175)),
         };
+        let sides = if fine { 9 } else { 4 };
         let green = match kind {
             Tree::Birch if r.chance(0.16) => Vec3::new(0.21, 0.155, 0.035),
             Tree::Birch => Vec3::new(0.105, 0.125, 0.036),
@@ -246,14 +247,19 @@ impl Growth {
             let top = foot + up(out + lean * 0.8, h * 0.8);
             let knee = foot + up(out * 0.7 + lean * 0.2, h * 0.35);
             let w = 0.012 * h + 0.015;
-            if detail != Detail::Faint {
-                wood.bar(foot, knee, w, bark);
+            let at = |t: f32| foot.lerp(knee, t).lerp(knee.lerp(top, t), t);
+            if fine {
+                // It spreads at the root, and bends evenly.
+                let line: Vec<_> = [0.0f32, 0.06, 0.2, 0.4, 0.6, 0.8, 1.0].map(|t| (at(t), w * (1.1 - 0.8 * t + 0.5 * (1.0 - t).powi(20)))).into();
+                wood.limb(&line, sides, bark, 0.0, c);
+            } else if detail != Detail::Faint {
+                wood.limb(&[(foot, w * 1.1), (knee, w * 0.8)], sides, bark, 0.0, c);
             }
             if fine {
-                wood.bar(knee, top, w * 0.6, bark * 0.8);
                 for _ in 0..if kind == Tree::Spruce { 0 } else { 4 } {
-                    let a = knee.lerp(top, r.range(0.0, 0.7));
-                    wood.bar(a, a + up(Vec2::from_angle(r.range(0.0, 6.28)) * h * 0.2, h * r.range(0.08, 0.2)), w * 0.35, bark * 0.7);
+                    let t = 0.4 + 0.6 * r.range(0.0, 0.7);
+                    let (a, out) = (at(t), up(Vec2::from_angle(r.range(0.0, 6.28)) * h * 0.2, h * r.range(0.08, 0.2)));
+                    wood.limb(&[(a, w * 0.45), (a + out * 0.5 - Vec3::Y * 0.02 * h, w * 0.32), (a + out, w * 0.12)], 6, bark, 5.0, c * 0.85);
                 }
             }
         }

@@ -129,8 +129,9 @@ pub fn make() -> (City, Blast, Cover) {
     let harpa = city.named("Harpa");
     blast.damage[harpa].amount = 1.6;
     // Cast to last, and nobody would know the place without it.
-    let main = city.named("Aðalbygging");
-    blast.damage[main].amount = blast.damage[main].amount.min(0.4);
+    for i in crate::parts::names().chain(["Aðalbygging"]).map(|n| city.named(n)).collect::<Vec<_>>() {
+        blast.damage[i].amount = blast.damage[i].amount.min(0.4);
+    }
     town::dig(&mut city);
     cover.strew(&city, &blast);
     city.index_buildings();
@@ -384,7 +385,7 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     }
 
     // Landmarks are few and must show on the skyline, so they are always at full detail.
-    for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b), &|b: &mut Built| glass_hill(city, b), &|b: &mut Built| parliament(city, b), &|b: &mut Built| cathedral(city, b), &|b: &mut Built| crate::campus::build(city, b), &|b: &mut Built| crate::timemachine::build(city, sites.machine, b), &|b: &mut Built| crate::intro::build(city, church, b), &|b: &mut Built| crate::stories::build(city, sites, b)] {
+    for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b), &|b: &mut Built| glass_hill(city, b), &|b: &mut Built| crate::parts::build(city, b), &|b: &mut Built| crate::campus::build(city, b), &|b: &mut Built| crate::timemachine::build(city, sites.machine, b), &|b: &mut Built| crate::intro::build(city, church, b), &|b: &mut Built| crate::stories::build(city, sites, b)] {
         let mut b = Built::default();
         build(&mut b);
         gfx.add_static([&b.geo[0], &b.geo[1], &b.small[0], &b.small[1]], false, true);

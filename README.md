@@ -97,8 +97,9 @@ and the map is wrong near Tjörnin.
    Some 290 of them have colours, windows, dormers and shop fronts noted by eye from Street View (`tools/looks.txt`, put into
    the city by `tools/looks.py`); the rest get likely ones. Shop signs say what OpenStreetMap has in each building (`tools/signs.py`).
    Statues, busts, memorial stones, benches, hedges and flagpoles stand where OpenStreetMap has them (`src/statues.rs`). The best known
-   are modelled one by one; the others get a stand-in of the right sort. A building with parts of its own, like the round hall
-   of Alþingishúsið or the tower of Dómkirkjan, has them in `src/landmarks.rs`.
+   are modelled one by one; the others get a stand-in of the right sort. What a building has besides
+   walls and a roof, like the round hall of Alþingishúsið or the spire of Fríkirkjan, is written down in `assets/city/parts.txt`,
+   after photos from the same spot that `tools/photos.py` finds on Mapillary.
 
 4. `src/details.rs` decides who has lived where since, and leaves about 9,000 small scenes behind: camps, toll barricades,
    gardens, graves, shrines, wrecks, settlements, raider forts. Some settlements and all forts are streets
@@ -134,6 +135,7 @@ Every push builds the web version and puts it on GitHub Pages (`.github/workflow
 ## Credits
 
 - Map data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). `assets/city/` is derived from it and stays under ODbL. The suburbs come from it by way of [Overture Maps](https://overturemaps.org), with some footprints from Microsoft's ML Buildings (ODbL).
+- Buildings and statues were modelled by looking at street photos on Mapillary (CC BY-SA 4.0). No photos are in the game.
 - Elevation: ArcticDEM v4.1, Polar Geospatial Center, CC BY 4.0. It is a surface model: `bake_city.py` takes out houses and trees to get the ground. The lawn, wall and paths by the university (`src/campus.rs`) follow OpenStreetMap.
 - Land around the city: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen), here derived from ArcticDEM and other public sources.
 - Textures: [Poly Haven](https://polyhaven.com), CC0.

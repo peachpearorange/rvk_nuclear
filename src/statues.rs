@@ -4,10 +4,11 @@ use crate::buildings::*;
 use crate::city::*;
 use crate::geo::*;
 use crate::gfx::Rigged;
+use crate::parts::taper;
 use crate::prelude::*;
 use crate::sculpt::Clay;
 
-const BRONZE: Vec3 = Vec3::new(0.05, 0.07, 0.055);
+const BRONZE: Vec3 = Vec3::new(0.07, 0.125, 0.105);
 const STONE: Vec3 = Vec3::new(0.27, 0.26, 0.245);
 
 /// Forwards, for something that looks `turn` degrees east of north.
@@ -72,39 +73,52 @@ pub fn build(t: &Thing, city: &City, out: &mut Built) {
     };
     match (t.kind, t.name.as_deref().unwrap_or("")) {
         (Sort::Statue, "Jón Sigurðsson") => {
-            // Coat open, one hand at the lapel, on a tall tapering pillar with a relief.
-            let top = plinth(out, STONE, &[(1.7, 0.25), (1.35, 0.25), (0.95, 0.5), (0.72, 2.2), (0.85, 0.16)]);
-            let m = up(p + dir * 0.74, y + 1.9);
-            out.g(Mat::Steel).block(m, Vec3::new(0.04, 0.45, 0.5), Quat::from_rotation_y(yaw), BRONZE);
-            cast(&figure([[0.08, 0.85, -0.3], [0.2, 1.25, 0.08]]), 0.05, Mat::Steel, top, dir, 1.55, BRONZE, out);
+            // Coat open, both hands at the lapels, on a pillar that narrows all the way up, with a relief.
+            let q = Quat::from_rotation_y(yaw);
+            plinth(out, STONE, &[(2.0, 0.2)]);
+            taper(out, Mat::Concrete, up(p, y + 0.2), q, Vec2::splat(1.45), Vec2::splat(0.68), 4.6, STONE);
+            for s in [-1.0, 1.0] {
+                taper(out, Mat::Concrete, up(p + dir.perp() * s * 1.25, y + 0.2), q, Vec2::new(1.3, 0.45), Vec2::new(0.8, 0.12), 2.6, STONE);
+            }
+            out.solid(Mat::Concrete, up(p, y + 4.9), Vec3::new(0.76, 0.12, 0.76), yaw, STONE);
+            out.shapes.push(Shape::Box { at: p, half: Vec2::splat(1.2), rot: yaw_rot(yaw), y0: y, y1: y + 4.8 });
+            out.g(Mat::Steel).block(up(p + dir * 1.18, y + 2.0), Vec3::new(0.06, 0.5, 0.6), q, BRONZE);
+            cast(&figure([[0.2, 1.22, -0.12], [0.2, 1.22, 0.12]]), 0.05, Mat::Steel, up(p, y + 5.0), dir, 1.5, BRONZE, out);
         }
         (Sort::Statue, "Ingólfur Arnarson") => {
-            // Helmet, spear and round shield, beside the dragon of his high seat.
-            let top = plinth(out, STONE, &[(2.0, 0.5), (1.5, 0.9), (1.1, 1.9)]);
-            let mut c = figure([[0.25, 1.35, -0.42], [0.1, 0.95, 0.42]]);
-            c.cap([0.25, 0.02, -0.44], [0.25, 2.5, -0.44], 0.025, 0.025);
-            c.cap([0.25, 2.5, -0.44], [0.25, 2.8, -0.44], 0.05, 0.01);
+            // A big square block split down the middle, long benches at its sides, and on it a man with
+            // his cloak behind him, one hand high on a spear and a dragon's head at the other.
+            let q = Quat::from_rotation_y(yaw);
+            let top = plinth(out, STONE, &[(3.2, 0.4), (2.2, 2.4)]);
+            out.g(Mat::Concrete).block(up(p + dir * 2.2, y + 1.7), Vec3::new(0.02, 1.1, 0.06), q, STONE * 0.4);
+            for s in [-1.0, 1.0] {
+                out.solid(Mat::Concrete, up(p + dir.perp() * s * 5.2, y + 0.2), Vec3::new(0.3, 0.4, 2.8), yaw, STONE);
+                out.g(Mat::Planks).block(up(p + dir.perp() * s * 5.2, y + 0.64), Vec3::new(0.36, 0.05, 2.9), q, Vec3::new(0.25, 0.1, 0.06));
+            }
+            let top = plinth(out, STONE, &[(0.0, top.y - y), (0.9, 0.35)]);
+            let mut c = figure([[0.2, 1.75, -0.4], [0.2, 1.0, 0.42]]);
+            c.cap([0.2, 0.02, -0.42], [0.2, 2.3, -0.42], 0.025, 0.025);
+            c.cap([0.2, 2.3, -0.42], [0.2, 2.6, -0.42], 0.05, 0.01);
             c.cap([0.02, 1.76, 0.0], [0.02, 1.88, 0.0], 0.11, 0.02);
-            c.ball([0.12, 0.62, 0.46], [0.06, 0.42, 0.4]);
-            cast(&c, 0.05, Mat::Steel, top, dir, 1.6, BRONZE, out);
+            c.cap([-0.16, 1.4, -0.1], [-0.22, 0.1, -0.15], 0.17, 0.27);
+            c.cap([-0.1, 0.05, 0.5], [0.05, 0.85, 0.5], 0.14, 0.12);
+            c.cap([0.05, 0.85, 0.5], [0.42, 1.05, 0.5], 0.12, 0.06);
+            cast(&c, 0.05, Mat::Steel, top, dir, 1.9, BRONZE, out);
         }
         (Sort::Statue, "Leifur Eiríksson") => {
-            // On a stone shaped like the bow of a ship.
-            let red = Vec3::new(0.3, 0.2, 0.17);
-            plinth(out, red, &[(2.6, 0.3), (2.0, 0.3)]);
-            let mut c = Clay::new(red);
-            c.k = 0.02;
-            c.cap([-0.9, 0.0, 0.0], [-0.5, 4.2, 0.0], 0.95, 0.75);
-            c.cap([-0.4, 0.0, 0.0], [0.1, 4.2, 0.0], 0.85, 0.6);
-            c.cap([0.7, 0.0, 0.0], [0.95, 4.2, 0.0], 0.35, 0.2);
-            c.ball([0.0, 5.2, 0.0], [3.0, 0.95, 3.0]).cut();
-            cast(&c, 0.12, Mat::Concrete, up(p, y + 0.5), dir, 1.0, red, out);
-            out.shapes.push(Shape::Box { at: p, half: Vec2::new(1.3, 0.8), rot: yaw_rot(yaw), y0: y, y1: y + 4.6 });
-            let mut c = figure([[0.22, 1.1, -0.34], [0.12, 1.2, 0.2]]);
-            c.cap([0.22, 0.05, -0.36], [0.22, 1.5, -0.36], 0.025, 0.025);
-            c.slab([0.33, 1.4, -0.36], [0.11, 0.13, 0.015], 0.01, Quat::IDENTITY);
-            c.cap([-0.16, 1.35, 0.0], [-0.24, 0.3, 0.0], 0.16, 0.24);
-            cast(&c, 0.05, Mat::Steel, up(p - dir * 0.1, y + 4.72), dir, 1.7, BRONZE, out);
+            // On a pale stone shaped like the bow of a ship, sweeping out at the foot.
+            let (pale, q) = (Vec3::new(0.42, 0.34, 0.28), Quat::from_rotation_y(yaw));
+            plinth(out, pale, &[(2.9, 0.25)]);
+            let reach = |k: i32| 0.75 + 2.1 * (1.0 - k as f32 / 8.0).powi(3);
+            for k in 0..8 {
+                taper(out, Mat::Concrete, up(p, y + 0.25 + k as f32 * 0.6), q, Vec2::new(reach(k), 0.95 - k as f32 * 0.02), Vec2::new(reach(k + 1), 0.93 - k as f32 * 0.02), 0.6, pale);
+            }
+            out.shapes.push(Shape::Box { at: p, half: Vec2::new(1.5, 0.95), rot: yaw_rot(yaw), y0: y, y1: y + 5.0 });
+            let mut c = figure([[0.24, 1.1, -0.34], [0.14, 1.15, 0.2]]);
+            c.cap([0.24, 0.05, -0.36], [0.24, 1.5, -0.36], 0.025, 0.025);
+            c.slab([0.35, 1.4, -0.36], [0.11, 0.13, 0.015], 0.01, Quat::IDENTITY);
+            c.cap([-0.16, 1.35, 0.0], [-0.24, 0.3, 0.0], 0.16, 0.26);
+            cast(&c, 0.05, Mat::Steel, up(p, y + 5.05), dir, 1.75, BRONZE, out);
         }
         (_, "Minnisvarði um óþekkta embættismanninn") => {
             // The unknown official: briefcase in hand, and from the waist up a rock.

@@ -33,8 +33,9 @@ for line in (here / "looks.txt").read_text().splitlines():
         elif k == "lv": b["levels"] = int(v)
         elif k == "dorm": look["dorm"] = int(v)
         elif k in ("trim", "base"): look[k] = v
-        elif w in ("shop", "bal", "hip", "cornice"): look[w] = True
-        elif w in ("cross", "wide", "ribbon", "slim", "glass", "arch"): look["win"] = w.capitalize()
+        elif k in ("low", "top"): look[k] = v.capitalize()
+        elif w in ("shop", "bal", "hip", "cornice", "stone"): look[w] = True
+        elif w in ("cross", "wide", "ribbon", "slim", "glass", "arch", "blank"): look["win"] = w.capitalize()
         else: raise SystemExit(f"{line}: {w}?")
 path.write_text(json.dumps(city, ensure_ascii=False, separators=(",", ":")))
 print(sum("look" in b for b in city["buildings"]), "buildings")

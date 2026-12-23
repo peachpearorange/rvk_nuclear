@@ -9,7 +9,7 @@ use crate::prelude::*;
 /// The roofs of the church.
 const DARK: Vec3 = Vec3::new(0.085, 0.085, 0.09);
 /// A flat piece that faces away from `inner`.
-fn skin(g: &mut Geo, p: &[Vec3], inner: Vec3, c: Vec3) {
+pub fn skin(g: &mut Geo, p: &[Vec3], inner: Vec3, c: Vec3) {
     let mut p = p.to_vec();
     if (p[1] - p[0]).cross(p[2] - p[0]).dot(p[0] - inner) < 0.0 {
         p.reverse();
@@ -290,84 +290,6 @@ pub fn kiosk(city: &City, out: &mut Built) {
 pub fn kiosk_at(city: &City) -> Vec2 {
     let p = city.place("Lækjartorg");
     (0..400).map(|i| p + Vec2::from_angle(i as f32 * 2.4) * (i as f32).sqrt() * 1.5).find(|q| (0..9).all(|k| city.building_at(*q + Vec2::from_angle(k as f32 * 0.785) * 5.5 * (k < 8) as i32 as f32).is_none())).unwrap_or(p)
-}
-
-/// What Alþingishúsið has besides four walls: the round hall of glass at the back, the balcony over the door
-/// and the king's crown over the eaves.
-pub fn parliament(city: &City, out: &mut Built) {
-    let b = &city.buildings[city.named("Alþingishúsið")];
-    let (a, c) = (v(&[-356.77, 367.01]), v(&[-384.22, 376.07]));
-    let (mid, u) = (a.lerp(c, 0.5), (c - a).normalize());
-    let n = -u.perp() * (b.centre - mid).dot(-u.perp()).signum() * -1.0;
-    let (yaw, y, eaves, stone) = (-u.to_angle(), b.base + 0.12, b.base + 0.12 + b.levels as f32 * STOREY, Vec3::new(0.12, 0.115, 0.105));
-    let at = |out: &mut Built, x: f32, far: f32, h: f32, half: Vec3| out.solid(Mat::Concrete, up(mid + u * x + n * far, h), half, yaw, stone);
-    at(out, 0.0, 0.6, y + STOREY + 0.02, Vec3::new(1.7, 0.1, 0.6));
-    for x in [-1.3, 1.3] {
-        at(out, x, 0.3, y + STOREY - 0.35, Vec3::new(0.14, 0.27, 0.3));
-    }
-    for i in 0..9 {
-        at(out, -1.6 + i as f32 * 0.4, 1.12, y + STOREY + 0.5, Vec3::new(0.06, 0.4, 0.06));
-    }
-    at(out, 0.0, 1.12, y + STOREY + 0.95, Vec3::new(1.7, 0.06, 0.09));
-    // The gable with the crown.
-    at(out, 0.0, -0.1, eaves + 0.6, Vec3::new(1.5, 0.6, 0.25));
-    at(out, 0.0, -0.1, eaves + 1.35, Vec3::new(1.0, 0.15, 0.3));
-    let top = up(mid - n * 0.1, eaves + 1.5);
-    let ring = |i: i32, r: f32, h: f32| top + up(Vec2::from_angle(i as f32 * 0.7854) * r, h);
-    for i in 0..8 {
-        out.g(Mat::Concrete).bar(ring(i, 0.42, 0.1), ring(i + 1, 0.42, 0.1), 0.1, stone * 1.3);
-        out.g(Mat::Concrete).bar(ring(i, 0.42, 0.1), ring(i, 0.5, 0.5), 0.05, stone * 1.3);
-        out.g(Mat::Concrete).bar(ring(i, 0.5, 0.5), top + Vec3::Y * 0.85, 0.05, stone * 1.3);
-    }
-    out.g(Mat::Concrete).block(top + Vec3::Y * 1.0, Vec3::new(0.05, 0.16, 0.05), Quat::IDENTITY, stone * 1.3);
-    // The hall.
-    let (o, r, high) = (v(&[-377.4, 351.4]), 3.9, 5.6);
-    let at = |i: i32, r: f32, h: f32| up(o + Vec2::from_angle(i as f32 * std::f32::consts::TAU / 16.0) * r, y + h);
-    let (white, copper) = (Vec3::new(0.55, 0.54, 0.5), Vec3::new(0.2, 0.36, 0.3));
-    for i in 0..16 {
-        let (p, q) = (at(i, r, 0.0), at(i + 1, r, 0.0));
-        for (m, h0, h1, c) in [(Mat::Plaster, -1.2, 0.8, white), (Mat::Gloss, 0.8, 4.6, Vec3::splat(0.02)), (Mat::Plaster, 4.6, high, white)] {
-            let (h0, h1) = (Vec3::Y * h0, Vec3::Y * h1);
-            out.g(m).face(q + h0, p + h0, p + h1, q + h1, c);
-        }
-        out.g(Mat::Plaster).bar(p + Vec3::Y * 0.8, p + Vec3::Y * 4.6, 0.12, white);
-        out.g(Mat::Plaster).bar(at(i, r + 0.15, high), at(i + 1, r + 0.15, high), 0.14, white);
-        out.shapes.push(Shape::Wall { a: p.xz(), b: q.xz(), y0: y - 1.2, y1: y + high });
-        for k in 0..5 {
-            let ring = |k: i32| { let t = k as f32 * std::f32::consts::FRAC_PI_2 / 5.0; (r * t.cos(), high + 1.9 * t.sin()) };
-            let ((r0, h0), (r1, h1)) = (ring(k), ring(k + 1));
-            out.g(Mat::Iron).face(at(i + 1, r0, h0), at(i, r0, h0), at(i, r1.max(0.02), h1), at(i + 1, r1.max(0.02), h1), copper);
-        }
-    }
-}
-/// The tower of Dómkirkjan, astride the ridge over the front door: a white box with clocks under a green roof.
-pub fn cathedral(city: &City, out: &mut Built) {
-    let b = &city.buildings[city.named("Dómkirkjan")];
-    let (o, u) = (v(&[-340.6, 355.6]), (v(&[-342.7, 357.6]) - v(&[-338.0, 356.5])).normalize());
-    let (w, yaw) = (u.perp(), -u.to_angle());
-    let (lo, hi, half) = (b.base + b.levels as f32 * STOREY, b.base + b.levels as f32 * STOREY + 6.4, Vec2::new(2.3, 2.3));
-    let (cream, white, copper) = (Vec3::new(0.62, 0.55, 0.36), Vec3::splat(0.65), Vec3::new(0.2, 0.36, 0.3));
-    out.solid(Mat::Plaster, up(o, (lo + hi) / 2.0), Vec3::new(half.x, (hi - lo) / 2.0, half.y), yaw, cream);
-    let q = Quat::from_rotation_y(yaw);
-    out.g(Mat::Concrete).block(up(o, hi), Vec3::new(half.x + 0.3, 0.15, half.y + 0.3), q, white);
-    out.g(Mat::Concrete).block(up(o, lo + 3.6), Vec3::new(half.x + 0.12, 0.1, half.y + 0.12), q, white);
-    for (d, side) in [(u, w), (-u, -w), (w, -u), (-w, u)] {
-        let c = o + d * (half.x + 0.03);
-        // A clock above, a louvred opening below it.
-        let face: Vec<Vec3> = (0..16).map(|i| { let a = i as f32 * std::f32::consts::TAU / 16.0; up(c + side * a.cos() * 0.8, hi - 1.4 + a.sin() * 0.8) }).collect();
-        skin(out.g(Mat::Paint), &face, up(o, hi - 1.4), Vec3::splat(0.03));
-        for (a, l) in [(1.1f32, 0.7), (2.9, 0.48)] {
-            let m = c + d * 0.03;
-            out.g(Mat::Paint).bar(up(m, hi - 1.4), up(m + side * a.cos() * l, hi - 1.4 + a.sin() * l), 0.03, Vec3::new(0.5, 0.4, 0.12));
-        }
-        let hole = [(-0.5, 0.9), (0.5, 0.9), (0.5, 3.0), (-0.5, 3.0)].map(|(x, h)| up(c + side * x, lo + h));
-        skin(out.g(Mat::Gloss), &hole, up(o, lo + 2.0), Vec3::splat(0.02));
-        // The roof is a pyramid with its foot well out over the walls.
-        let foot = [-1.0, 1.0].map(|s| up(o + d * (half.x + 0.35) + side * s * (half.x + 0.35), hi + 0.15));
-        skin(out.g(Mat::Iron), &[foot[0], foot[1], up(o, hi + 2.6)], up(o, hi), copper);
-    }
-    out.g(Mat::Rust).bar(up(o, hi + 2.5), up(o, hi + 4.0), 0.05, Vec3::splat(0.3));
-    out.g(Mat::Rust).bar(up(o - w * 0.35, hi + 3.5), up(o + w * 0.35, hi + 3.5), 0.05, Vec3::splat(0.3));
 }
 
 /// Harpa: a hill of glass, with what is left of the steel honeycomb that held it sticking out.

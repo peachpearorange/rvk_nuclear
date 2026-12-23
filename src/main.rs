@@ -4,6 +4,7 @@ mod blast;
 mod body;
 mod buildings;
 mod statues;
+mod parts;
 mod campus;
 mod doors;
 mod cellars;

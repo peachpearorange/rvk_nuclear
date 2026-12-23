@@ -17,6 +17,8 @@ pub enum Win {
     Glass,
     /// Tall, with a round top.
     Arch,
+    /// A bare wall.
+    Blank,
 }
 /// What was noted about a real building in tools/looks.txt. Colours are "#rrggbb".
 #[derive(Deserialize, Default)]
@@ -37,6 +39,11 @@ pub struct Look {
     pub hip: bool,
     /// Mouldings under the eaves and between the storeys.
     pub cornice: bool,
+    /// Dressed stone in courses.
+    pub stone: bool,
+    /// Other windows on the ground floor, and at the top.
+    pub low: Option<Win>,
+    pub top: Option<Win>,
 }
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]

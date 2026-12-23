@@ -2,7 +2,8 @@
 # index in city.json (which changes if bake_city.py is run on newer map data), then any of:
 #   #rrggbb wall   iron|plaster|timber skin   cross|wide|ribbon|slim|glass windows
 #   trim=#.. window frames   roof=#.. (pitched) or flat   base=#.. ground floor
-#   arch round-topped windows   hip roof sloping at the ends too   cornice mouldings
+#   arch round-topped windows   hip roof sloping at the ends too   cornice mouldings   stone courses of dressed stone
+#   blank no windows   low= top= other windows on the ground floor and at the top
 #   lv=N storeys   dorm=N dormers a side   shop big panes at street level   bal balconies
 # --- Bankastræti, Laugavegur
 3109 #eceae4 plaster slim flat lv=3 shop
@@ -125,14 +126,12 @@
 3098 #cfd8d6 plaster wide trim=#3f9a4a lv=4 flat bal shop
 2880 #d14a35 timber cross lv=2 dorm=3 shop base=#8fc4d0 roof=#44464a
 2879 #8d8f92 timber cross lv=2 dorm=2 shop roof=#44464a
-977 #e9e9e6 timber cross lv=2 dorm=3 roof=#3a3f46
+977 #e9e9e6 timber cross lv=2 dorm=0 roof=#3a3f46
 1735 #cfc2aa plaster cross lv=3 dorm=1 base=#8a8078
 1016 #e3ddc8 iron cross trim=#a8302c lv=1 dorm=3 roof=#3e4956
 1019 #d8cfb8 iron cross trim=#a8302c lv=1
 1017 #dedcd6 plaster cross lv=2
 # --- Hverfisgata, Lindargata
-3088 #eff0f0 plaster slim lv=3 roof=#8a8f92
-3090 #55565a plaster slim lv=5 flat
 3167 #d8cba6 plaster cross lv=2
 3199 #77736e plaster cross lv=3
 3217 #a9aeac iron cross trim=#c8502c lv=1 roof=#a9adae
@@ -238,7 +237,6 @@
 1871 #eff0f2 plaster cross lv=3 dorm=1 roof=#b03a3a
 1878 #e6e2da iron cross trim=#7a2a2a lv=2 dorm=1 roof=#8a4a40
 # --- Skólavörðuholt, Þingholt
-1014 #a9a198 plaster cross lv=3 flat
 1094 #8f8d86 plaster ribbon lv=1 roof=#5a6650
 682 #77756f plaster wide lv=3
 2355 #6a645e plaster wide lv=3 roof=#6a6d72
@@ -279,12 +277,8 @@
 2640 #eceae4 timber cross lv=2 roof=#c23a2a
 3101 #a89e8c plaster wide lv=5 flat shop
 3085 #2c2e34 plaster ribbon lv=4 flat shop
-2988 #4b4945 plaster arch lv=3 roof=#3c4246 hip cornice trim=#e8e4da
-2631 #dccf9f plaster slim lv=2 roof=#6a7a72
-2877 #dedbd0 plaster cross lv=5 flat shop
-3084 #eeeeea plaster cross lv=2 roof=#3a3d42
+3084 #eeeeea plaster cross lv=2 roof=#6f6e69
 407 #d8d4c8 plaster wide lv=4 flat
-13 #dcd8cc plaster slim lv=3 roof=#5a6a64
 2168 #dcdcd8 plaster cross lv=5 flat
 2485 #d3d5cf plaster ribbon lv=4 flat
 550 #dcd6c4 plaster ribbon lv=2 flat
@@ -303,3 +297,15 @@
 # --- Höfðatorg
 15 #2f5358 plaster glass flat lv=7 shop
 5270 #2f5358 plaster glass flat lv=19
+# From Mapillary photos:
+2988 #4c4d50 plaster arch top=cross lv=3 roof=#7b7e80 hip cornice stone trim=#e8e4da
+2631 #e2e0d6 plaster arch lv=2 roof=#9dbdb8 cornice trim=#55585a
+2877 #eceae4 plaster cross low=arch lv=5 flat cornice base=#d9cfb8
+3090 #45464a plaster blank lv=5 flat
+3088 #ecebe2 plaster arch low=slim top=cross lv=3 roof=#5f6468 hip cornice
+1864 #f0f0ec iron arch low=slim lv=2 roof=#4d7a3e
+1853 #ebe6d2 timber arch lv=2 roof=#6c6a66 trim=#2b2b2b
+13 #a8987f plaster cross lv=3 flat
+3296 #c9c7c0 plaster slim lv=4 flat
+1014 #a09887 plaster slim lv=3 flat
+2647 #8b8d8b plaster arch lv=4 flat trim=#8b8d8b

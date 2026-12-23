@@ -490,7 +490,7 @@ impl<'a> Plan<'a> {
         let blank = [Vec2::splat(0.03); 4];
         // The shader draws a different window every 32 storeys.
         let style = |kind: f32, n: f32, s: f32| [Vec2::new(0.0, s + kind * 32.0), Vec2::new(n, s + kind * 32.0), Vec2::new(n, kind * 32.0), Vec2::new(0.0, kind * 32.0)];
-        let win = if self.win == Win::Arch { Win::Slim } else { self.win } as u32 as f32;
+        let win = match self.win { Win::Arch => Win::Slim, w => w } as u32 as f32;
         for (ei, e) in self.edges.iter().enumerate() {
             let mut i = 0;
             while i < e.n {
@@ -501,7 +501,7 @@ impl<'a> Plan<'a> {
                 let (a, b, top) = (e.at(i), e.at(k), e.tops[i]);
                 let crest = self.crest(ei, i);
                 let s = (crest.iter().fold(f32::MAX, |t, c| c.1.min(t)) / STOREY).floor();
-                let wide = e.a.distance(e.b) / e.n as f32 > 1.7;
+                let wide = e.a.distance(e.b) / e.n as f32 > 1.7 && self.win != Win::Blank;
                 let n = (k - i) as f32;
                 let (low, high) = if wide { (style(if self.shop { 5.0 } else { win }, n, 1.0), style(win, n, s - 1.0)) } else { (blank, blank) };
                 let face = |g: &mut Geo, lo: f32, hi: f32, uv, c: Vec3| {
@@ -596,6 +596,11 @@ impl<'a> Plan<'a> {
             }
         }
         all
+    }
+    /// The windows of a storey.
+    fn win_at(&self, s: i32) -> Win {
+        let l = &self.b.look;
+        l.low.filter(|_| s == 0).or(l.top.filter(|_| s == self.b.levels as i32 - 1)).unwrap_or(self.win)
     }
     /// What shows of the foundation.
     fn foot(&self) -> Vec3 {
@@ -892,6 +897,7 @@ impl<'a> Plan<'a> {
                 let mut s = 0;
                 while s < levels && (s as f32) * STOREY < most - 0.05 {
                     let y = s as f32 * STOREY;
+                    let win = self.win_at(s);
                     // Broken off in this storey, or whole?
                     let torn = least < y + STOREY - 0.01;
                     let h = (least - y).clamp(0.0, STOREY);
@@ -903,18 +909,19 @@ impl<'a> Plan<'a> {
                     let front = self.shop && s == 0 && open(2.5);
                     let (ww, sill, head) = if door && s == 0 {
                         (1.2, 0.0, 2.15)
-                    } else if self.win == Win::Glass {
+                    } else if win == Win::Glass {
                         (w - 0.25, 0.1, 2.9)
                     } else if front && w > 1.4 {
                         (w - 0.4, 0.4, 2.55)
-                    } else if w < 1.7 || k < 0.14 && self.win != Win::Ribbon {
+                    } else if win == Win::Blank || w < 1.7 || k < 0.14 && win != Win::Ribbon {
                         (0.0, 0.0, 0.0)
                     } else {
-                        match self.win {
+                        match win {
                             Win::Wide => ((w - 0.7).min(1.9), 0.95, 2.35),
                             Win::Ribbon => (w - 0.16, 0.95, 2.35),
                             Win::Slim => (0.8, 0.55, 2.6),
                             Win::Arch => (1.15, 0.7, 2.6),
+                            Win::Blank => (0.0, 0.0, 0.0),
                             _ => (1.25, 0.95, 2.3),
                         }
                     };
@@ -975,7 +982,7 @@ impl<'a> Plan<'a> {
                                 crate::streets::shop_front(out, &mut q, o, u, n, w, None);
                             }
                         }
-                        if self.win == Win::Arch && !(door && s == 0) && !front {
+                        if win == Win::Arch && !(door && s == 0) && !front {
                             // Fill the corners above a half circle, with a moulding round it.
                             let (c, r, u) = (p.lerp(q, 0.5), ww / 2.0, (q - p) / ww);
                             let at = |i: i32, r: f32, o: f32| { let a = i as f32 * std::f32::consts::PI / 10.0; up(c + u * a.cos() * r + e.out * o, y0 + y + head - ww / 2.0 + a.sin() * r) };
@@ -999,7 +1006,7 @@ impl<'a> Plan<'a> {
                         if !door && !gone {
                             // What is left of the window: bars, and on wooden houses a casing round them.
                             let turn = Quat::from_rotation_y(-(b - a).y.atan2((b - a).x));
-                            let dark = self.win == Win::Glass || front && self.win != Win::Cross;
+                            let dark = win == Win::Glass || front && win != Win::Cross;
                             let col = if dark && self.b.look.trim.is_none() { Vec3::splat(0.04) } else { self.trim * (0.4 + 0.6 * soot) };
                             let (c, wide, tall) = (p.lerp(q, 0.5) + e.out * 0.03, p.distance(q) / 2.0, (t - l) / 2.0);
                             let u = (q - p).normalize_or_zero();
@@ -1027,13 +1034,14 @@ impl<'a> Plan<'a> {
                                 slat(0.0, -tall - 0.04, wide + 0.14, 0.045, -0.02, 0.07);
                             }
                             // The bars, unless they are gone: (across, up, half width, half height).
-                            let bars: &[[f32; 4]] = match self.win {
+                            let bars: &[[f32; 4]] = match win {
                                 _ if front => &[[0.0, 0.62, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
                                 Win::Cross => &[[0.0, 0.35, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
                                 Win::Wide => &[[-0.4, 0.0, 0.0, 1.0], [-0.7, 0.4, 0.3, 0.0]],
                                 Win::Ribbon => &[[0.0, 0.0, 0.0, 1.0], [0.5, 0.45, 0.5, 0.0]],
                                 Win::Slim => &[[0.0, 0.4, 1.0, 0.0], [0.0, -0.3, 1.0, 0.0]],
                                 Win::Arch => &[[0.0, 0.3, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
+                                Win::Blank => &[],
                                 Win::Glass => &[[0.0, 0.0, 0.0, 1.0], [0.0, -0.35, 1.0, 0.0], [0.0, 0.35, 1.0, 0.0]],
                             };
                             for [x, y, hx, hy] in bars.iter().filter(|_| k < 0.8) {
@@ -1717,6 +1725,24 @@ impl<'a> Plan<'a> {
         }
         let (l, h) = (self.y0 + lo, self.y0 + hi);
         out.g(m).face(up(a, l), up(b, l), up(b, h), up(a, h), co);
+        if self.b.look.stone && lo >= 0.0 && a.distance(b) > 0.05 {
+            // Mortar between the courses, and between every other stone of each.
+            let (o, u, len) = ((b - a).perp().normalize() * -0.008, (b - a).normalize(), a.distance(b));
+            let (from, g) = (a.dot(u), out.small(Mat::Paint));
+            for k in (lo / 0.42).floor() as i32..(hi / 0.42).ceil() as i32 {
+                let (y0, y1) = (k as f32 * 0.42, (k + 1) as f32 * 0.42);
+                if y0 > lo && y0 + 0.02 < hi {
+                    let [p, q] = [a + o, b + o];
+                    g.face(up(p, self.y0 + y0), up(q, self.y0 + y0), up(q, self.y0 + y0 + 0.02), up(p, self.y0 + y0 + 0.02), co * 2.2);
+                }
+                let shift = (k & 1) as f32 * 0.45;
+                for i in ((from - shift) / 0.9).ceil() as i32..=((from + len - shift - 0.02) / 0.9).floor() as i32 {
+                    let p = a + u * (i as f32 * 0.9 + shift - from) + o;
+                    let (y0, y1) = (self.y0 + y0.max(lo), self.y0 + y1.min(hi));
+                    g.face(up(p, y0), up(p + u * 0.02, y0), up(p + u * 0.02, y1), up(p, y1), co * 2.2);
+                }
+            }
+        }
         let (a2, b2) = (a + inn[0], b + inn[1]);
         out.g(Mat::Plaster).face(up(b2, l), up(a2, l), up(a2, h), up(b2, h), ci);
         if open_top {

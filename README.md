@@ -103,7 +103,8 @@ and the map is wrong near Tjörnin.
    `src/settle.rs` builds the settlements in, on and against houses: ramps up to a flat roof or a broken floor, patched floors
    and roofs, shacks, trash walls where the house is open, planks to the next roof, and two-storey rows of shacks. `src/town.rs` builds Skrot, `src/cellars.rs` the robot makers' cellars, `src/timemachine.rs` the time machine, `src/stories.rs` the smaller stories tied to one place, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read, `src/computers.rs` what is on the computers and floppy disks.
 
-`src/robots.rs` has the robot parts and what they do, `src/friends.rs` how companions follow and fight, `src/paths.rs` how creatures find a way round things.
+`src/robots.rs` has the robot parts and what they do, `src/friends.rs` how companions follow and fight, `src/paths.rs` how creatures find a way round things,
+`src/doors.rs` which doors there are and which are locked.
 
 ## How it is drawn
 
@@ -121,7 +122,7 @@ and the map is wrong near Tjörnin.
 
 `tools/fetch_assets.py` rebuilds the textures. None of the tools are needed to play.
 
-`cargo test` checks the blast curve, that doors and stairs are walkable, that stairs keep clear of doors, that every piece of slab in a ruin has a wall under it, that no hill comes up
+`cargo test` checks the blast curve, that doors and stairs are walkable, that stairs keep clear of doors, that locks keep you out of locked houses and from nothing else, that every piece of slab in a ruin has a wall under it, that no hill comes up
 through a floor, that scenes are dense, clear of walls and cheap enough to draw, that nearly everyone in the settlements can be reached on foot, that computers and sleepers are where they should be, that the robot cellars can be walked down into, that companions keep up indoors, that the bus in the opening can be walked through, that what the smaller stories need can be walked to, and crafting, and that every model can be built. `src/testdrive.rs` plays the game
 from a script in `RVK_TEST`.
 

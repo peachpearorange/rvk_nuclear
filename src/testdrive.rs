@@ -164,12 +164,13 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
         }
         "look" => {
             use crate::buildings::PropKind::*;
-            let want = |k| matches!((a[1], k), ("item", Item(_)) | ("box", Container) | ("bench", Bench) | ("robots", RobotBench) | ("note", Note(_)) | ("bed", Bed)) || matches!(k, Item(i) if format!("{i:?}") == a[1]);
+            use crate::doors::Latch;
+            let want = |k| matches!((a[1], k), ("item", Item(_)) | ("box", Container) | ("bench", Bench) | ("robots", RobotBench) | ("note", Note(_)) | ("bed", Bed) | ("shut", Door(Latch::Shut)) | ("locked", Door(Latch::Locked))) || matches!(k, Item(i) if format!("{i:?}") == a[1]);
             if let Some(p) = chunks.props.iter().filter(|p| want(p.kind)).min_by(|x, y| x.pos.distance(pl.pos).total_cmp(&y.pos.distance(pl.pos))) {
                 // stand next to it
                 let side = Vec2::new(p.yaw.sin(), p.yaw.cos()) * 1.4;
                 pl.pos = p.pos + Vec3::new(side.x, 0.0, side.y);
-                aim(pl, p.pos + Vec3::Y * 0.2);
+                aim(pl, if matches!(p.kind, Door(_)) { p.leaf() } else { p.pos + Vec3::Y * 0.2 });
                 info!("TEST look {} at {:.1}", p.model, p.pos);
             } else {
                 info!("TEST look: no {}", a[1]);

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Sound {
-    Click, Shot, Rifle, Laser, Reload, Swing, Hit, Hurt, Clang, Boom, Thunder, Pick, Beep, Shout, Yap, Warp, Hiss, Radio,
+    Click, Shot, Rifle, Laser, Reload, Swing, Hit, Hurt, Clang, Boom, Thunder, Pick, Beep, Shout, Yap, Warp, Hiss, Radio, Theme,
     /// One of three, so that a crowd of draugar doesn't chant.
     Growl(u8),
     /// One of `GUSTS`.
@@ -15,7 +15,7 @@ pub enum Sound {
 
 const RATE: f32 = 22050.0;
 /// Always playing, and how loud at first.
-const LOOPS: [(Sound, f32); 5] = [(Sound::Wind, 0.2), (Sound::Rain, 0.0), (Sound::Music, MUSIC), (Sound::Radio, 0.0), (Sound::Tower, 0.0)];
+const LOOPS: [(Sound, f32); 6] = [(Sound::Wind, 0.2), (Sound::Rain, 0.0), (Sound::Music, MUSIC), (Sound::Radio, 0.0), (Sound::Theme, 0.0), (Sound::Tower, 0.0)];
 pub const MUSIC: f32 = 0.22;
 fn wav(len: f32, mut f: impl FnMut(f32) -> f32) -> Vec<f32> {
     (0..(len * RATE) as u32).map(|i| f(i as f32 / RATE).clamp(-1.0, 1.0)).collect()
@@ -233,6 +233,7 @@ fn synth() -> HashMap<Sound, Vec<f32>> {
     }));
     m.insert(Sound::Tower, tower());
     m.insert(Sound::Radio, level(crate::music::radio(RATE), 0.9));
+    m.insert(Sound::Theme, crate::music::theme(RATE));
     m.insert(Sound::Music, crate::music::compose(RATE));
     m
 }

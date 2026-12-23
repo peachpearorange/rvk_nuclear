@@ -858,6 +858,19 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
                 }
             }
         }
+        "door" | "front_door_red" | "front_door_green" | "front_door_brown" => {
+            // Hinged at x = 0.
+            let c = match name { "front_door_red" => v3(0.26, 0.05, 0.04), "front_door_green" => v3(0.05, 0.14, 0.09), "front_door_brown" => v3(0.2, 0.11, 0.05), _ => v3(0.42, 0.4, 0.34) };
+            m.b(Planks, [0.55, 1.045, 0.0], [0.548, 1.045, 0.02], 0.004, c);
+            for s in [-1.0, 1.0] {
+                for (y, h) in [(0.55, 0.38), (1.5, 0.44)] {
+                    for x in [0.31, 0.79] {
+                        m.b(Planks, [x, y, s * 0.021], [0.18, h, 0.008], 0.005, c * 0.8);
+                    }
+                }
+                m.lathe(Steel, v3(1.03, 1.02, s * 0.02), Z * s, &[[0.026, 0.0], [0.026, 0.006], [0.01, 0.01], [0.01, 0.04], [0.026, 0.05], [0.022, 0.068], [0.0, 0.074]], 14, BRASS);
+            }
+        }
         "cabinet" => {
             let c = v3(0.2, 0.28, 0.25);
             m.b(Planks, [0.0, 0.6, 0.0], [0.55, 0.52, 0.27], 0.006, c * 0.8);
@@ -1690,7 +1703,7 @@ mod tests {
     fn creatures_face_outwards() {
         creatures::ALL.into_iter().for_each(check);
     }
-    const OBJECTS: [&str; 109] = ["flask", "bleach", "pills_white", "pills_brown", "syringe_blue", "syringe_red", "inhaler", "coins", "record", "ticket", "turntable", "horn", "terminal", "floppy", "old_radio", "handheld", "atom_clock", "radio_tube", "magnet_coil", "time_arch", "time_hoop", "steel_bits", "wood_bits", "plastic_bits", "glass_bits", "copper_coil", "chips", "glue", "rags", "oil_bottle", "screws", "armour_plate", "mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "robot_bench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
+    const OBJECTS: [&str; 111] = ["door", "front_door_red", "flask", "bleach", "pills_white", "pills_brown", "syringe_blue", "syringe_red", "inhaler", "coins", "record", "ticket", "turntable", "horn", "terminal", "floppy", "old_radio", "handheld", "atom_clock", "radio_tube", "magnet_coil", "time_arch", "time_hoop", "steel_bits", "wood_bits", "plastic_bits", "glass_bits", "copper_coil", "chips", "glue", "rags", "oil_bottle", "screws", "armour_plate", "mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "robot_bench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
     #[test]
     fn objects_face_outwards() {
         OBJECTS.into_iter().for_each(check);

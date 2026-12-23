@@ -581,6 +581,7 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
                 gfx.remove_static(s);
                 solids.remove_chunk(chunk_id(c));
                 info.sleepers.clear();
+                info.props.iter().for_each(|p| crate::doors::unfit(solids, p));
                 info.props.retain(|p| p.id >> 40 == 1); // landmark props are permanent
                 if let Some(f) = info.far {
                     gfx.show_static(f, true);
@@ -611,6 +612,7 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
         info.near = Some((s, b.lights.into_iter().map(lamp).collect()));
         // Not among people, nor where you start.
         info.sleepers = b.sleepers.into_iter().filter(|s| s.at.xz().distance(pop.start) > 60.0 && !pop.spawns.iter().any(|o| matches!(o.kind, Kind::Survivor(_)) && o.at.distance(s.at) < 30.0)).collect();
+        b.props.iter().for_each(|p| crate::doors::fit(solids, p));
         info.props.extend(b.props);
         if let Some(f) = info.far {
             gfx.show_static(f, false);
@@ -625,6 +627,10 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
 }
 
 impl Chunks {
+    /// Both copies of a thing: the one that stays and the one close by.
+    pub fn every(&mut self, id: u64) -> impl Iterator<Item = &mut Prop> {
+        self.map.values_mut().flat_map(|c| &mut c.props).chain(&mut self.props).filter(move |p| p.id == id)
+    }
     /// Everything that has grown since.
     pub fn trees(&self) -> Vec<Growth> {
         self.map.values().flat_map(|c| &c.outdoor).filter_map(|o| if let Outdoor::Growth(t) = o { Some(*t) } else { None }).collect()

@@ -71,6 +71,67 @@ impl Tape {
             (x.sin() + 0.09 * (2.0 * x).sin() + 0.3 * (3.0 * x).sin() + 0.12 * (5.0 * x).sin()) * vol * e
         });
     }
+    /// A section of bowed strings: three saws not quite in tune, dull below `cut` hertz and above.
+    fn bow(&mut self, at: f32, len: f32, semi: f32, vol: f32, cut: f32) {
+        let hz = D * 2f32.powf(semi / 12.0);
+        let dt = 1.0 / self.rate;
+        let k = (cut * std::f32::consts::TAU * dt).min(0.9);
+        let (mut ph, mut a, mut b) = ([0.1f32, 0.4, 0.7], 0.0f32, 0.0f32);
+        self.add(at, len + 0.7, |t| {
+            let mut x = 0.0;
+            for (p, off) in ph.iter_mut().zip([0.996, 1.0, 1.0035]) {
+                *p = (*p + hz * off * (1.0 + 0.002 * (t * 34.0 + off * 900.0).sin()) * dt).fract();
+                x += *p * 2.0 - 1.0;
+            }
+            a += (x - a) * k;
+            b += (a - b) * k;
+            b * vol * (t / 0.35).min(1.0) * ((len + 0.7 - t) / 0.7).clamp(0.0, 1.0)
+        });
+    }
+    /// Horns: they brighten as they get louder.
+    fn brass(&mut self, at: f32, len: f32, semi: f32, vol: f32) {
+        let hz = D * 2f32.powf(semi / 12.0);
+        let dt = 1.0 / self.rate;
+        let (mut ph, mut a, mut b) = (0.0f32, 0.0f32, 0.0f32);
+        self.add(at, len + 0.25, |t| {
+            ph = (ph + hz * (1.0 + 0.003 * (t * 31.0).sin() * (t - 0.4).clamp(0.0, 1.0)) * dt).fract();
+            let e = (t / 0.09).min(1.0) * (0.8 + 0.2 * (t / len).min(1.0)) * ((len + 0.25 - t) / 0.3).clamp(0.0, 1.0);
+            let k = (hz * (1.0 + 4.0 * e) * std::f32::consts::TAU * dt).min(0.9);
+            a += (ph * 2.0 - 1.0 - a) * k;
+            b += (a - b) * k;
+            b * vol * e * 1.6
+        });
+    }
+    /// Two reeds that beat against each other, pushed by a bellows.
+    fn accordion(&mut self, at: f32, len: f32, semi: f32, vol: f32) {
+        let w = D * 2f32.powf(semi / 12.0) * std::f32::consts::TAU;
+        self.add(at, len + 0.12, |t| {
+            let e = (t / 0.12).min(1.0) * ((len + 0.12 - t) / 0.12).min(1.0) * (0.85 + 0.15 * (t * 2.6).sin());
+            let s = |w: f32| (1..=7).map(|k| (w * k as f32 * t).sin() / (k as f32).powf(if k % 2 == 1 { 0.8 } else { 1.3 })).sum::<f32>();
+            (s(w) + s(w * 1.005)) * vol * e
+        });
+    }
+    /// Hardly more than one pure tone, and breath.
+    fn ocarina(&mut self, at: f32, len: f32, semi: f32, vol: f32) {
+        let hz = D * 2f32.powf(semi / 12.0);
+        let (mut ph, dt) = (0.0f32, 1.0 / self.rate);
+        let (mut r, mut air) = (Rng::new(at.to_bits() as u64), 0.0f32);
+        self.add(at, len + 0.15, |t| {
+            ph = (ph + hz * (1.0 - 0.02 * (-t * 25.0).exp() + 0.005 * (t * 30.0).sin() * (t - 0.25).clamp(0.0, 0.5) * 2.0) * dt).fract();
+            let x = ph * std::f32::consts::TAU;
+            air += (r.range(-1.0, 1.0) - air) * 0.3;
+            (x.sin() + 0.06 * (2.0 * x).sin() + 0.05 * air) * vol * (t / 0.07).min(1.0) * ((len + 0.15 - t) / 0.15).min(1.0)
+        });
+    }
+    /// A kettledrum on C, with the thump of the stick.
+    fn drum(&mut self, at: f32, vol: f32, r: &mut Rng) {
+        let (mut ph, mut skin, dt) = (0.0f32, 0.0f32, 1.0 / self.rate);
+        self.add(at, 1.6, |t| {
+            ph += 65.4 * (1.0 + 0.35 * (-t * 30.0).exp()) * dt * std::f32::consts::TAU;
+            skin += (r.range(-1.0, 1.0) - skin) * 0.12;
+            vol * ((ph.sin() + 0.5 * (ph * 1.5).sin() * (-t * 3.0).exp() + 0.3 * (ph * 2.0).sin() * (-t * 5.0).exp()) * (-t * 3.2).exp() + skin * 2.0 * (-t * 28.0).exp()) * (t / 0.003).min(1.0)
+        });
+    }
 }
 
 /// (semitones, beats); 99 is a rest. Eight bars of four beats in all.
@@ -108,8 +169,13 @@ pub fn compose(rate: f32) -> Vec<f32> {
             t.pluck(b as f32 * bar + beat * BEAT + r.range(0.0, 0.05), semi, r.range(0.16, 0.26), &mut r);
         }
     }
-    // A stone hall: four echoes that feed themselves, smeared by two more.
-    let n = t.dry.len();
+    hall(&t.dry, rate)
+}
+
+/// The same in a stone hall, as loud as it can be.
+fn hall(dry: &[f32], rate: f32) -> Vec<f32> {
+    // Four echoes that feed themselves, smeared by two more.
+    let n = dry.len();
     let mut wet = vec![0.0; n];
     for d in [0.0497, 0.0571, 0.0613, 0.0689] {
         let len = (d * rate) as usize;
@@ -118,7 +184,7 @@ pub fn compose(rate: f32) -> Vec<f32> {
             // Twice round, so the start already carries the echo of the end.
             let y = line[k % len];
             soft += (y - soft) * 0.45;
-            line[k % len] = t.dry[k % n] + soft * 0.86;
+            line[k % len] = dry[k % n] + soft * 0.86;
             if k >= n {
                 wet[k - n] += y * 0.25;
             }
@@ -133,10 +199,75 @@ pub fn compose(rate: f32) -> Vec<f32> {
             *w = y - 0.6 * line[k % len];
         }
     }
-    let mut out: Vec<f32> = t.dry.iter().zip(&wet).map(|(d, w)| d * 0.6 + w * 0.5).collect();
+    let mut out: Vec<f32> = dry.iter().zip(&wet).map(|(d, w)| d * 0.6 + w * 0.5).collect();
     let top = out.iter().fold(0.0f32, |m, v| m.max(v.abs()));
     out.iter_mut().for_each(|v| *v *= 0.9 / top);
     out
+}
+
+/// What the game opens with, after the way Inon Zur scored Fallout 3 but with a tune of our own: strings, brass and
+/// drums, a low accordion and an ocarina, in a C minor that keeps turning to E flat major. It is as long as the
+/// opening, and goes quiet when the words come.
+pub fn theme(rate: f32) -> Vec<f32> {
+    const BEAT: f32 = 0.72;
+    const BAR: f32 = BEAT * 4.0;
+    // Semitones above D, like everything here: C is -2.
+    const CM: [f32; 4] = [-14.0, 5.0, 10.0, 13.0];
+    const AB: [f32; 4] = [-18.0, 6.0, 10.0, 13.0];
+    const EB: [f32; 4] = [-11.0, 5.0, 8.0, 13.0];
+    const BB: [f32; 4] = [-16.0, 3.0, 8.0, 12.0];
+    const FM: [f32; 4] = [-21.0, 6.0, 10.0, 15.0];
+    const G: [f32; 4] = [-19.0, 5.0, 9.0, 12.0];
+    const C: [f32; 4] = [-14.0, 5.0, 10.0, 14.0];
+    let bars = [CM, CM, AB, G, CM, AB, EB, BB, CM, AB, FM, G, AB, BB, EB, CM, AB, FM, C, C, C, C];
+    const LOW: &[(f32, f32)] = &[(-2.0, 3.0), (5.0, 1.0), (3.0, 2.0), (1.0, 2.0), (-2.0, 3.0), (-4.0, 1.0), (-3.0, 4.0)];
+    const HIGH: &[(f32, f32)] = &[(99.0, 1.0), (17.0, 1.0), (22.0, 2.0), (20.0, 1.5), (18.0, 0.5), (17.0, 2.0), (99.0, 1.0), (13.0, 1.0), (20.0, 2.0), (17.0, 1.5), (15.0, 0.5), (15.0, 2.0)];
+    const HORNS: &[(f32, f32)] = &[(-2.0, 2.0), (1.0, 1.0), (5.0, 1.0), (6.0, 3.0), (5.0, 1.0), (3.0, 2.0), (6.0, 2.0), (5.0, 3.0), (9.0, 1.0), (6.0, 2.0), (10.0, 2.0), (12.0, 3.0), (8.0, 1.0), (13.0, 4.0), (10.0, 2.0), (5.0, 2.0)];
+    const LAST: &[(f32, f32)] = &[(10.0, 3.0), (8.0, 1.0), (6.0, 2.0), (3.0, 2.0), (2.0, 4.0), (-2.0, 4.0)];
+    let mut r = Rng::new(2277);
+    let mut t = Tape { rate, dry: vec![0.0; ((bars.len() as f32 * BAR + 3.0) * rate) as usize] };
+    // How full it is, bar by bar.
+    const SWELL: [f32; 22] = [0.35, 0.4, 0.45, 0.5, 0.65, 0.7, 0.75, 0.85, 1.0, 1.0, 1.05, 1.1, 1.15, 1.2, 1.1, 0.7, 0.5, 0.45, 0.45, 0.4, 0.3, 0.15];
+    for (i, c) in bars.iter().enumerate() {
+        let (at, vol) = (i as f32 * BAR, SWELL[i]);
+        t.bow(at, BAR, c[0], 0.11 * vol, 500.0);
+        t.bow(at, BAR, c[0] + 12.0, 0.08 * vol, 700.0);
+        for s in &c[1..] {
+            t.bow(at, BAR, *s, 0.05 * vol, 900.0 + 900.0 * vol);
+        }
+        // Kettledrums under the horns, and one far off before.
+        let beats: &[(f32, f32)] = match i {
+            0..=3 | 15..=17 => &[(0.0, 0.35)],
+            4..=7 => &[(0.0, 0.5), (3.0, 0.3)],
+            8..=13 => &[(0.0, 1.0), (1.5, 0.45), (2.0, 0.7), (3.0, 0.5), (3.5, 0.6)],
+            14 => &[(0.0, 1.0), (2.0, 0.6)],
+            _ => &[],
+        };
+        for (b, v) in beats {
+            t.drum(at + b * BEAT, 0.42 * v, &mut r);
+        }
+    }
+    let mut line = |bar: usize, tune: &[(f32, f32)], play: &mut dyn FnMut(&mut Tape, f32, f32, f32)| {
+        let mut at = bar as f32 * BAR;
+        for &(semi, beats) in tune {
+            if semi < 99.0 {
+                play(&mut t, at, beats * BEAT, semi);
+            }
+            at += beats * BEAT;
+        }
+    };
+    line(0, LOW, &mut |t, at, len, s| t.accordion(at, len, s, 0.085));
+    line(4, HIGH, &mut |t, at, len, s| t.ocarina(at, len, s, 0.13));
+    line(8, HORNS, &mut |t, at, len, s| {
+        t.brass(at, len, s, 0.17);
+        t.brass(at + 0.015, len, s - 12.0, 0.13);
+    });
+    line(12, &HORNS[9..], &mut |t, at, len, s| t.bow(at, len, s + 12.0, 0.1, 2600.0));
+    line(16, LAST, &mut |t, at, len, s| {
+        t.accordion(at, len, s - 12.0, 0.06);
+        t.ocarina(at, len, s + 12.0, 0.07);
+    });
+    hall(&t.dry, rate)
 }
 
 /// What the old radio plays: a slow song of our own in the manner of the nineteen-forties, for a crooning clarinet
@@ -193,13 +324,14 @@ pub fn radio(rate: f32) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
-    /// Written out for listening and measuring when RVK_SONG says where: 16-bit mono.
+    /// Written out for listening and measuring when RVK_SONG names a folder: 16-bit mono.
     #[test]
-    fn the_radio_plays() {
-        let s = super::radio(22050.0);
-        assert!(s.iter().all(|v| v.abs() <= 1.0) && s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32 > 0.002);
-        if let Ok(p) = std::env::var("RVK_SONG") {
-            std::fs::write(p, s.iter().flat_map(|v| ((v * 32000.0) as i16).to_le_bytes()).collect::<Vec<_>>()).unwrap();
+    fn the_songs_play() {
+        for (name, s) in [("radio", super::radio(22050.0)), ("theme", super::theme(22050.0))] {
+            assert!(s.iter().all(|v| v.abs() <= 1.0) && s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32 > 0.002, "{name}");
+            if let Ok(p) = std::env::var("RVK_SONG") {
+                std::fs::write(format!("{p}/{name}.raw"), s.iter().flat_map(|v| ((v * 32000.0) as i16).to_le_bytes()).collect::<Vec<_>>()).unwrap();
+            }
         }
     }
 }

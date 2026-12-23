@@ -183,6 +183,8 @@ pub enum Shape {
     Tile { p: Vec<Vec2>, c: f32, g: Vec2 },
     /// Upright box, rotated by `rot` (cos, sin).
     Box { at: Vec2, half: Vec2, rot: Vec2, y0: f32, y1: f32 },
+    /// A door that isn't locked: it stops you and what is seen and shot, but creatures come through (see `doors`).
+    Door { at: Vec2, half: Vec2, rot: Vec2, y0: f32, y1: f32 },
     /// The same, but only for bodies: too rough a fit to stop bullets and glances.
     Loose { at: Vec2, half: Vec2, rot: Vec2, y0: f32, y1: f32 },
 }
@@ -196,12 +198,27 @@ pub struct Solids {
     chunks: HashMap<u32, Vec<IVec2>>,
 }
 
+/// How to get a circle out of a box, if it is in it.
+fn out_of(p: Vec2, at: Vec2, half: Vec2, rot: Vec2, radius: f32) -> Option<Vec2> {
+    let l = rot.conj_mul(p - at);
+    let d = l - l.clamp(-half, half);
+    let len = d.length();
+    let out = if len > 1e-4 && len < radius {
+        d / len * (radius - len)
+    } else if len <= 1e-4 {
+        let e = half - l.abs();
+        if e.x < e.y { Vec2::new((e.x + radius) * l.x.signum(), 0.0) } else { Vec2::new(0.0, (e.y + radius) * l.y.signum()) }
+    } else {
+        return None;
+    };
+    Some(rot.rotate(out))
+}
 impl Solids {
     pub fn add(&mut self, chunk: u32, s: Shape) {
         let (lo, hi) = match &s {
             Shape::Wall { a, b, .. } => (a.min(*b), a.max(*b)),
             Shape::Tile { p, .. } => p.iter().fold((p[0], p[0]), |(l, h), v| (l.min(*v), h.max(*v))),
-            Shape::Box { at, half, .. } | Shape::Loose { at, half, .. } => (*at - half.length(), *at + half.length()),
+            Shape::Box { at, half, .. } | Shape::Loose { at, half, .. } | Shape::Door { at, half, .. } => (*at - half.length(), *at + half.length()),
         };
         let (lo, hi) = (((lo - 0.2) / CELL).floor().as_ivec2(), ((hi + 0.2) / CELL).floor().as_ivec2());
         for x in lo.x..=hi.x {
@@ -293,6 +310,18 @@ impl Solids {
         }
         r
     }
+    /// Push a standing cylinder out of doors that are shut.
+    pub fn stop(&self, mut p: Vec2, feet: f32, height: f32, radius: f32) -> Vec2 {
+        let (lo, hi) = (((p - radius) / CELL).floor().as_ivec2(), ((p + radius) / CELL).floor().as_ivec2());
+        for c in (lo.x..=hi.x).flat_map(|x| (lo.y..=hi.y).map(move |y| IVec2::new(x, y))) {
+            for s in self.at(c) {
+                if let Shape::Door { at, half, rot, y0, y1 } = s && *y0 < feet + height && *y1 > feet {
+                    p += out_of(p, *at, *half, *rot, radius).unwrap_or_default();
+                }
+            }
+        }
+        p
+    }
     /// Push a standing cylinder out of walls and boxes. Things lower than `feet + step` are stepped over.
     pub fn push_out(&self, mut p: Vec2, feet: f32, height: f32, radius: f32, step: f32) -> Vec2 {
         for _ in 0..3 {
@@ -313,19 +342,8 @@ impl Solids {
                                 }
                             }
                             Shape::Box { at, half, rot, y0, y1 } | Shape::Loose { at, half, rot, y0, y1 } if *y0 < feet + height && *y1 > feet + step => {
-                                let l = rot.conj_mul(p - *at);
-                                let c = l.clamp(-*half, *half);
-                                let d = l - c;
-                                let len = d.length();
-                                let out = if len > 1e-4 && len < radius {
-                                    d / len * (radius - len)
-                                } else if len <= 1e-4 {
-                                    let e = *half - l.abs();
-                                    if e.x < e.y { Vec2::new((e.x + radius) * l.x.signum(), 0.0) } else { Vec2::new(0.0, (e.y + radius) * l.y.signum()) }
-                                } else {
-                                    continue;
-                                };
-                                p += rot.rotate(out);
+                                let Some(out) = out_of(p, *at, *half, *rot, radius) else { continue };
+                                p += out;
                                 moved = true;
                             }
                             _ => {}
@@ -369,7 +387,7 @@ impl Solids {
                 }
             }
             Shape::Loose { .. } => {}
-            Shape::Box { at, half, rot, y0, y1 } => {
+            Shape::Box { at, half, rot, y0, y1 } | Shape::Door { at, half, rot, y0, y1 } => {
                 let (lo, ld) = (rot.conj_mul(o2 - *at), rot.conj_mul(d2));
                 let (ro, rd) = (Vec3::new(lo.x, o.y - (y0 + y1) / 2.0, lo.y), Vec3::new(ld.x, d.y, ld.y));
                 let h = Vec3::new(half.x, (y1 - y0) / 2.0, half.y);

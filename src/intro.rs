@@ -175,7 +175,7 @@ pub fn step(g: &mut Game) {
     }
     let skip = [Key::KeyE, Key::Space, Key::Enter, Key::Escape].iter().any(|k| g.input.just_pressed(*k));
     if skip || g.film.t > END {
-        g.snd.set(Sound::Radio, 0.0);
+        g.snd.set(Sound::Theme, 0.0);
         g.snd.set(Sound::Music, crate::sound::MUSIC);
         g.pl.pos = g.film.home;
         (g.pl.blink, g.pl.vy) = (OPENING, 0.0);
@@ -191,11 +191,9 @@ pub fn step(g: &mut Game) {
     g.film.t += g.dt;
     if g.film.t > LIT && !g.film.singing {
         g.film.singing = true;
-        g.snd.begin(Sound::Radio);
+        g.snd.begin(Sound::Theme);
     }
-    // The radio is left behind in the bus.
-    let far = path(g.film.t).0.distance(RADIO);
-    g.snd.set(Sound::Radio, 0.75 / (1.0 + far * 0.07) * ((END - g.film.t) / 6.0).clamp(0.0, 1.0));
+    g.snd.set(Sound::Theme, 0.75 * ((END - g.film.t) / 4.0).clamp(0.0, 1.0));
 }
 
 /// Eye and what it looks at, seen from the bus.

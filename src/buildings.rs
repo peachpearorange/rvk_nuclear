@@ -2,6 +2,7 @@
 //!
 //! One smooth "how much is left standing here" field drives everything (walls, floors, roof,
 //! rubble), so a collapsed corner is collapsed all the way up instead of being random holes.
+use crate::doors::{self, Frame};
 use crate::blast::*;
 use crate::city::*;
 use crate::computers;
@@ -37,6 +38,8 @@ pub enum PropKind {
     /// A page, and maybe a disk in the drive, whose id is one higher.
     Computer(usize, Option<usize>),
     Disk(usize),
+    /// Hinged where it is, reaching along its +x.
+    Door(crate::doors::Latch),
 }
 #[derive(Clone)]
 pub struct Prop {
@@ -67,6 +70,12 @@ pub struct Built {
     pub doors: Vec<(Vec2, Vec2)>,
     #[cfg(test)]
     pub stairs: Vec<(Vec2, Vec2, f32)>,
+    /// Rooms that can be walked to in houses that aren't locked, how many are left with doors locked, and locked houses.
+    #[cfg(test)]
+    pub rooms: (usize, usize, usize),
+    /// Cells of the rooms that are locked.
+    #[cfg(test)]
+    pub shut: Vec<(i32, i32, i32)>,
 }
 impl Built {
     pub fn g(&mut self, m: Mat) -> &mut Geo {
@@ -116,6 +125,7 @@ pub struct Plan<'a> {
     edges: Vec<Edge>,
     /// The middle of each door and the way out, known before the stairs are placed.
     ways: Vec<(Vec2, Vec2)>,
+    pub locked: bool,
     /// First cell and size of the grid the next two are on.
     grid: [i32; 4],
     /// Which slabs stay up, level after level from the first floor to the roof. Empty when nothing has fallen.
@@ -188,6 +198,7 @@ impl<'a> Plan<'a> {
             full: b.levels as f32 * STOREY,
             edges: vec![],
             ways: vec![],
+            locked: false,
             grid: [0; 4],
             floors: vec![],
             shed: vec![],
@@ -241,6 +252,7 @@ impl<'a> Plan<'a> {
         }
         plan.ways = plan.fronts(city);
         plan.settle();
+        plan.locked = plan.lockable(city);
         plan
     }
     /// Take away what nothing would hold up, until what is left could stand for thirty years.
@@ -783,7 +795,37 @@ impl<'a> Plan<'a> {
         open
     }
 
+    /// Blown out: the opening swallows the whole panel. `k` is its luck. Not low down in a house that is locked.
+    fn gone(&self, s: i32, k: f32) -> bool {
+        !(s == 0 && self.locked) && self.d.amount > 0.35 && k > 1.0 - (self.d.amount - 0.3) * 0.35
+    }
+    fn luck(&self, ei: usize, i: usize, s: i32) -> f32 {
+        Rng::new(self.seed * 911 + ei as u64 * 131 + i as u64 * 17 + s as u64).f()
+    }
+    fn lowest(&self, ei: usize, i: usize) -> f32 {
+        self.crest(ei, i).iter().fold(f32::MAX, |a, c| a.min(c.1))
+    }
+    /// Does the wall over this door still reach over it?
+    pub fn stands(&self, m: Vec2) -> bool {
+        self.edges.iter().enumerate().any(|(ei, e)| (0..e.n).any(|i| e.at(i).lerp(e.at(i + 1), 0.5).distance(m) < 0.05 && self.lowest(ei, i) > 2.2))
+    }
+    /// Locked and boarded up: no way in on the ground floor, and nothing in it that anyone is sent for.
+    fn lockable(&self, city: &City) -> bool {
+        Rng::new(self.seed * 71 + 5).chance(0.8)
+            && self.b.name.is_none()
+            && self.b.usage != "workshop"
+            && !self.ways.is_empty()
+            && !city.cellars.iter().any(|c| c.house as u64 == self.seed)
+            && self.edges.iter().enumerate().all(|(ei, e)| (0..e.n).all(|i| self.lowest(ei, i) >= STOREY - 0.01))
+    }
+
     pub fn near(&self, city: &City, blast: &Blast, cover: &Cover, out: &mut Built) {
+        let had = (out.props.len(), out.sleepers.len());
+        let mut frame = Frame::default();
+        self.raise(city, blast, cover, out, &mut frame);
+        doors::hang(self, city, frame, had, out);
+    }
+    fn raise(&self, city: &City, blast: &Blast, cover: &Cover, out: &mut Built, frame: &mut Frame) {
         let who = details::faction(city, blast, self.o);
         let mut r = Rng::new(self.seed + 1000);
         let y0 = self.y0;
@@ -849,7 +891,7 @@ impl<'a> Plan<'a> {
                     let h = (least - y).clamp(0.0, STOREY);
                     // Seen from above? Not with more wall on it.
                     let open_top = least < y + STOREY + 0.05;
-                    let k = Rng::new(self.seed * 911 + ei as u64 * 131 + i as u64 * 17 + s as u64).f();
+                    let k = self.luck(ei, i, s);
                     let (skin, tint) = if s == 0 { (self.base_skin, self.base) } else { (self.skin, self.tint) };
                     let open = |far: f32| city.building_at(a.lerp(b, 0.5) + e.out * far).is_none();
                     let front = self.shop && s == 0 && open(2.5);
@@ -869,8 +911,7 @@ impl<'a> Plan<'a> {
                             _ => (1.25, 0.95, 2.3),
                         }
                     };
-                    // Blown out: the opening swallows the whole panel.
-                    let gone = self.d.amount > 0.35 && k > 1.0 - (self.d.amount - 0.3) * 0.35 && !door;
+                    let gone = self.gone(s, k) && !door;
                     if torn {
                         let hole = (ww > 0.0).then_some([0.5 - ww / w / 2.0, 0.5 + ww / w / 2.0, sill, head]);
                         self.torn(out, skin, [a, b], [ia, ib], s, &crest, hole, [tint, inner, grey]);
@@ -998,12 +1039,9 @@ impl<'a> Plan<'a> {
                         }
                         if !door && s < 2 && k > 0.3 && k < 0.42 {
                             // boarded up
-                            for n in 0..4 {
-                                let yy = l + 0.2 + n as f32 * (head - sill - 0.3) / 3.5;
-                                let tilt = (k * 97.0 * (n + 1) as f32).sin() * 0.09;
-                                out.g(Mat::Planks).bar(up(p + e.out * 0.05, yy - tilt), up(q + e.out * 0.05, yy + tilt), 0.07, Vec3::splat(0.55));
-                            }
-                            out.shapes.push(Shape::Wall { a: p, b: q, y0: l, y1: t });
+                            doors::board(out, p, q, l, t, e.out, k);
+                        } else if !door && s == 0 {
+                            frame.windows.push((p, q, l, t, e.out));
                         }
                     }
                     s += 1;
@@ -1283,7 +1321,9 @@ impl<'a> Plan<'a> {
                         let n = d.perp() * 0.05;
                         let col = inner * if self.b.usage == "office" { 1.0 } else { 0.85 };
                         let mut bit = |a: Vec2, b: Vec2, lo: f32| self.wall(out, Mat::Plaster, a + n, b + n, [n * -2.0; 2], lo, hi, col, col, col, false);
+                        let seam = (s, p.vert, p.line, t);
                         if t == door {
+                            frame.gates.push((seam, up(m, y0 + lo), d));
                             bit(a, m - d * 0.55, lo);
                             bit(m + d * 0.55, b, lo);
                             bit(m - d * 0.55, m + d * 0.55, lo + 2.1);
@@ -1297,6 +1337,7 @@ impl<'a> Plan<'a> {
                             }
                             out.small(Mat::Paint).block(up(m, y), Vec3::new(0.62, 0.04, 0.075), turn, Vec3::splat(0.3) * soot);
                         } else {
+                            frame.walls.insert(seam);
                             // Broken down where the next bit of it is gone.
                             let ends = [-1, 1].map(|k| (p.lo..p.hi).contains(&(t + k)) && [0, 1].iter().all(|n| inside(&self.b.poly, self.cell_mid(side(t + k, *n).0, side(t + k, *n).1, CELL))) && !stands(t + k));
                             if ends == [false; 2] {
@@ -1910,12 +1951,15 @@ mod tests {
     fn doors_and_stairs_are_walkable() {
         let (city, blast, cover) = crate::world::make();
         let (mut doors, mut doors_ok, mut stairs, mut stairs_ok, mut no_door) = (0, 0, 0, 0, 0);
-        for i in (0..city.buildings.len()).step_by(7) {
+        for i in (0..city.buildings.len()).step_by(3) {
             if blast.damage[i].amount > 0.5 || city.buildings[i].area < 40.0 {
                 continue;
             }
             let mut b = Built::default();
             Plan::new(&city, &blast, i).near(&city, &blast, &cover, &mut b);
+            if b.rooms.2 > 0 {
+                continue;
+            }
             let mut solids = Solids::default();
             b.shapes.into_iter().for_each(|s| solids.add(1, s));
             solids.harden(&city, 1, b.geo.iter());
@@ -1934,7 +1978,7 @@ mod tests {
             }
         }
         println!("doors {doors_ok}/{doors} (none: {no_door}), stairs {stairs_ok}/{stairs}");
-        assert!(doors > 300 && stairs > 100);
+        assert!(doors > 250 && stairs > 100);
         assert!(doors_ok * 100 >= doors * 95, "doors {doors_ok}/{doors}");
         assert!(stairs_ok * 100 >= stairs * 95, "stairs {stairs_ok}/{stairs}");
     }
@@ -1958,7 +2002,7 @@ mod tests {
         assert!(now * 50 < all, "{now} of {all}");
     }
 
-    /// Every room can be walked into from the front door.
+    /// Every room that isn't locked can be walked into from one of the front doors.
     #[test]
     fn rooms_have_ways_in() {
         let (city, blast, cover) = crate::world::make();
@@ -1972,13 +2016,15 @@ mod tests {
             plan.near(&city, &blast, &cover, &mut b);
             let mut solids = Solids::default();
             b.shapes.into_iter().for_each(|s| solids.add(1, s));
-            let Some((door, out)) = b.doors.first().copied() else { continue };
+            if b.rooms.2 > 0 {
+                continue;
+            }
             let (i0, i1, j0, j1) = plan.range(CELL);
             let y = plan.y0;
-            let whole: HashSet<(i32, i32)> = (i0..i1).flat_map(|i| (j0..j1).map(move |j| (i, j))).filter(|&(i, j)| inside(&plan.b.poly, plan.cell_mid(i, j, CELL)) && solids.floor(&city, plan.cell_mid(i, j, CELL), y + 0.6) < y + 0.3).collect();
-            let start = door - out * 1.2;
-            let Some(&first) = whole.iter().min_by(|a, b| plan.cell_mid(a.0, a.1, CELL).distance(start).total_cmp(&plan.cell_mid(b.0, b.1, CELL).distance(start))) else { continue };
-            let (mut seen, mut todo) = (HashSet::from([first]), vec![first]);
+            let whole: HashSet<(i32, i32)> = (i0..i1).flat_map(|i| (j0..j1).map(move |j| (i, j))).filter(|&(i, j)| !b.shut.contains(&(0, i, j)) && inside(&plan.b.poly, plan.cell_mid(i, j, CELL)) && solids.floor(&city, plan.cell_mid(i, j, CELL), y + 0.6) < y + 0.3).collect();
+            let far = |c: &(i32, i32), p: Vec2| plan.cell_mid(c.0, c.1, CELL).distance(p);
+            let mut todo: Vec<(i32, i32)> = b.doors.iter().map(|(m, out)| *m - *out * 1.2).filter_map(|p| whole.iter().min_by(|a, b| far(a, p).total_cmp(&far(b, p))).copied()).collect();
+            let mut seen: HashSet<(i32, i32)> = todo.iter().copied().collect();
             while let Some(c) = todo.pop() {
                 for (x, z) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
                     let n = (c.0 + x, c.1 + z);
@@ -1993,6 +2039,7 @@ mod tests {
                     }
                 }
             }
+            if seen.len() *10 < whole.len()*9 { println!("BAD {i} {}/{} {:?}", seen.len(), whole.len(), whole.difference(&seen).take(12).collect::<Vec<_>>()); }
             all += whole.len();
             reached += seen.len();
         }

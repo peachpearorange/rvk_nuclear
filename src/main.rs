@@ -3,6 +3,7 @@ mod prelude;
 mod blast;
 mod body;
 mod buildings;
+mod doors;
 mod cellars;
 mod city;
 mod computers;
@@ -159,6 +160,7 @@ impl Game {
         player::walk(self);
         player::radiation(self);
         player::health(self);
+        doors::step(self);
         player::target(self);
         player::interact(self);
         self.pad.step(&self.input, self.mode, self.dt);

@@ -1,4 +1,5 @@
 //! First-person player: movement, health, radiation, weapons and interaction.
+use crate::doors::{self, Latch};
 use crate::Game;
 use crate::blast::Blast;
 use crate::body::Limb;
@@ -331,6 +332,7 @@ pub fn walk(g: &mut Game) {
     let was = pl.pos.y;
     let due = if pl.grounded { was } else { was + (pl.vy - 14.0 * dt) * dt };
     let mut p = slide(city, solids, pl.pos, dir * speed * dt, RADIUS, HEIGHT);
+    (p.x, p.z) = solids.stop(p.xz(), p.y, HEIGHT, RADIUS).into();
     // Stay on the map.
     let edge = Vec2::from(city.half) - 25.0;
     (p.x, p.z) = (p.x.clamp(-edge.x, edge.x), p.z.clamp(-edge.y, edge.y));
@@ -516,6 +518,7 @@ pub fn target(g: &mut Game) {
             PropKind::Item(_) | PropKind::Note(_) | PropKind::Disk(_) => (p.pos + Vec3::Y * 0.1, 0.3),
             PropKind::Computer(..) => (p.pos + Vec3::Y * 0.2, 0.35),
             PropKind::Container | PropKind::Bench | PropKind::RobotBench | PropKind::Bed => (p.pos + Vec3::Y * 0.4, 0.65),
+            PropKind::Door(_) => (p.leaf(), 0.6),
             _ => continue,
         };
         if p.pos.distance_squared(pl.pos) < 14.0 && test(c, r, 2.9) {
@@ -524,6 +527,8 @@ pub fn target(g: &mut Game) {
                 PropKind::Note(n) => format!("E) LESA\n{}", NOTES[n].title),
                 PropKind::Computer(..) => "E) LESA\nTölva".into(),
                 PropKind::Disk(n) => format!("E) TAKA\nDisklingur: {}", DISKS[n].title),
+                PropKind::Door(_) if doors::stuck(p, pl.pos) => "LÆST\nHurð".into(),
+                PropKind::Door(l) => format!("E) {}\nHurð", if l == Latch::Open { "LOKA" } else { "OPNA" }),
                 PropKind::Bench => "E) NOTA\nVinnubekkur".into(),
                 PropKind::RobotBench => "E) NOTA\nVélmennabekkur".into(),
                 PropKind::Bed => format!("E) SOFA OG VISTA\n{}", if p.model == "bed" { "Rúm" } else { "Dýna" }),
@@ -597,7 +602,7 @@ pub fn interact(g: &mut Game) {
         crate::stories::wake(&mut g.pop, &mut g.npcs, &bed, g.pl.pos, bed.pos.y);
         return;
     }
-    let Game { input: keys, pl, mode, target, boxes, chunks, log, snd, cur, looting, busy, npcs, search, .. } = g;
+    let Game { input: keys, pl, mode, target, boxes, chunks, solids, log, snd, cur, looting, busy, npcs, search, .. } = g;
     if *mode == Mode::Play && *search != target.loot {
         *search = None;
     }
@@ -659,6 +664,10 @@ pub fn interact(g: &mut Game) {
                 chunks.props.retain(|q| q.id != p.id);
                 log.say(format!("Disklingur: {}", DISKS[n].title));
                 snd.play(Sound::Pick, 0.4);
+            }
+            PropKind::Door(_) if !doors::stuck(p, pl.pos) => {
+                doors::swing(chunks, solids, p.id);
+                snd.play(Sound::Click, 0.4);
             }
             PropKind::Bench => *mode = Mode::Craft,
             PropKind::RobotBench => {

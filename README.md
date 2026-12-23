@@ -124,7 +124,7 @@ and the map is wrong near Tjörnin.
 - `src/music.rs`, `src/sound.rs`: every sound and the music are computed when the game starts.
 - `src/models.rs`: weapons, furniture and junk, from boxes, lathed shapes, pipes and clay.
 
-`tools/fetch_assets.py` rebuilds the textures. None of the tools are needed to play.
+`tools/fetch_assets.py` rebuilds the textures, except the leaves, which `tools/leaves.py` draws. None of the tools are needed to play.
 
 `cargo test` checks the blast curve, that doors and stairs are walkable, that stairs keep clear of doors, that locks keep you out of locked houses and from nothing else, that every piece of slab in a ruin has a wall under it, that no hill comes up
 through a floor, that scenes are dense, clear of walls and cheap enough to draw, that nearly everyone in the settlements can be reached on foot, that computers and sleepers are where they should be, that the robot cellars can be walked down into, that companions keep up indoors, that the bus in the opening can be walked through, that what the smaller stories need can be walked to, and crafting, and that every model can be built. `src/testdrive.rs` plays the game

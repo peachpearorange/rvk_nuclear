@@ -32,6 +32,8 @@ struct Buffers {
 /// Triangles of one square: which indices, and the box around them.
 struct Cell {
     part: usize,
+    /// Leaves are cut out of their texture, which walls need not wait for.
+    leaf: bool,
     from: u32,
     to: u32,
     lo: Vec3,
@@ -143,6 +145,8 @@ struct Pipes {
     fall: RenderPipeline,
     shadow_world: RenderPipeline,
     shadow_model: RenderPipeline,
+    leaf: RenderPipeline,
+    shadow_leaf: RenderPipeline,
     ui: RenderPipeline,
     gather: RenderPipeline,
     lay: RenderPipeline,
@@ -176,7 +180,7 @@ pub struct Gfx {
     shadow_layers: Vec<TextureView>,
     cascades: Buffer,
     cascade_bind: BindGroup,
-    empty_bind: BindGroup,
+    cut_bind: BindGroup,
     ui_bind: BindGroup,
     ui_size: Buffer,
     font: Texture,
@@ -217,6 +221,7 @@ impl Gfx {
         let mut cols: Vec<Pixels> = TEX.iter().map(|t| jpeg(t.0)).collect();
         let nors: Vec<Pixels> = TEX[..7].iter().map(|t| jpeg(t.1)).collect();
         cols.iter_mut().enumerate().for_each(|(i, c)| crate::relief::sink(c, nors.get(i)));
+        cols.push(png(include_bytes!("../assets/textures/leaves.png")));
         let cols = texture(&device, &queue, &cols, TextureFormat::Rgba8UnormSrgb, true);
         let nors = texture(&device, &queue, &nors, TextureFormat::Rgba8Unorm, true);
         let mask = texture(&device, &queue, std::slice::from_ref(mask), TextureFormat::Rgba8Unorm, false);
@@ -284,9 +289,10 @@ impl Gfx {
         let bone = VertexBufferLayout { array_stride: 4, step_mode: VertexStepMode::Vertex, attributes: &vertex_attr_array![5 => Uint8x4] };
         let pl = |g: &[&BindGroupLayout]| device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: g, push_constant_ranges: &[] });
         let main_layout = pl(&[&frame_layout, &insts_layout]);
-        let empty = layout(&[]);
-        let empty_bind = bind(&empty, &[]);
-        let shadow_layout = pl(&[&empty, &insts_layout, &cascade_layout]);
+        // Shadows need nothing of the frame but the shape of leaves.
+        let cut = layout(&[entry(3, fs, samp(filt)), entry(5, fs, tex(d2a, fl))]);
+        let cut_bind = device.create_bind_group(&BindGroupDescriptor { label: None, layout: &cut, entries: &[BindGroupEntry { binding: 3, resource: S(&tile) }, BindGroupEntry { binding: 5, resource: T(&array(&cols)) }] });
+        let shadow_layout = pl(&[&cut, &insts_layout, &cascade_layout]);
         let ui_pl = pl(&[&ui_layout]);
         let sprite = VertexBufferLayout { array_stride: size_of::<Sprite>() as u64, step_mode: VertexStepMode::Instance, attributes: &vertex_attr_array![0 => Float32x3, 1 => Float32, 2 => Float32x3, 3 => Float32, 4 => Float32x4] };
         let make = |v: &str, f: &str, buffers: &[VertexBufferLayout], cull: bool, depth: bool| {
@@ -299,13 +305,14 @@ impl Gfx {
                 primitive: PrimitiveState { cull_mode: cull.then_some(Face::Back), ..Default::default() },
                 // Depth runs from 1 at the eye to 0 far away, which keeps distant walls from flickering.
                 depth_stencil: Some(DepthStencilState { format: DEPTH, depth_write_enabled: depth, depth_compare: if depth { CompareFunction::Greater } else { CompareFunction::GreaterEqual }, stencil: Default::default(), bias: Default::default() }),
-                multisample: MultisampleState { count: samples, ..Default::default() },
-                fragment: Some(FragmentState { module: &shader, entry_point: Some(f), compilation_options: Default::default(), targets: &[Some(ColorTargetState { format, blend, write_mask: ColorWrites::ALL })] }),
+                // The alpha of leaves says how much of the pixel they cover.
+                multisample: MultisampleState { count: samples, alpha_to_coverage_enabled: f == "fs_leaf", ..Default::default() },
+                fragment: Some(FragmentState { module: &shader, entry_point: Some(f), compilation_options: Default::default(), targets: &[Some(ColorTargetState { format, blend, write_mask: if f == "fs_leaf" { ColorWrites::COLOR } else { ColorWrites::ALL } })] }),
                 multiview: None,
                 cache: None,
             })
         };
-        let make_shadow = |v: &str, buffers: &[VertexBufferLayout]| {
+        let make_shadow = |v: &str, f: Option<&str>, buffers: &[VertexBufferLayout]| {
             device.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some(v),
                 layout: Some(&shadow_layout),
@@ -313,7 +320,7 @@ impl Gfx {
                 primitive: Default::default(),
                 depth_stencil: Some(DepthStencilState { format: DEPTH, depth_write_enabled: true, depth_compare: CompareFunction::Less, stencil: Default::default(), bias: DepthBiasState { constant: 2, slope_scale: 1.5, clamp: 0.0 } }),
                 multisample: Default::default(),
-                fragment: None,
+                fragment: f.map(|f| FragmentState { module: &shader, entry_point: Some(f), compilation_options: Default::default(), targets: &[] }),
                 multiview: None,
                 cache: None,
             })
@@ -349,8 +356,10 @@ impl Gfx {
             sky: make("vs_sky", "fs_sky", &[], false, false),
             sprite: make("vs_sprite", "fs_sprite", &[sprite], false, false),
             fall: make("vs_fall", "fs_sprite", &[], false, false),
-            shadow_world: make_shadow("vs_shadow_world", w1),
-            shadow_model: make_shadow("vs_shadow_model", &m1),
+            shadow_world: make_shadow("vs_shadow_world", None, w1),
+            shadow_model: make_shadow("vs_shadow_model", None, &m1),
+            leaf: make("vs_world", "fs_leaf", w1, false, true),
+            shadow_leaf: make_shadow("vs_shadow_leaf", Some("fs_shadow_leaf"), w1),
             ui: device.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some("ui"),
                 layout: Some(&ui_pl),
@@ -367,7 +376,7 @@ impl Gfx {
         let sprites = buf(512 * size_of::<Sprite>() as u64, BufferUsages::VERTEX);
         let (colour, depth) = targets(&device, &config, samples);
         let crevice = crevices(&device, &config, &crevice_layouts, &view, &depth);
-        let mut g = Gfx { device, queue, surface, config, samples, colour, depth, crevice, crevice_layouts, view, offscreen: None, pipes, frame, frame_bind, insts, insts_bind, insts_layout, shadow_layers, cascades, cascade_bind, empty_bind, ui_bind, ui_size, font, ui_verts, sprites, sun_at: [None; 3], roof_at: None, statics: vec![], models: vec![] };
+        let mut g = Gfx { device, queue, surface, config, samples, colour, depth, crevice, crevice_layouts, view, offscreen: None, pipes, frame, frame_bind, insts, insts_bind, insts_layout, shadow_layers, cascades, cascade_bind, cut_bind, ui_bind, ui_size, font, ui_verts, sprites, sun_at: [None; 3], roof_at: None, statics: vec![], models: vec![] };
         g.resize(w, h);
         g
     }
@@ -409,12 +418,15 @@ impl Gfx {
             .iter()
             .enumerate()
             .map(|(part, g)| {
-                let mut tri: Vec<(IVec2, [u32; 3])> = g.idx.chunks_exact(3).map(|t| (((Vec3::from(g.v[t[0] as usize].pos) + Vec3::from(g.v[t[1] as usize].pos) + Vec3::from(g.v[t[2] as usize].pos)).xz() / 3.0 / size + if size > CELL { 0.5 } else { 0.0 }).floor().as_ivec2(), [t[0], t[1], t[2]])).collect();
-                tri.sort_by_key(|t| (t.0.x, t.0.y));
+                let mut tri: Vec<((bool, i32, i32), [u32; 3])> = g.idx.chunks_exact(3).map(|t| {
+                    let c = ((Vec3::from(g.v[t[0] as usize].pos) + Vec3::from(g.v[t[1] as usize].pos) + Vec3::from(g.v[t[2] as usize].pos)).xz() / 3.0 / size + if size > CELL { 0.5 } else { 0.0 }).floor().as_ivec2();
+                    ((g.v[t[0] as usize].col[3] == Mat::Leaf as u8, c.x, c.y), [t[0], t[1], t[2]])
+                }).collect();
+                tri.sort_by_key(|t| t.0);
                 for same in tri.chunk_by(|a, b| a.0 == b.0) {
                     let (lo, hi) = same.iter().flat_map(|t| t.1).fold((Vec3::MAX, Vec3::MIN), |(l, h), i| (l.min(g.v[i as usize].pos.into()), h.max(g.v[i as usize].pos.into())));
                     let to = start + same.len() as u32 * 3;
-                    cells.push(Cell { part, from: start, to, lo, hi });
+                    cells.push(Cell { part, leaf: same[0].0.0, from: start, to, lo, hi });
                     start = to;
                 }
                 Geo { v: g.v.clone(), idx: tri.iter().flat_map(|t| t.1).collect(), ..default() }
@@ -577,22 +589,24 @@ impl Gfx {
                 continue;
             }
             let mut p = enc.begin_render_pass(&RenderPassDescriptor { depth_stencil_attachment: Some(RenderPassDepthStencilAttachment { view: layer, depth_ops: Some(Operations { load: LoadOp::Clear(1.0), store: StoreOp::Store }), stencil_ops: None }), ..Default::default() });
-            p.set_bind_group(0, &self.empty_bind, &[]);
+            p.set_bind_group(0, &self.cut_bind, &[]);
             p.set_bind_group(1, &self.insts_bind, &[]);
             p.set_bind_group(2, &self.cascade_bind, &[k as u32 * 256]);
-            p.set_pipeline(&self.pipes.shadow_world);
-            for s in self.statics.iter().flatten().filter(|s| s.shown && s.shadow && seen(&shadow_planes[k], s.b.centre, s.b.radius)) {
-                s.b.set(&mut p);
-                // Neighbours in the buffer go together.
-                let mut run = 0..0;
-                for c in s.cells.iter().filter(|c| c.part < 2 && right(s, c) && boxed(&shadow_planes[k], c)) {
-                    if c.from != run.end {
-                        p.draw_indexed(run, 0, 0..1);
-                        run = c.from..c.from;
+            for (pipe, leaf) in [(&self.pipes.shadow_world, false), (&self.pipes.shadow_leaf, true)] {
+                p.set_pipeline(pipe);
+                for s in self.statics.iter().flatten().filter(|s| s.shown && s.shadow && seen(&shadow_planes[k], s.b.centre, s.b.radius)) {
+                    s.b.set(&mut p);
+                    // Neighbours in the buffer go together.
+                    let mut run = 0..0;
+                    for c in s.cells.iter().filter(|c| c.part < 2 && c.leaf == leaf && right(s, c) && boxed(&shadow_planes[k], c)) {
+                        if c.from != run.end {
+                            p.draw_indexed(run, 0, 0..1);
+                            run = c.from..c.from;
+                        }
+                        run.end = c.to;
                     }
-                    run.end = c.to;
+                    p.draw_indexed(run, 0, 0..1);
                 }
-                p.draw_indexed(run, 0, 0..1);
             }
             p.set_pipeline(&self.pipes.shadow_model);
             for &(m, first, n) in shadow_runs.get(k).into_iter().flatten() {
@@ -633,11 +647,11 @@ impl Gfx {
                     c
                 })
                 .collect();
-            for (pipe, ground, part) in [(&self.pipes.world, false, 0), (&self.pipes.world_open, false, 1), (&self.pipes.ground, true, 0)] {
+            for (pipe, ground, part, leaf) in [(&self.pipes.world, false, 0, false), (&self.pipes.world_open, false, 1, false), (&self.pipes.ground, true, 0, false), (&self.pipes.leaf, false, 1, true)] {
                 p.set_pipeline(pipe);
                 for (s, cells) in near.iter().zip(&cells).filter(|(s, _)| s.ground == ground) {
                     s.b.set(&mut p);
-                    for c in cells.iter().filter(|c| s.ground || c.part % 2 == part) {
+                    for c in cells.iter().filter(|c| s.ground || c.part % 2 == part && c.leaf == leaf) {
                         p.draw_indexed(c.from..c.to, 0, 0..1);
                     }
                 }

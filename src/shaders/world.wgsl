@@ -89,6 +89,20 @@ fn place(p: vec4<f32>, i: u32, bone: vec4<u32>) -> vec3<f32> {
     return cascade * vec4(place(vec4(v.pos, 1.0), i, bone), 1.0);
 }
 
+struct Cut { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> }
+@vertex fn vs_shadow_leaf(v: V) -> Cut {
+    return Cut(cascade * vec4(v.pos, 1.0), v.uv);
+}
+@fragment fn fs_shadow_leaf(i: Cut) {
+    if sprig(i.uv).a < 0.5 { discard; }
+}
+/// Leaves from their sheet. Seen from afar they blur into the gaps, so they count for more there.
+fn sprig(uv: vec2<f32>) -> vec4<f32> {
+    let t = textureSample(cols, tile, uv, 10);
+    let step = 1024.0 * max(length(dpdx(uv)), length(dpdy(uv)));
+    return vec4(t.rgb, t.a * (1.0 + 0.1 * max(log2(step), 0.0)));
+}
+
 // ------------------------------------------------------------------ noise
 fn hash2(p: vec2<f32>) -> vec2<f32> {
     let q = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
@@ -254,7 +268,7 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
     let bump = (textureSample(nors, tile, i.uv, layer).xyz * 2.0 - 1.0) * vec3(1.7, 1.7, 1.0);
     let fw = fwidth(i.uv);
     var n = normalize(i.nor);
-    if !front && n.y < 0.98 && i.mat != 18u { n = -n; }
+    if !front && n.y < 0.98 { n = -n; }
     let flat_n = n;
     var col = i.col;
     var rough = 0.95;
@@ -275,7 +289,7 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
     } else if i.mat == 9u { // facade
         let w = i.world;
         let kind = u32(i.uv.y / 32.0);
-        let px = length(max(abs(dpdx(w)), abs(dpdy(w)))); // metres to a pixel
+        let px = length(max(abs(next.wx), abs(next.wy))); // metres to a pixel
         if kind > 5u && n.y > 0.2 {
             // Thirty years of weather, in patches as large as a room and as a sheet.
             col *= 0.72 + 0.56 * blobs(w.xz * 0.45 + 9.0);
@@ -379,6 +393,14 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
         metal *= 1.0 - s;
     }
     return finish(light(i.world, flat_n, n, col, rough, metal, open, pit), i.world);
+}
+
+@fragment fn fs_leaf(i: Out) -> @location(0) vec4<f32> {
+    let t = sprig(i.uv);
+    let cover = clamp((t.a - 0.5) / max(fwidth(t.a), 0.001) + 0.5, 0.0, 1.0);
+    if cover <= 0.0 { discard; }
+    let n = normalize(i.nor);
+    return vec4(finish(light(i.world, n, n, i.col * t.rgb, 0.95, 0.0, open_sky(i.world, n), 1.0), i.world).rgb, cover);
 }
 
 /// Steps to the next pixel, in the world and on the model.

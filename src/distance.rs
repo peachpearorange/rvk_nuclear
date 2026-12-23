@@ -90,7 +90,7 @@ pub fn suburbs(land: &Land, blast: &Blast) -> Vec<Geo> {
     let mut r = Rng::new(1968);
     let mut taken = HashSet::new();
     let square = |p: Vec2| ((p.x / 1000.0).floor() as i32, (p.y / 1000.0).floor() as i32);
-    // A tree is a handful of large leaves.
+    // A tree is a handful of large sprigs.
     let tree = |squares: &mut BTreeMap<(i32, i32), Geo>, r: &mut Rng, p: Vec2| {
         let (h, green) = (r.range(3.0, 8.5), *r.pick(&[Vec3::new(0.105, 0.125, 0.036), Vec3::new(0.1, 0.112, 0.055), Vec3::new(0.034, 0.055, 0.028)]));
         let y = land.height(p);
@@ -111,14 +111,13 @@ pub fn suburbs(land: &Land, blast: &Blast) -> Vec<Geo> {
             return;
         }
         g.mat = Mat::Leaf;
-        for _ in 0..7 {
+        for i in 0..7 {
             let d = Vec3::new(r.range(-0.22, 0.22), r.range(0.3, 0.85), r.range(-0.22, 0.22)) * h;
             let q = Quat::from_euler(EulerRot::YXZ, r.range(0.0, 6.28), r.range(-0.9, 0.9), r.range(0.0, 6.28));
-            let k = g.v.len() as u32;
-            for (x, z) in [(-0.6, -0.5), (0.7, -0.35), (0.0, 0.75)] {
-                g.vert(up(p, y) + d + q * Vec3::new(x, z, 0.0) * h * 0.4, (d - Vec3::Y * h * 0.3).normalize(), Vec3::X, Vec2::ZERO, green);
+            if i < 3 {
+                let along = q * Vec3::Y * h * 0.65;
+                sprig(g, BROAD, up(p, y) + d - along / 2.0, along, h * 0.65, 0.0, d - Vec3::Y * h * 0.3, green * 1.9);
             }
-            g.idx.extend([k, k + 1, k + 2]);
         }
     };
     while let [levels, pitched, n, rest @ ..] = raw {
@@ -201,7 +200,7 @@ pub struct Growth {
     pub h: f32,
 }
 impl Growth {
-    /// Trunks go into `wood` and leaves into `leaf`. From afar there are fewer and larger leaves in the same shape.
+    /// Trunks go into `wood` and leaves into `leaf`. From afar there are fewer and larger sprigs in the same shape.
     pub fn build(&self, ground: f32, wood: &mut Geo, leaf: &mut Geo, fine: bool) {
         let Growth { p, kind, h } = *self;
         let mut r = Rng::new((p.x.to_bits() as u64) << 21 ^ p.y.to_bits() as u64);
@@ -245,67 +244,76 @@ impl Growth {
                 }
             }
         }
-        // Leaves lie in a shell round the middle of the crown.
-        let all = (h * h * if kind == Tree::Willow { 60.0 } else { 9.0 }).clamp(110.0, 420.0);
-        let (n, size) = if fine { (all, 1.0) } else { (all / 12.0, 3.1) };
-        let size = size * (h * if kind == Tree::Willow { 0.13 } else { 0.05 } + 0.13);
+        // Sprigs grow outwards in a shell round the middle of the crown.
+        let all = (h * h * if kind == Tree::Willow { 14.0 } else { 2.6 }).clamp(50.0, 150.0);
+        let (n, size) = if fine { (all, 1.0) } else { (all / 6.0, 1.9) };
+        let size = size * (h * if kind == Tree::Willow { 0.24 } else { 0.1 } + 0.3);
+        // Rowan has its own colours in the picture; the others are grey there.
+        let tint = if kind == Tree::Rowan { Vec3::splat(0.65) } else { green * 1.9 };
         let lumps = r.u() % 9999;
-        for _ in 0..n as u32 {
+        for i in 0..n as u32 {
             let turn = Vec2::from_angle(r.range(0.0, 6.2832));
-            let (c, n) = if kind == Tree::Spruce {
-                let t = 1.0 - r.f().sqrt();
-                let wide = (1.0 - t) * h * 0.2 * (0.7 + 0.5 * ((t * h * 1.3).fract())) * r.range(0.6, 1.0);
-                (up(turn * wide, h * (0.1 + 0.9 * t)), up(turn, 0.5))
-            } else {
-                let y = r.range(-1.0, 1.0f32);
-                let d = up(turn * (1.0 - y * y).sqrt(), y);
-                let (round, mid) = match kind {
-                    Tree::Birch => (Vec3::new(0.3, 0.37, 0.3), 0.62),
-                    Tree::Poplar => (Vec3::new(0.17, 0.42, 0.17), 0.56),
-                    Tree::Rowan => (Vec3::new(0.36, 0.33, 0.36), 0.62),
-                    _ => (Vec3::new(0.6, 0.45, 0.6), 0.42),
-                };
-                let lump = 0.6 + 0.65 * noise(Vec2::new(d.x + d.y, d.z - d.y) * 1.9 + 7.0, lumps);
-                (d * round * h * lump * r.f().powf(0.3) + Vec3::Y * h * mid, d + Vec3::Y * 0.5)
+            if kind == Tree::Spruce {
+                // Whorls of boughs, the lowest the longest, and a spire.
+                let t = 1.0 - (1.0 - i as f32 / n).sqrt();
+                let long = ((1.0 - t) * h * 0.24 + 0.25) * r.range(0.8, 1.15);
+                let o = foot + up(lean * t, h * (0.08 + 0.86 * t));
+                let along = if i + 2 > n as u32 { Vec3::Y } else { up(turn, 0.9 * t - 0.25) };
+                let wide = if fine { 0.6 } else { 1.3 };
+                sprig(leaf, SPRUCE, o, along.normalize() * long, long * wide, r.range(-0.9, 0.9), up(turn, 0.7), tint * r.range(0.7, 1.25));
+                continue;
+            }
+            let y = r.range(-1.0, 1.0f32);
+            let d = up(turn * (1.0 - y * y).sqrt(), y);
+            let (round, mid) = match kind {
+                Tree::Birch => (Vec3::new(0.3, 0.37, 0.3), 0.62),
+                Tree::Poplar => (Vec3::new(0.17, 0.42, 0.17), 0.56),
+                Tree::Rowan => (Vec3::new(0.36, 0.33, 0.36), 0.62),
+                _ => (Vec3::new(0.6, 0.45, 0.6), 0.42),
             };
-            let deep = (c - Vec3::Y * h * 0.55).length() / (h * 0.4);
+            let lump = 0.6 + 0.65 * noise(Vec2::new(d.x + d.y, d.z - d.y) * 1.9 + 7.0, lumps);
+            let deep = r.f().powf(0.4);
+            let c = d * round * h * lump * deep + Vec3::Y * h * mid;
             let c = foot + c + up(lean * (c.y / h), 0.0);
-            let s = size * r.range(0.7, 1.3);
-            let q = Quat::from_euler(EulerRot::YXZ, r.range(0.0, 6.28), r.range(-0.9, 0.9), r.range(0.0, 6.28));
-            let mut col = green * r.range(0.65, 1.3) * (0.55 + 0.45 * deep.min(1.0));
-            if kind == Tree::Rowan && r.chance(0.1) {
-                col = Vec3::new(0.3, 0.035, 0.012);
-            }
-            let k = leaf.v.len() as u32;
-            for (x, y) in [(-0.6, -0.5), (0.7, -0.35), (0.0, 0.75)] {
-                leaf.vert(c + q * Vec3::new(x * s, y * s, 0.0), n.normalize(), Vec3::X, Vec2::ZERO, col);
-            }
-            leaf.idx.extend([k, k + 1, k + 2]);
+            let s = size * r.range(0.75, 1.25);
+            let along = (d + Vec3::new(r.range(-0.6, 0.6), r.range(0.0, 1.0), r.range(-0.6, 0.6))).normalize_or(Vec3::Y) * s;
+            let piece = match kind {
+                Tree::Willow => WILLOW,
+                Tree::Rowan => ROWAN,
+                _ => BROAD,
+            };
+            sprig(leaf, piece, c - along * 0.6, along, s, r.range(-1.6, 1.6), d + Vec3::Y * 0.5, tint * r.range(0.7, 1.25) * (0.55 + 0.45 * deep));
         }
     }
 }
 
-/// Leaves in tufts, with spikes over them: pods by now, and here and there a late flower.
+/// Pieces of leaves.png: left, top, width, height.
+const BROAD: [f32; 4] = [0.0, 0.0, 0.5, 0.5];
+const WILLOW: [f32; 4] = [0.5, 0.0, 0.5, 0.5];
+const ROWAN: [f32; 4] = [0.0, 0.5, 0.5, 0.5];
+const SPRUCE: [f32; 4] = [0.5, 0.5, 0.25, 0.5];
+const LUPIN: [[f32; 4]; 2] = [[0.75, 0.5, 0.25, 0.25], [0.75, 0.75, 0.25, 0.25]];
+
+/// A piece of the picture growing from `o`, `along` tall and `wide`, rolled round its stem and lit as if it faced `n`.
+#[allow(clippy::too_many_arguments)]
+fn sprig(g: &mut Geo, [u, v, w, h]: [f32; 4], o: Vec3, along: Vec3, wide: f32, roll: f32, n: Vec3, col: Vec3) {
+    let flat = along.cross(Vec3::Y).normalize_or(Vec3::X);
+    let side = Quat::from_axis_angle(along.normalize(), roll) * flat * wide / 2.0;
+    let k = g.v.len() as u32;
+    for (p, x, y) in [(o - side, 0.0, 1.0), (o + side, 1.0, 1.0), (o + side + along, 1.0, 0.0), (o - side + along, 0.0, 0.0)] {
+        g.vert(p, n.normalize(), Vec3::X, Vec2::new(u + w * x, v + h * y), col);
+    }
+    g.idx.extend([k, k + 1, k + 2, k, k + 2, k + 3]);
+}
+
+/// Mostly in seed by now, and here and there a late flower.
 fn lupin(foot: Vec3, h: f32, r: &mut Rng, leaf: &mut Geo, fine: bool) {
-    let mut tri = |p: [Vec3; 3], col: Vec3| {
-        let k = leaf.v.len() as u32;
-        p.iter().for_each(|p| { leaf.vert(*p, Vec3::Y, Vec3::X, Vec2::ZERO, col); });
-        leaf.idx.extend([k, k + 1, k + 2]);
-    };
-    let green = Vec3::new(0.075, 0.105, 0.045);
-    for _ in 0..if fine { 9 } else { 3 } {
-        let c = foot + up(Vec2::from_angle(r.range(0.0, 6.28)) * 1.7 * r.f().sqrt(), 0.0);
-        let size = if fine { 1.0 } else { 1.9 };
-        for i in 0..if fine { 7 } else { 2 } {
-            let a = i as f32 * 0.9 + r.range(-0.3, 0.3);
-            let (d, s) = (Vec2::from_angle(a), Vec2::from_angle(a).perp());
-            let (far, y) = (0.42 * size, h * r.range(0.3, 0.62));
-            tri([c + up(d * 0.05, y * 0.5), c + up(d * far + s * 0.15 * size, y), c + up(d * far - s * 0.15 * size, y * 0.9)], green * r.range(0.7, 1.3));
-        }
-        for _ in 0..if fine { 2 } else { 0 } {
-            let (o, s) = (c + up(Vec2::from_angle(r.range(0.0, 6.28)) * 0.15, h * 0.5), Vec2::from_angle(r.range(0.0, 6.28)) * 0.045);
-            let col = if r.chance(0.12) { Vec3::new(0.09, 0.07, 0.3) } else { Vec3::new(0.09, 0.065, 0.04) };
-            tri([o - up(s, 0.0), o + up(s, 0.0), o + Vec3::Y * h * 0.5], col);
+    for _ in 0..if fine { 8 } else { 3 } {
+        let c = foot + up(Vec2::from_angle(r.range(0.0, 6.28)) * 1.7 * r.f().sqrt(), -0.03);
+        let (turn, piece, col) = (r.range(0.0, 3.14), LUPIN[r.chance(0.2) as usize], Vec3::splat(r.range(0.5, 0.85)));
+        for i in 0..if fine { 2 } else { 1 } {
+            let wide = h * if fine { 1.1 } else { 2.2 };
+            sprig(leaf, piece, c, Vec3::Y * h * r.range(0.9, 1.1), wide, turn + i as f32 * 1.57, Vec3::Y, col);
         }
     }
 }

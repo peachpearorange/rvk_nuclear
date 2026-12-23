@@ -33,7 +33,7 @@ pub enum Mat {
     /// Bare worn steel.
     Steel,
     Leather,
-    /// Leaves, lit from outside the crown whichever side you see.
+    /// Sprigs cut out of leaves.png, lit from outside the crown whichever side you see.
     Leaf,
     /// Hills and mountains beyond the map.
     Land,

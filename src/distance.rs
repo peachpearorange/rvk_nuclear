@@ -100,7 +100,7 @@ pub fn suburbs(land: &Land, blast: &Blast) -> Vec<Geo> {
         let g = squares.entry(square(p)).or_default();
         // Whoever stands at the edge of the map sees these well.
         if p.abs().cmple(Vec2::new(1700.0, 1780.0)).all() {
-            let kind = *r.pick(&[Tree::Birch, Tree::Spruce]);
+            let kind = *r.pick(&[Tree::Birch, Tree::Spruce, Tree::Poplar]);
             let (mut wood, mut leaf) = (Geo::of(Mat::Paint), Geo::of(Mat::Leaf));
             Growth { p, kind, h }.build(y, &mut wood, &mut leaf, false);
             for part in [wood, leaf] {
@@ -187,6 +187,12 @@ pub enum Tree {
     Birch,
     Willow,
     Spruce,
+    /// Alaskan: planted all over town, and comes up again from its roots.
+    Poplar,
+    /// Birds carry the berries into the ruins.
+    Rowan,
+    /// Not a tree but a patch of plants, on bare gravel.
+    Lupin,
 }
 #[derive(Clone, Copy)]
 pub struct Growth {
@@ -200,23 +206,30 @@ impl Growth {
         let Growth { p, kind, h } = *self;
         let mut r = Rng::new((p.x.to_bits() as u64) << 21 ^ p.y.to_bits() as u64);
         let foot = up(p, ground - 0.2);
+        if kind == Tree::Lupin {
+            return lupin(foot + Vec3::Y * 0.2, h, &mut r, leaf, fine);
+        }
         let bark = match kind {
             Tree::Birch => Vec3::new(0.36, 0.33, 0.29),
             Tree::Willow => Vec3::new(0.16, 0.13, 0.1),
             Tree::Spruce => Vec3::new(0.13, 0.09, 0.07),
+            Tree::Poplar => Vec3::new(0.25, 0.25, 0.21),
+            _ => Vec3::new(0.2, 0.17, 0.15),
         };
         let green = match kind {
             Tree::Birch if r.chance(0.16) => Vec3::new(0.21, 0.155, 0.035),
             Tree::Birch => Vec3::new(0.105, 0.125, 0.036),
             Tree::Willow => Vec3::new(0.1, 0.112, 0.055),
             Tree::Spruce => Vec3::new(0.034, 0.055, 0.028),
+            Tree::Poplar => Vec3::new(0.085, 0.135, 0.032),
+            _ => Vec3::new(0.075, 0.11, 0.035),
         } * r.range(0.8, 1.2);
         // Salt wind from the sea bends them all a little the same way.
         let lean = Vec2::new(0.07, 0.03) * h;
         let stems = match kind {
             Tree::Birch => 1 + r.u() % 3,
-            Tree::Willow => 3,
-            Tree::Spruce => 1,
+            Tree::Willow | Tree::Rowan => 3,
+            _ => 1,
         };
         for _ in 0..if fine { stems } else { 1 } {
             let out = if stems > 1 { Vec2::from_angle(r.range(0.0, 6.28)) * h * 0.14 } else { Vec2::ZERO };
@@ -246,20 +259,53 @@ impl Growth {
             } else {
                 let y = r.range(-1.0, 1.0f32);
                 let d = up(turn * (1.0 - y * y).sqrt(), y);
-                let round = if kind == Tree::Birch { Vec3::new(0.3, 0.37, 0.3) } else { Vec3::new(0.6, 0.45, 0.6) };
+                let (round, mid) = match kind {
+                    Tree::Birch => (Vec3::new(0.3, 0.37, 0.3), 0.62),
+                    Tree::Poplar => (Vec3::new(0.17, 0.42, 0.17), 0.56),
+                    Tree::Rowan => (Vec3::new(0.36, 0.33, 0.36), 0.62),
+                    _ => (Vec3::new(0.6, 0.45, 0.6), 0.42),
+                };
                 let lump = 0.6 + 0.65 * noise(Vec2::new(d.x + d.y, d.z - d.y) * 1.9 + 7.0, lumps);
-                (d * round * h * lump * r.f().powf(0.3) + Vec3::Y * h * if kind == Tree::Birch { 0.62 } else { 0.42 }, d + Vec3::Y * 0.5)
+                (d * round * h * lump * r.f().powf(0.3) + Vec3::Y * h * mid, d + Vec3::Y * 0.5)
             };
             let deep = (c - Vec3::Y * h * 0.55).length() / (h * 0.4);
             let c = foot + c + up(lean * (c.y / h), 0.0);
             let s = size * r.range(0.7, 1.3);
             let q = Quat::from_euler(EulerRot::YXZ, r.range(0.0, 6.28), r.range(-0.9, 0.9), r.range(0.0, 6.28));
-            let col = green * r.range(0.65, 1.3) * (0.55 + 0.45 * deep.min(1.0));
+            let mut col = green * r.range(0.65, 1.3) * (0.55 + 0.45 * deep.min(1.0));
+            if kind == Tree::Rowan && r.chance(0.1) {
+                col = Vec3::new(0.3, 0.035, 0.012);
+            }
             let k = leaf.v.len() as u32;
             for (x, y) in [(-0.6, -0.5), (0.7, -0.35), (0.0, 0.75)] {
                 leaf.vert(c + q * Vec3::new(x * s, y * s, 0.0), n.normalize(), Vec3::X, Vec2::ZERO, col);
             }
             leaf.idx.extend([k, k + 1, k + 2]);
+        }
+    }
+}
+
+/// Leaves in tufts, with spikes over them: pods by now, and here and there a late flower.
+fn lupin(foot: Vec3, h: f32, r: &mut Rng, leaf: &mut Geo, fine: bool) {
+    let mut tri = |p: [Vec3; 3], col: Vec3| {
+        let k = leaf.v.len() as u32;
+        p.iter().for_each(|p| { leaf.vert(*p, Vec3::Y, Vec3::X, Vec2::ZERO, col); });
+        leaf.idx.extend([k, k + 1, k + 2]);
+    };
+    let green = Vec3::new(0.075, 0.105, 0.045);
+    for _ in 0..if fine { 9 } else { 3 } {
+        let c = foot + up(Vec2::from_angle(r.range(0.0, 6.28)) * 1.7 * r.f().sqrt(), 0.0);
+        let size = if fine { 1.0 } else { 1.9 };
+        for i in 0..if fine { 7 } else { 2 } {
+            let a = i as f32 * 0.9 + r.range(-0.3, 0.3);
+            let (d, s) = (Vec2::from_angle(a), Vec2::from_angle(a).perp());
+            let (far, y) = (0.42 * size, h * r.range(0.3, 0.62));
+            tri([c + up(d * 0.05, y * 0.5), c + up(d * far + s * 0.15 * size, y), c + up(d * far - s * 0.15 * size, y * 0.9)], green * r.range(0.7, 1.3));
+        }
+        for _ in 0..if fine { 2 } else { 0 } {
+            let (o, s) = (c + up(Vec2::from_angle(r.range(0.0, 6.28)) * 0.15, h * 0.5), Vec2::from_angle(r.range(0.0, 6.28)) * 0.045);
+            let col = if r.chance(0.12) { Vec3::new(0.09, 0.07, 0.3) } else { Vec3::new(0.09, 0.065, 0.04) };
+            tri([o - up(s, 0.0), o + up(s, 0.0), o + Vec3::Y * h * 0.5], col);
         }
     }
 }
@@ -396,15 +442,40 @@ pub fn grow(city: &City, blast: &Blast, cover: &Cover, room: &mut Room, free: &d
             if dice >= ground * clump * alive || city.water(p).is_some() || !cover_free(city, p, inside) || !free(p) || !room.free(p, 0.6) {
                 continue;
             }
-            let conifer = noise(p / 80.0, 77) > 0.62;
-            let kind = if conifer && kind < 0.6 { Tree::Spruce } else if kind < 0.62 { Tree::Birch } else { Tree::Willow };
+            // Radiation is hard on spruce, and burnt ones do not come up again: near the bomb there are few, and young.
+            let far = ((p.distance(blast.zero) - 500.0) / 1200.0).clamp(0.0, 1.0);
+            let kind = if noise(p / 80.0, 77) > 0.62 && kind < 0.6 * far {
+                Tree::Spruce
+            } else if inside.is_none() && noise(p / 50.0, 41) > 0.6 && kind < 0.7 {
+                Tree::Poplar
+            } else if kind > if inside.is_some() { 0.6 } else { 0.87 } {
+                Tree::Rowan
+            } else if kind < 0.55 {
+                Tree::Birch
+            } else {
+                Tree::Willow
+            };
             let h = match kind {
                 Tree::Birch => 2.6 + 5.0 * tall * tall.sqrt(),
-                Tree::Willow => 1.1 + 1.5 * tall,
-                Tree::Spruce => 3.0 + 8.5 * tall,
+                Tree::Willow => 1.1 + 3.4 * tall * tall,
+                Tree::Spruce => (3.0 + 8.5 * tall) * (0.4 + 0.6 * far),
+                Tree::Poplar => 4.5 + 9.5 * tall,
+                _ => 2.2 + 3.6 * tall,
             };
             room.take(p, 0.8);
             trees.push(Growth { p, kind, h });
+        }
+    }
+    // Lupin takes the gravel, in patches that run together.
+    const APART: f32 = 3.0;
+    for j in 0..(2.0 * half.y / APART) as i32 {
+        for i in 0..(2.0 * half.x / APART) as i32 {
+            let p = (Vec2::new(i as f32, j as f32) + Vec2::new(r.f(), r.f())) * APART - half;
+            let (dice, h, m) = (r.f(), r.range(0.55, 0.95), cover.at(p));
+            let alive = p.distance(blast.zero) > blast.crater_r * 3.0;
+            if alive && noise(p / 60.0, 53) > 0.74 && dice < 0.75 && m.max_element() < 0.2 && city.water(p).is_none() && cover_free(city, p, city.building_at(p)) && city.building_at(p).is_none() && free(p) && room.free(p, 0.3) {
+                trees.push(Growth { p, kind: Tree::Lupin, h });
+            }
         }
     }
     trees
@@ -447,7 +518,7 @@ pub fn shadows(city: &City, blast: &Blast, church: &Church, trees: &[Growth], co
         fill(lo, hi, &|p| inside(&b.poly, p).then_some(high));
     }
     for t in trees.iter().filter(|t| t.h > 2.5) {
-        let wide = t.h * if t.kind == Tree::Spruce { 0.13 } else { 0.26 };
+        let wide = t.h * if matches!(t.kind, Tree::Spruce | Tree::Poplar) { 0.13 } else { 0.26 };
         fill(t.p - wide, t.p + wide, &|p| (p.distance(t.p) < wide).then(|| city.ground(p) + t.h * 0.8));
     }
     let c = church.at(0.0, 30.0);
@@ -510,6 +581,9 @@ mod tests {
         let mut room = Room::default();
         let cars = park(&city, &blast, &cover, &mut room, &|p| city.building_at(p).is_none());
         let trees = grow(&city, &blast, &cover, &mut room, &|_| true);
+        for k in [Tree::Birch, Tree::Willow, Tree::Spruce, Tree::Poplar, Tree::Rowan, Tree::Lupin] {
+            println!("{k:?} {}", trees.iter().filter(|t| t.kind == k).count());
+        }
         println!("{} cars, {} trees", cars.len(), trees.len());
         assert!(cars.len() > 2500 && trees.len() > 3000);
         assert!(cars.iter().all(|c| city.building_at(c.0).is_none()));

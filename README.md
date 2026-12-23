@@ -114,7 +114,7 @@ and the map is wrong near Tjörnin.
 
 - `src/distance.rs`: what makes the city look full from afar. The mountains and islands around it (`tools/bake_land.py` turns
   a public elevation model into `assets/city/land.bin`), the real houses of the suburbs east and south of the map
-  (`tools/bake_suburbs.py`, `suburbs.bin`; only a backdrop), 17,000 trees that have grown since, parked cars, and shadows
+  (`tools/bake_suburbs.py`, `suburbs.bin`; only a backdrop), some 20,000 trees that have grown since (birch, willow, poplar, rowan, and spruce away from the bomb) and lupin on the gravel, parked cars, and shadows
   beyond the shadow maps, worked out once at the start as the sun never moves.
 - `src/gfx.rs` and `src/shaders/`: the renderer. Three shadow maps, fog, a few point lights, one vertex format. `src/relief.rs` works out from each texture where its hollows are, for small shadows in the surface; `crevice.wgsl` darkens corners and creases at half resolution.
 - `src/creatures.rs`: people and creatures. Bodies are blobs of clay melted together and meshed (`src/sculpt.rs`), then moved by

@@ -873,9 +873,9 @@ impl<'a> Plan<'a> {
     fn bare(&self, room: usize) -> bool {
         Rng::new(self.seed * 1031 + room as u64).chance(0.3)
     }
-    /// Furnished by homes.rs: an ordinary home, a shop or an office.
+    /// Furnished by homes.rs.
     fn homely(&self) -> bool {
-        matches!(&*self.b.usage, "home" | "shop" | "office") && ![Some(stories::BED.1), Some(stories::CELL_FOUR.1)].contains(&self.b.name.as_deref())
+        matches!(&*self.b.usage, "home" | "shop" | "office" | "food" | "bar" | "hotel") && ![Some(stories::BED.1), Some(stories::CELL_FOUR.1)].contains(&self.b.name.as_deref())
     }
     fn raise(&self, city: &City, blast: &Blast, cover: &Cover, out: &mut Built, frame: &mut Frame) {
         let who = details::faction(city, blast, self.o);
@@ -1907,9 +1907,12 @@ pub const USED: &[Furniture] = &[
     f("desk", 1.0, 0.48, 0.79, 0.79, Container),
     f("table", 0.9, 0.33, 0.55, 0.55, Scenery),
     f("shop_counter", 0.83, 0.32, 0.92, 0.92, Container),
+    f("bar_counter", 0.8, 0.32, 1.08, 1.08, Container),
     f("drinks_cooler", 0.36, 0.33, 1.96, 0.0, Container),
     f("filing_cabinet", 0.24, 0.31, 1.32, 1.32, Container),
 ];
+/// The end of a counter, for a computer to stand on.
+pub static TILL: Furniture = f("shop_counter", 0.9, 0.32, 0.92, 0.92, Container);
 const OFFICE: &[Furniture] = &[
     f("desk", 1.0, 0.48, 0.79, 0.79, Container),
     f("desk", 1.0, 0.48, 0.79, 0.79, Container),

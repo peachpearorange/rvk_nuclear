@@ -322,36 +322,43 @@ mod tests {
                     b.shapes.drain(..).for_each(|s| solids.add(2, s));
                 }
             }
-            // Once with every door inside unlocked, and once as it is.
             let mut found = [0, 0];
-            for (k, bare) in [true, false].into_iter().enumerate() {
-                if bare && locked {
-                    continue;
-                }
-                b.props.iter().filter(|_| !bare).for_each(|p| fit(&mut solids, p));
-                let mut todo: Vec<Vec3> = b.doors.iter().map(|(p, o)| *p + *o * 1.2).map(|p| up(p, solids.floor(&city, p, plan.y0 + 0.5))).collect();
-                if todo.is_empty() {
-                    continue;
-                }
-                let mut near: Vec<(Vec3, f32)> = b.props.iter().filter(|p| !matches!(p.kind, PropKind::Scenery | PropKind::Door(_)) && (p.pos.y - plan.y0).abs() < 1.5 && inside(&plan.b.poly, p.pos.xz())).map(|p| (p.pos, f32::MAX)).collect();
-                let mut seen = HashSet::new();
-                let mut inside_it = false;
-                while let Some(p) = todo.pop() {
-                    if !seen.insert((p * Vec3::new(3.0, 1.0, 3.0)).round().as_ivec3()) || edge(&plan.b.poly, p.xz()) > 3.0 && !inside(&plan.b.poly, p.xz()) {
+            // Long steps miss some of the narrow doorways, so before anything is given up for lost it is looked for in shorter ones.
+            for fine in [1.0, 2.0] {
+                // Once with every door inside unlocked, and once as it is.
+                found = [0, 0];
+                for (k, bare) in [true, false].into_iter().enumerate() {
+                    if bare && locked {
                         continue;
                     }
-                    inside_it |= inside(&plan.b.poly, p.xz()) && edge(&plan.b.poly, p.xz()) > 0.5 && (p.y - plan.y0).abs() < 1.0;
-                    near.iter_mut().for_each(|n| n.1 = n.1.min(n.0.distance(p)));
-                    for d in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
-                        let q = slide(&city, &solids, p, d * 0.33, RADIUS, HEIGHT);
-                        todo.push(q.with_y(solids.floor(&city, q.xz(), q.y + 0.5)));
+                    b.props.iter().filter(|_| !bare).for_each(|p| fit(&mut solids, p));
+                    let mut todo: Vec<Vec3> = b.doors.iter().map(|(p, o)| *p + *o * 1.2).map(|p| up(p, solids.floor(&city, p, plan.y0 + 0.5))).collect();
+                    if todo.is_empty() {
+                        continue;
+                    }
+                    let mut near: Vec<(Vec3, f32)> = b.props.iter().filter(|p| !matches!(p.kind, PropKind::Scenery | PropKind::Door(_)) && (p.pos.y - plan.y0).abs() < 1.5 && inside(&plan.b.poly, p.pos.xz())).map(|p| (p.pos, f32::MAX)).collect();
+                    let mut seen = HashSet::new();
+                    let mut inside_it = false;
+                    while let Some(p) = todo.pop() {
+                        if !seen.insert((p * Vec3::new(3.0 * fine, 1.0, 3.0 * fine)).round().as_ivec3()) || edge(&plan.b.poly, p.xz()) > 3.0 && !inside(&plan.b.poly, p.xz()) {
+                            continue;
+                        }
+                        inside_it |= inside(&plan.b.poly, p.xz()) && edge(&plan.b.poly, p.xz()) > 0.5 && (p.y - plan.y0).abs() < 1.0;
+                        near.iter_mut().for_each(|n| n.1 = n.1.min(n.0.distance(p)));
+                        for d in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
+                            let q = slide(&city, &solids, p, d * 0.33 / fine, RADIUS, HEIGHT);
+                            todo.push(q.with_y(solids.floor(&city, q.xz(), q.y + 0.5)));
+                        }
+                    }
+                    if locked {
+                        into += inside_it as i32;
+                    } else {
+                        found[k] = near.iter().filter(|n| n.1 < 1.9).count();
+                        things += (bare && fine == 1.0) as usize * found[k];
                     }
                 }
-                if locked {
-                    into += inside_it as i32;
-                } else {
-                    found[k] = near.iter().filter(|n| n.1 < 1.9).count();
-                    things += bare as usize * found[k];
+                if found[0] <= found[1] {
+                    break;
                 }
             }
             lost += found[0].saturating_sub(found[1]);

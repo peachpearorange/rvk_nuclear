@@ -1,4 +1,4 @@
-//! Models of what stands about in shops and offices, made in the same way as those in homeware.rs.
+//! Models of what stands about in shops, offices, cafés, bars and hotels, made in the same way as those in homeware.rs.
 use crate::city::Rng;
 use crate::geo::Mat::*;
 use crate::gfx::Rigged;
@@ -15,9 +15,10 @@ const RED: Vec3 = v3(0.4, 0.05, 0.04);
 const CLOTHES: [Vec3; 7] = [v3(0.08, 0.1, 0.17), v3(0.33, 0.09, 0.07), v3(0.36, 0.33, 0.26), v3(0.07, 0.14, 0.1), v3(0.34, 0.24, 0.06), v3(0.05, 0.05, 0.055), v3(0.2, 0.16, 0.24)];
 
 #[cfg(test)]
-pub const ALL: [&str; 31] = [
+pub const ALL: [&str; 46] = [
     "gondola", "shop_counter", "cash_register", "clothes_rail", "mannequin", "shoes", "shopping_basket", "shopping_trolley", "drinks_cooler", "display_case", "sale_poster", "carton", "flour_bag", "bar_stool", "salon_chair", "folded_clothes",
     "record_bin", "swivel_chair", "filing_cabinet", "typewriter", "paper_tray", "whiteboard", "copier", "water_cooler", "meeting_table", "partition", "binders_row", "notice_board", "coffee_machine", "wastebasket", "calendar",
+    "cafe_table", "bar_counter", "back_bar", "beer_taps", "booth", "pastry_case", "menu_board", "steel_table", "keg", "jukebox", "dartboard", "disco_ball", "speaker", "key_rack", "luggage_cart",
 ];
 
 /// Letters on a wall sign, of boards: only the few that are needed.
@@ -510,6 +511,239 @@ pub fn piece(name: &str, m: &mut Rigged) -> bool {
                 let c = if i < 17 { RED } else { BLACK * 2.0 };
                 m.b(Paint, [-0.12 + (i % 7) as f32 * 0.04, -0.05 - (i / 7) as f32 * 0.032, 0.006], [0.008, 0.006, 0.0005], 0.0, c);
             }
+        }
+        // ------------------------------------------------------------------ cafés, bars and hotels
+        "cafe_table" => {
+            m.lathe(Metal, Vec3::ZERO, Y, &[[0.0, 0.0], [0.21, 0.0], [0.21, 0.012], [0.04, 0.035], [0.03, 0.06]], 22, BLACK * 1.5);
+            m.cyl(Metal, [0.0, 0.03, 0.0], Y, 0.03, 0.68, BLACK * 1.5);
+            m.lathe(Planks, Y * 0.71, Y, &[[0.0, 0.0], [0.335, 0.0], [0.345, 0.01], [0.345, 0.024], [0.335, 0.03], [0.0, 0.03]], 28, TEAK);
+        }
+        "bar_counter" => {
+            let dark = TEAK * 0.55;
+            m.b(Planks, [0.0, 0.55, -0.02], [0.8, 0.49, 0.22], 0.004, dark);
+            m.b(Planks, [0.0, 0.03, -0.04], [0.8, 0.03, 0.2], 0.002, BLACK);
+            m.b(Planks, [0.0, 1.06, 0.02], [0.8, 0.022, 0.3], 0.01, TEAK);
+            for x in [-0.53, 0.0, 0.53] {
+                m.b(Planks, [x, 0.56, 0.205], [0.23, 0.38, 0.01], 0.006, dark * 1.4);
+                m.b(Planks, [x, 0.56, 0.216], [0.17, 0.32, 0.006], 0.004, dark);
+            }
+            // For the feet.
+            m.rod(Steel, &[[-0.8, 0.2, 0.28], [0.8, 0.2, 0.28]], 0.02, BRASS);
+            for x in [-0.6, 0.6] {
+                m.rod(Steel, &[[x, 0.2, 0.28], [x, 0.24, 0.19]], 0.012, BRASS);
+            }
+        }
+        "back_bar" => {
+            let dark = TEAK * 0.55;
+            m.b(Planks, [0.0, 0.45, 0.0], [0.79, 0.45, 0.16], 0.004, dark);
+            for x in [-0.4, 0.4] {
+                front(m, [x, 0.46, 0.168], [0.38, 0.4], 0.001, dark * 1.3);
+            }
+            m.b(Planks, [0.0, 0.915, 0.0], [0.8, 0.015, 0.175], 0.004, TEAK);
+            m.b(Gloss, [0.0, 1.47, -0.15], [0.74, 0.53, 0.004], 0.0, v3(0.12, 0.15, 0.15));
+            for x in [-0.77, 0.77] {
+                m.b(Planks, [x, 1.47, -0.06], [0.03, 0.54, 0.1], 0.004, dark);
+            }
+            m.b(Planks, [0.0, 2.03, -0.05], [0.8, 0.03, 0.12], 0.008, dark);
+            for y in [1.28, 1.64] {
+                m.b(Planks, [0.0, y, -0.07], [0.74, 0.01, 0.075], 0.002, TEAK);
+            }
+            // What is left of the bottles.
+            for y in [0.93, 1.29, 1.65] {
+                for i in 0..13 {
+                    if r.chance(0.6) {
+                        let c = *r.pick(&[v3(0.05, 0.15, 0.06), v3(0.3, 0.14, 0.03), v3(0.1, 0.05, 0.03), v3(0.3, 0.33, 0.32), v3(0.05, 0.1, 0.25)]);
+                        let h = r.range(0.85, 1.1);
+                        let o = v3(-0.66 + i as f32 * 0.11, y, -0.07);
+                        m.lathe(Gloss, o, Y, &[[0.0, 0.0], [0.036, 0.002], [0.036, 0.16 * h], [0.013, 0.21 * h], [0.013, 0.26 * h], [0.0, 0.262 * h]], 12, c);
+                        m.lathe(Cloth, o, Y, &[[0.0365, 0.05], [0.0368, 0.05], [0.0368, 0.12], [0.0365, 0.12]], 12, PAPER);
+                    }
+                }
+            }
+        }
+        "beer_taps" => {
+            for x in [-0.17, 0.17] {
+                m.cyl(Steel, [x, 0.0, 0.0], Y, 0.022, 0.28, BRASS);
+            }
+            m.cyl(Steel, [-0.24, 0.3, 0.0], X, 0.038, 0.48, BRASS);
+            for (x, c) in [(-0.16, RED), (0.0, v3(0.05, 0.12, 0.3)), (0.16, v3(0.45, 0.33, 0.06))] {
+                // The spouts are on the side of whoever pours.
+                m.rod(Steel, &[[x, 0.3, -0.03], [x, 0.29, -0.09], [x, 0.22, -0.1]], 0.009, CHROME);
+                m.b(Plastic, [x, 0.42, -0.04], [0.02, 0.075, 0.012], 0.008, c);
+                m.lathe(Paint, v3(x, 0.3, 0.038), Z, &[[0.0, 0.004], [0.032, 0.003], [0.032, 0.0]], 16, c);
+            }
+        }
+        "booth" => {
+            let red = RED * 0.6;
+            m.b(Planks, [0.0, 0.17, -0.02], [0.68, 0.17, 0.24], 0.004, TEAK * 0.6);
+            m.b(Leather, [0.0, 0.4, 0.02], [0.69, 0.065, 0.27], 0.04, red);
+            m.b(Planks, [0.0, 0.6, -0.27], [0.7, 0.55, 0.025], 0.006, TEAK * 0.6);
+            for i in 0..5 {
+                m.b(Leather, [-0.552 + i as f32 * 0.276, 0.76, -0.205], [0.137, 0.32, 0.05], 0.035, red);
+            }
+        }
+        "pastry_case" => {
+            m.b(Planks, [0.0, 0.33, 0.0], [0.6, 0.33, 0.31], 0.005, LAMINATE);
+            m.b(Steel, [0.0, 0.67, 0.0], [0.6, 0.012, 0.31], 0.002, CHROME);
+            for x in [-0.59, 0.59] {
+                m.b(Steel, [x, 0.97, -0.28], [0.01, 0.29, 0.01], 0.002, CHROME);
+                m.rod(Steel, &[[x, 0.68, 0.29], [x, 1.0, 0.26], [x, 1.25, 0.05], [x, 1.26, -0.28]], 0.01, CHROME);
+            }
+            m.b(Steel, [0.0, 1.26, -0.12], [0.6, 0.008, 0.17], 0.002, CHROME);
+            m.b(Steel, [0.0, 0.97, -0.05], [0.58, 0.006, 0.2], 0.002, CHROME);
+            for (y, z) in [(0.683, 0.02), (0.977, -0.06)] {
+                for i in 0..3 {
+                    let x = -0.38 + i as f32 * 0.38;
+                    m.b(Steel, [x, y + 0.006, z], [0.16, 0.005, 0.13], 0.003, GREY);
+                    // Long past eating.
+                    for k in 0..4 {
+                        if r.chance(0.55) {
+                            m.lathe(Cloth, v3(x - 0.09 + (k % 2) as f32 * 0.17, y + 0.011, z - 0.06 + (k / 2) as f32 * 0.12), Y, &[[0.0, 0.0], [0.045, 0.0], [0.052, 0.018], [0.035, 0.038], [0.0, 0.042]], 12, v3(0.13, 0.12, 0.06));
+                        }
+                    }
+                }
+            }
+        }
+        "menu_board" => {
+            frame(m, 0.6, 0.4, 0.03, PINE * 0.7);
+            m.b(Cloth, [0.0, 0.0, 0.006], [0.575, 0.375, 0.004], 0.0, BLACK * 0.8);
+            let line = |m: &mut Rigged, x: f32, y: f32, w: f32, h: f32, c: Vec3| m.b(Paint, [x + w, y, 0.0115], [w, h, 0.0005], 0.0, c);
+            line(m, -0.24, 0.29, 0.24, 0.022, v3(0.5, 0.38, 0.08));
+            for col in [-0.5, 0.06] {
+                for i in 0..6 {
+                    let y = 0.18 - i as f32 * 0.09;
+                    // Dishes in words of chalk, and what they cost.
+                    let (a, b) = (r.range(0.04, 0.08), r.range(0.03, 0.07));
+                    line(m, col, y, a, 0.011, WHITE);
+                    line(m, col + a * 2.0 + 0.02, y, b, 0.011, WHITE);
+                    line(m, col + 0.36, y, 0.035, 0.011, v3(0.5, 0.38, 0.08));
+                }
+            }
+        }
+        "steel_table" => {
+            m.b(Steel, [0.0, 0.885, 0.0], [0.8, 0.018, 0.34], 0.004, CHROME);
+            m.b(Steel, [0.0, 0.96, -0.33], [0.8, 0.06, 0.008], 0.002, CHROME);
+            m.b(Steel, [0.0, 0.25, 0.0], [0.76, 0.01, 0.3], 0.003, CHROME * 0.8);
+            for x in [-0.75, 0.75] {
+                for z in [-0.29, 0.29] {
+                    m.cyl(Steel, [x, 0.0, z], Y, 0.02, 0.87, CHROME);
+                }
+            }
+            // Pots nobody came back for.
+            for (x, k) in [(-0.5, 0.17), (-0.05, 0.13), (0.42, 0.19)] {
+                m.lathe(Steel, v3(x, 0.26, 0.0), Y, &[[0.0, 0.0], [k, 0.0], [k, k * 1.4], [k + 0.01, k * 1.4], [k - 0.006, k * 1.4], [k - 0.006, 0.01], [0.0, 0.01]], 22, CHROME * 0.8);
+            }
+        }
+        "keg" => {
+            m.lathe(Steel, Vec3::ZERO, Y, &[[0.17, 0.0], [0.185, 0.0], [0.185, 0.07], [0.195, 0.1], [0.2, 0.19], [0.193, 0.2], [0.2, 0.21], [0.2, 0.36], [0.193, 0.37], [0.2, 0.38], [0.195, 0.47], [0.185, 0.5], [0.185, 0.57], [0.17, 0.57], [0.17, 0.5], [0.0, 0.51]], 26, CHROME * 0.8);
+            m.cyl(Steel, [0.0, 0.5, 0.0], Y, 0.035, 0.035, BRASS);
+        }
+        "jukebox" => {
+            m.b(Planks, [0.0, 0.55, -0.02], [0.4, 0.55, 0.27], 0.02, TEAK * 0.7);
+            m.cyl(Planks, [0.0, 1.08, -0.29], Z, 0.4, 0.54, TEAK * 0.7);
+            for (k, c) in [(0.36, v3(0.45, 0.1, 0.04)), (0.3, v3(0.5, 0.36, 0.06))] {
+                let mut line = vec![v3(-k, 0.12, 0.265)];
+                line.extend(arc(v3(0.0, 1.08, 0.265), -X, Y, k, 0.0, PI, 16));
+                line.push(v3(k, 0.12, 0.265));
+                m.pipe(Plastic, &line, 0.026, 8, c);
+            }
+            m.b(Gloss, [0.0, 1.1, 0.256], [0.25, 0.14, 0.006], 0.004, v3(0.05, 0.08, 0.09));
+            m.b(Steel, [0.0, 0.87, 0.28], [0.26, 0.05, 0.04], 0.01, CHROME);
+            for i in 0..10 {
+                m.b(Plastic, [-0.2 + i as f32 * 0.044, 0.88, 0.322], [0.015, 0.018, 0.005], 0.003, if i % 5 == 4 { RED } else { WHITE });
+            }
+            m.b(Cloth, [0.0, 0.46, 0.255], [0.25, 0.3, 0.004], 0.0, v3(0.2, 0.13, 0.06));
+            for i in 0..5 {
+                m.b(Steel, [-0.2 + i as f32 * 0.1, 0.46, 0.263], [0.008, 0.3, 0.006], 0.002, CHROME);
+            }
+        }
+        "dartboard" => {
+            m.cyl(Cloth, [0.0, 0.0, 0.0], Z, 0.226, 0.03, BLACK);
+            for i in 0..20 {
+                let a = (i as f32 - 0.5) / 20.0 * TAU;
+                let at = |k: f32, a: f32| v3(a.cos() * k, a.sin() * k, 0.0);
+                let b = a + TAU / 20.0;
+                let ring = |m: &mut Rigged, k: [f32; 2], z: f32, c: Vec3| {
+                    m.geo.m(Cloth);
+                    m.geo.fan(&[at(k[0], a) + Z * z, at(k[1], a) + Z * z, at(k[1], b) + Z * z, at(k[0], b) + Z * z], &[Vec2::ZERO; 4], c);
+                };
+                let two = if i % 2 == 0 { [BLACK * 1.5, RED] } else { [PAPER, v3(0.04, 0.2, 0.08)] };
+                ring(m, [0.016, 0.17], 0.0312, two[0]);
+                ring(m, [0.099, 0.107], 0.0322, two[1]);
+                ring(m, [0.162, 0.17], 0.0322, two[1]);
+            }
+            m.bind(0);
+            m.lathe(Cloth, Z * 0.03, Z, &[[0.0, 0.004], [0.016, 0.004], [0.016, 0.0]], 14, RED);
+            for (x, y) in [(0.05, 0.07), (-0.02, 0.1)] {
+                m.rod(Steel, &[[x, y, 0.03], [x, y + 0.01, 0.12]], 0.004, BRASS);
+                m.b(Plastic, [x, y + 0.012, 0.145], [0.001, 0.018, 0.022], 0.0, RED);
+                m.b(Plastic, [x, y + 0.012, 0.145], [0.018, 0.001, 0.022], 0.0, RED);
+            }
+        }
+        // Hangs down from the origin.
+        "disco_ball" => {
+            m.rod(Steel, &[[0.0, 0.0, 0.0], [0.0, -0.3, 0.0]], 0.005, CHROME);
+            for i in 1..12 {
+                let v = i as f32 / 12.0 * PI;
+                let n = (v.sin() * 24.0).round().max(4.0) as i32;
+                for k in 0..n {
+                    // Some of the little mirrors are gone.
+                    if r.chance(0.9) {
+                        let q = Quat::from_rotation_y(k as f32 / n as f32 * TAU) * Quat::from_rotation_x(v - PI / 2.0);
+                        m.slab(Steel, v3(0.0, -0.5, 0.0) + q * (Z * 0.2), v3(0.024, 0.024, 0.003), 0.0, q, CHROME * r.range(0.8, 1.6));
+                    }
+                }
+            }
+            let core: Vec<[f32; 2]> = (0..=10).map(|i| i as f32 / 10.0 * PI).map(|a| [a.sin() * 0.196, -a.cos() * 0.196]).collect();
+            m.lathe(Plastic, v3(0.0, -0.5, 0.0), Y, &core, 20, BLACK);
+        }
+        "speaker" => {
+            m.b(Cloth, [0.0, 0.6, 0.0], [0.3, 0.6, 0.25], 0.012, BLACK * 1.4);
+            for (y, k) in [(0.33, 0.23), (0.8, 0.17), (1.07, 0.07)] {
+                m.lathe(Plastic, v3(0.0, y, 0.25), Z, &[[k + 0.025, 0.0], [k + 0.02, 0.014], [k, 0.012], [k * 0.4, 0.003], [k * 0.3, 0.012], [0.0, 0.018]], 24, BLACK * 0.7);
+                m.pipe(Steel, &arc(v3(0.0, y, 0.262), X, Y, k + 0.01, 0.0, TAU, 24), 0.006, 6, CHROME);
+            }
+        }
+        "key_rack" => {
+            m.b(Planks, [0.0, 0.0, 0.01], [0.6, 0.38, 0.01], 0.003, TEAK * 0.7);
+            for i in 0..7 {
+                m.b(Planks, [-0.6 + i as f32 * 0.2, 0.0, 0.06], [0.006, 0.38, 0.05], 0.001, TEAK);
+            }
+            for i in 0..5 {
+                m.b(Planks, [0.0, -0.38 + i as f32 * 0.19, 0.06], [0.606, 0.006, 0.05], 0.001, TEAK);
+            }
+            for i in 0..24 {
+                let o = v3(-0.5 + (i % 6) as f32 * 0.2, -0.22 + (i / 6) as f32 * 0.19, 0.0);
+                m.b(Steel, [o.x, o.y - 0.105, 0.112], [0.025, 0.009, 0.001], 0.0, BRASS);
+                // Guests who are still out have theirs with them.
+                if r.chance(0.6) {
+                    m.rod(Steel, &[(o + v3(0.0, 0.05, 0.02)).to_array(), (o + v3(0.0, 0.05, 0.05)).to_array()], 0.003, BRASS);
+                    m.b(Steel, [o.x, o.y + 0.02, 0.045], [0.005, 0.03, 0.002], 0.0, BRASS);
+                    m.b(Plastic, [o.x, o.y - 0.035, 0.045], [0.018, 0.028, 0.005], 0.004, RED);
+                } else if r.chance(0.4) {
+                    m.slab(Paint, o + v3(0.0, -0.04, 0.06), v3(0.05, 0.035, 0.0005), 0.0, Quat::from_rotation_z(0.3), PAPER);
+                }
+            }
+        }
+        "luggage_cart" => {
+            m.b(Knit, [0.0, 0.2, 0.0], [0.5, 0.015, 0.28], 0.004, RED * 0.7);
+            m.b(Steel, [0.0, 0.18, 0.0], [0.52, 0.02, 0.3], 0.006, BRASS);
+            for x in [-0.42, 0.42] {
+                for z in [-0.2, 0.2] {
+                    m.cyl(Plastic, [x, 0.075, z - 0.015], Z, 0.075, 0.03, BLACK);
+                    m.rod(Steel, &[[x, 0.075, z], [x, 0.18, z]], 0.012, BRASS);
+                }
+            }
+            for z in [-0.26, 0.26] {
+                let mut line = vec![v3(-0.48, 0.2, z)];
+                line.extend(arc(v3(0.0, 1.25, z), -X, Y, 0.48, 0.0, PI, 18));
+                line.push(v3(0.48, 0.2, z));
+                m.pipe(Steel, &line, 0.016, 8, BRASS);
+            }
+            m.rod(Steel, &[[0.0, 1.73, -0.26], [0.0, 1.73, 0.26]], 0.014, BRASS);
+            // Someone's things, ready to go.
+            m.b(Leather, [-0.12, 0.32, 0.0], [0.3, 0.1, 0.2], 0.025, v3(0.16, 0.08, 0.04));
+            m.b(Leather, [-0.08, 0.51, 0.02], [0.24, 0.085, 0.17], 0.025, v3(0.06, 0.09, 0.14));
         }
         _ => return false,
     }

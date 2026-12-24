@@ -1643,7 +1643,7 @@ fn seat(m: &mut Rigged, w: f32, c: Vec3, h: f32, n: usize) {
     for s in [-1.0, 1.0] {
         k.slab([s * (w - 0.085), 0.36, 0.0], [0.082, 0.25, 0.35], 0.07, I);
     }
-    k.mesh(m, 0.021, Mat::Cloth, &|p, c| c * (0.75 + 0.5 * noise3(p * 5.0)));
+    k.mesh(m, 0.036, Mat::Cloth, &|p, c| c * (0.75 + 0.5 * noise3(p * 5.0)));
     let each = (w - 0.17) / n as f32;
     for i in 0..n {
         let x = -w + 0.17 + each * (2 * i + 1) as f32;
@@ -1653,7 +1653,7 @@ fn seat(m: &mut Rigged, w: f32, c: Vec3, h: f32, n: usize) {
         k.slab([x, 0.4 + h * 0.24, -0.185], [each - 0.006, h * 0.25, 0.065], 0.06, rx(-0.16));
         // Springs have gone, and the stuffing with them.
         k.ball([x + 0.06, 0.475, 0.08], [0.14, 0.05, 0.13]).cut().k(0.06);
-        k.mesh(m, 0.019, Mat::Cloth, &move |p, c| {
+        k.mesh(m, 0.033, Mat::Cloth, &move |p, c| {
             let hole = p.distance(v3(x + each * 0.5, 0.45, 0.25)) + 0.05 * noise3(p * 30.0);
             if hole < 0.09 { v3(0.42, 0.36, 0.22) } else { c * (0.75 + 0.5 * noise3(p * 6.0)) }
         });

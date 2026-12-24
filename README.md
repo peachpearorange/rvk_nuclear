@@ -121,7 +121,7 @@ and the map is wrong near Tjörnin.
 `src/robots.rs` has the robot parts and what they do, `src/friends.rs` how companions follow and fight, `src/paths.rs` how creatures find a way round things,
 `src/doors.rs` which doors there are and which are locked.
 
-`src/homes.rs` furnishes the homes, shops and offices that can be got into; `src/homes/work.rs` has what is particular to shops and offices, and fills each shop with what its sign says it sold. Each room is given a use from its size, its doors and its storey (kitchen, bedroom,
+`src/homes.rs` furnishes the homes, shops, offices, cafés, bars and hotels that can be got into; `src/homes/work.rs` has all of that but the homes, and makes each shop or place to eat or drink what its sign says it was. Each room is given a use from its size, its doors and its storey (kitchen, bedroom,
 bathroom and so on), then furniture along its walls and in the middle, things on the walls, shelves and tops, and a mess on the floor that grows with the damage.
 Nothing goes where it would cut a room in two. Only what can be searched or slept in is a `Prop`; the rest is only looked at. Small things are drawn
 only on the storey you are on, or where a window or doorway shows them, and shrink away at a distance that goes with their size.
@@ -141,13 +141,13 @@ only on the storey you are on, or where a window or doorway shows them, and shri
 - `src/effects.rs`: muzzle flashes, blood, sparks, bullet holes, grenades.
 - `src/music.rs`, `src/sound.rs`: every sound and the music are computed when the game starts.
 - `src/arms.rs`: the newer weapons and what is fitted to them.
-- `src/models.rs`: older weapons, furniture and junk, from boxes, lathed shapes, pipes and clay. `src/homeware.rs` has what stands about in homes, `src/workware.rs` what stands in shops and offices.
+- `src/models.rs`: older weapons, furniture and junk, from boxes, lathed shapes, pipes and clay. `src/homeware.rs` has what stands about in homes, `src/workware.rs` what stands in shops, offices, cafés, bars and hotels.
 
 `tools/fetch_assets.py` rebuilds the textures, except the leaves, which `tools/leaves.py` draws. None of the tools are needed to play.
 
-`cargo test` checks the blast curve, that doors and stairs are walkable, that stairs keep clear of doors, that locks keep you out of locked houses and from nothing else, that no window looks into the house next door, that homes, shops and offices are furnished and their rooms can still be walked into, that every piece of slab in a ruin has a wall under it, that no hill comes up
+`cargo test` checks the blast curve, that doors and stairs are walkable, that stairs keep clear of doors, that locks keep you out of locked houses and from nothing else, that no window looks into the house next door, that homes, shops, offices, cafés, bars and hotels are furnished and their rooms can still be walked into, that every piece of slab in a ruin has a wall under it, that no hill comes up
 through a floor, that scenes are dense, clear of walls and cheap enough to draw, that nearly everyone in the settlements can be reached on foot, that computers and sleepers are where they should be, that the robot cellars can be walked down into, that companions keep up indoors, that the bus in the opening can be walked through, that what the smaller stories need can be walked to, and crafting, and that every model can be built. `src/testdrive.rs` plays the game
-from a script in `RVK_TEST`; its `home`, `shop`, `office`, `thing` and `time` steps go into a building, up to a piece of furniture, and measure what a frame takes.
+from a script in `RVK_TEST`; its `home`, `shop`, `office`, `food`, `bar`, `hotel`, `thing` and `time` steps go into a building, up to a piece of furniture, and measure what a frame takes.
 
 Every push builds the web version and puts it on GitHub Pages (`.github/workflows/pages.yml`). To try it locally: `trunk serve --release`.
 

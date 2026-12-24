@@ -1,4 +1,4 @@
-//! What people had at home, and in shops and offices (`work`). Every room that can be got into is given a use, and then the things that go with
+//! What people had at home, and in shops, offices, cafés, bars and hotels (`work`). Every room that can be got into is given a use, and then the things that go with
 //! it: along the walls, in the middle, on the walls, on whatever has a top, and on the floor, where much of it has
 //! ended up. Nothing is put where it would keep you from getting from one door of a room to another.
 //!
@@ -95,6 +95,8 @@ const WARES: &[Ware] = &[
     Ware("drinks_cooler", 0.36, 0.33, 1.96, 0.0), Ware("display_case", 0.61, 0.27, 1.02, 0.0), Ware("bar_stool", 0.18, 0.18, 0.78, 0.0), Ware("salon_chair", 0.31, 0.4, 1.1, 0.0), Ware("record_bin", 0.6, 0.29, 0.95, 0.0),
     Ware("swivel_chair", 0.28, 0.28, 1.0, 0.0), Ware("filing_cabinet", 0.24, 0.31, 1.32, 1.32), Ware("copier", 0.54, 0.46, 1.3, 0.0), Ware("water_cooler", 0.17, 0.21, 1.35, 0.0), Ware("meeting_table", 1.21, 0.53, 0.74, 0.74),
     Ware("partition", 0.81, 0.06, 1.42, 0.0), Ware("wastebasket", 0.15, 0.15, 0.31, 0.0),
+    Ware("cafe_table", 0.345, 0.345, 0.74, 0.74), Ware("bar_counter", 0.8, 0.32, 1.08, 1.08), Ware("back_bar", 0.8, 0.18, 2.06, 0.0), Ware("booth", 0.7, 0.3, 1.15, 0.0), Ware("pastry_case", 0.6, 0.31, 1.27, 0.0), Ware("steel_table", 0.8, 0.34, 0.9, 0.9),
+    Ware("keg", 0.2, 0.2, 0.57, 0.0), Ware("jukebox", 0.41, 0.33, 1.48, 0.0), Ware("speaker", 0.3, 0.27, 1.2, 0.0), Ware("luggage_cart", 0.52, 0.3, 1.74, 0.0),
 ];
 fn ware(name: &str) -> &'static Ware {
     WARES.iter().find(|w| w.0 == name).unwrap_or_else(|| panic!("ware {name}"))
@@ -104,9 +106,9 @@ fn reach(model: &str) -> f32 {
     match model {
         "mug" | "tumbler" | "bowl" | "jar" | "candle" | "carton" | "flour_bag" | "shoes" | "toilet_roll" | "toothbrushes" | "soap_bottle" => 9.0,
         "photo" | "photo_stand" | "folded_clothes" | "calendar" | "wastebasket" | "coffee_machine" | "paper_tray" | "plate" | "plates" | "pot_plant" | "kettle" | "wine_bottle" | "open_book" | "glass_shards" | "broken_plate" => 14.0,
-        "books_row" | "binders_row" | "typewriter" | "cash_register" | "shopping_basket" | "books_pile" | "magazines" | "telephone" | "teddy" | "vase" | "cereal_box" | "knife_block" | "pan" | "towels" | "blocks" | "papers" | "plaster_bits" | "table_lamp" => 20.0,
-        "bar_stool" | "sale_poster" | "swivel_chair" | "portrait" | "wall_clock" | "laundry" | "mirror" | "towel_rail" | "broom" | "umbrella_stand" | "chair" | "nightstand" | "suitcase" | "cardboard_box" | "plastic_crate" | "television" | "pendant" => 32.0,
-        "notice_board" | "whiteboard" | "water_cooler" | "rug" | "runner" | "painting" | "coat_rack" | "wall_cupboard" | "floor_lamp" | "house_plant" | "radiator" | "bin" => 38.0,
+        "beer_taps" | "dartboard" | "books_row" | "binders_row" | "typewriter" | "cash_register" | "shopping_basket" | "books_pile" | "magazines" | "telephone" | "teddy" | "vase" | "cereal_box" | "knife_block" | "pan" | "towels" | "blocks" | "papers" | "plaster_bits" | "table_lamp" => 20.0,
+        "keg" | "bar_stool" | "sale_poster" | "swivel_chair" | "portrait" | "wall_clock" | "laundry" | "mirror" | "towel_rail" | "broom" | "umbrella_stand" | "chair" | "nightstand" | "suitcase" | "cardboard_box" | "plastic_crate" | "television" | "pendant" => 32.0,
+        "menu_board" | "key_rack" | "disco_ball" | "notice_board" | "whiteboard" | "water_cooler" | "rug" | "runner" | "painting" | "coat_rack" | "wall_cupboard" | "floor_lamp" | "house_plant" | "radiator" | "bin" => 38.0,
         _ => LARGE,
     }
 }
@@ -200,11 +202,14 @@ enum Room {
     Office,
     Meeting,
     Archive,
+    /// The kitchen of somewhere to eat.
+    Galley,
+    Guest,
 }
 impl Room {
     fn work(self) -> bool {
         use Room::*;
-        matches!(self, Shop(_) | Stock | Toilet | Lobby | Passage | Office | Meeting | Archive)
+        matches!(self, Shop(_) | Stock | Toilet | Lobby | Passage | Office | Meeting | Archive | Galley | Guest)
     }
 }
 
@@ -630,7 +635,7 @@ impl<'a> Home<'a> {
         let spot = Spot { c, half: Vec2::new(w.1, w.2), d, y: [0.0, w.3] };
         // What can be opened has to be got at.
         let used = USED.iter().find(|f| f.model == name && f.kind != PropKind::Scenery);
-        let front = (used.is_some() || matches!(name, "toilet" | "basin" | "sink_unit" | "counter" | "desk" | "shop_counter")).then(|| if name == "double_bed" { c + d * (w.1 + 0.4) } else { c + n * (w.2 + 0.4) });
+        let front = (used.is_some() || matches!(name, "toilet" | "basin" | "sink_unit" | "counter" | "desk" | "shop_counter" | "bar_counter")).then(|| if name == "double_bed" { c + d * (w.1 + 0.4) } else { c + n * (w.2 + 0.4) });
         if !self.free(s, room, spot) || !self.settle(s, room, &[spot], front) {
             return None;
         }
@@ -693,17 +698,29 @@ impl<'a> Home<'a> {
         let first = self.r.chance(0.5);
         for k in spots.into_iter().step_by(3).take(60) {
             for d in if first { [Vec2::X, Vec2::Y] } else { [Vec2::Y, Vec2::X] } {
-                let all: Vec<(Spot, Vec2)> = set.iter().map(|(name, o, a)| {
-                    let (w, n) = (ware(name), Vec2::from_angle(*a).rotate(d.perp()));
-                    (Spot { c: self.at(k) + d * o.x + d.perp() * o.y, half: Vec2::new(w.1, w.2), d: -n.perp(), y: [0.0, w.3] }, n)
-                }).collect();
-                let spots: Vec<Spot> = all.iter().map(|a| a.0).collect();
-                if all.iter().all(|a| self.free(s, room, a.0)) && self.settle(s, room, &spots, None) {
-                    return Some(set.iter().zip(all).map(|(p, (spot, n))| self.set(out, s, room, p.0, spot, n)).collect());
+                let all = self.group(out, s, room, set, self.at(k), d);
+                if all.is_some() {
+                    return all;
                 }
             }
         }
         None
+    }
+    /// All of it at once, the first one there and the others as `middle` says.
+    fn group(&mut self, out: &mut Built, s: i32, room: usize, set: &[(&'static str, Vec2, f32)], c: Vec2, d: Vec2) -> Option<Vec<Put>> {
+        let all: Vec<(Spot, Vec2)> = set.iter().map(|(name, o, a)| {
+            let (w, n) = (ware(name), Vec2::from_angle(*a).rotate(d.perp()));
+            (Spot { c: c + d * o.x + d.perp() * o.y, half: Vec2::new(w.1, w.2), d: -n.perp(), y: [0.0, w.3] }, n)
+        }).collect();
+        let spots: Vec<Spot> = all.iter().map(|a| a.0).collect();
+        (all.iter().all(|a| self.free(s, room, a.0)) && self.settle(s, room, &spots, None)).then(|| set.iter().zip(all).map(|(p, (spot, n))| self.set(out, s, room, p.0, spot, n)).collect())
+    }
+    /// From the ceiling, where there is one.
+    fn pend(&mut self, s: i32, room: usize, name: &'static str, p: Vec2) {
+        let c = self.plan.cell_at(p);
+        if (s + 1 < self.plan.b.levels as i32 || !self.plan.gable) && self.plan.has(s + 1, c.0, c.1) {
+            self.thing(room, name, up(p, self.y(s) + STOREY - 0.22), Quat::IDENTITY, Vec3::ONE);
+        }
     }
     /// Hang something on a wall, its middle at that height. (Half width, half height, how far it sticks out.)
     fn hang(&mut self, room: usize, name: &'static str, size: [f32; 3], high: f32) -> bool {
@@ -958,7 +975,7 @@ impl<'a> Home<'a> {
                 if w[2] > 0.7 && w[2] < 1.2 {
                     self.pin(k, "radiator", mid, [0.55, 0.32, 0.12], 0.33);
                 }
-                if kind == Room::Bath || kind.work() || w[2] < 0.3 || self.r.chance(0.25) {
+                if kind == Room::Bath || kind.work() && kind != Room::Guest || w[2] < 0.3 || self.r.chance(0.25) {
                     continue;
                 }
                 for (x, side) in [(w[0], -1.0), (w[1], 1.0)] {
@@ -1045,8 +1062,8 @@ impl<'a> Home<'a> {
         let table = set.map(|p| p[0]).or_else(|| self.along(out, room, "dining_table"));
         if let Some(p) = table {
             self.lay(out, &p, &["plate", "plate", "mug", "tumbler", "candle", "bowl"], true);
-            if laid && (s + 1 < self.plan.b.levels as i32 || !self.plan.gable) && self.plan.has(s + 1, self.plan.cell_at(p.pos.xz()).0, self.plan.cell_at(p.pos.xz()).1) {
-                self.thing(room, "pendant", p.pos + Vec3::Y * (STOREY - 0.22), Quat::IDENTITY, Vec3::ONE);
+            if laid {
+                self.pend(s, room, "pendant", p.pos.xz());
             }
         }
         // One of them has gone over.
@@ -1198,7 +1215,7 @@ mod tests {
     #[test]
     fn homes_are_full() {
         let (city, blast, cover) = crate::world::make();
-        for (usage, step) in [("home", 5), ("shop", 1), ("office", 1)] {
+        for (usage, step) in [("home", 5), ("shop", 1), ("office", 1), ("food", 1), ("bar", 1), ("hotel", 1)] {
         let (mut homes, mut things, mut full, mut loot, mut beds, mut slow, mut all) = (0, 0, 0, 0, 0, (0, 0), 0);
         let mut empty = 0usize;
         for i in (0..city.buildings.len()).step_by(step) {
@@ -1214,7 +1231,8 @@ mod tests {
             let n = b.homes.iter().map(|h| h.count()).sum::<usize>();
             homes += 1;
             things += n;
-            empty += (n < 15 && city.buildings[i].area > 40.0) as usize;
+            // Of the worst ruins there is nothing left to furnish.
+            empty += (n < 15 && city.buildings[i].area > 40.0 && blast.damage[i].amount < 0.8) as usize;
             full += b.props.iter().filter(|p| p.kind == PropKind::Container).count();
             loot += b.props.iter().filter(|p| matches!(p.kind, PropKind::Item(_))).count();
             beds += b.props.iter().filter(|p| p.kind == PropKind::Bed).count();

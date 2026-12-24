@@ -2,7 +2,7 @@
 //!   RVK_TEST="go 0 0 90 -5; shot out/a; key KeyE; wait 5; state"
 //! go X Z YAW PITCH (degrees) | at PLACE YAW PITCH [back metres] | scene KIND METRES [ANGLE] | fly Y | key/hold/release NAME | click
 //! | front KIND N METRES UP [ANGLE] (the Nth settlement of a kind and folk, from in front and above)
-//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | gallery METRES MODEL... | shot PATH | time FRAMES | home/shop/office/food/bar/hotel N IN [YAW] [STOREY] | thing MODEL METRES N [ANGLE] | hurt HP DX DZ (from there) | learn XP | perk NAME LEVEL | slay KIND | talk WHO | break LIMB | state. The game exits at the end.
+//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | gallery METRES MODEL... | shot PATH | time FRAMES | home/shop/office/food/bar/hotel N IN [YAW] [STOREY] | thing MODEL METRES N [ANGLE] | hurt HP DX DZ (from there) | learn | hour H XP | perk NAME LEVEL | slay KIND | talk WHO | break LIMB | state. The game exits at the end.
 use crate::player::*;
 use crate::Game;
 use crate::npc::*;
@@ -158,6 +158,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             s.wait = 6;
         }
         "time" => return Do::Time(f(1) as u32),
+        "hour" => (g.sky.hour, s.wait) = (f(1), 1),
         "weather" => g.sky.force(crate::weather::ALL.into_iter().find(|s| format!("{s:?}") == a[1]).expect("weather")),
         "fly" => {
             s.fly = Some(f(1));

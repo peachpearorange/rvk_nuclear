@@ -29,6 +29,8 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 
 A new game opens with a short film (`src/intro.rs`). Space, E, Enter or Esc skips it.
 
+A day takes 48 minutes, as in Fallout 3. Sleeping takes eight hours of it. The sun is up from six to eighteen, and nights are dark.
+
 Dying takes you back to where you last slept. The game keeps one save, in `~/.rvk_nuclear.json` or the browser's storage.
 
 Junk breaks down into components at a workbench: raider forts, dead hamlets and old workshops have them. Old food heals slowly and adds radiation. Radiation lowers your maximum health until you flush it.
@@ -131,13 +133,13 @@ only on the storey you are on, or where a window or doorway shows them, and shri
 - `src/distance.rs`: what makes the city look full from afar. The mountains and islands around it (`tools/bake_land.py` turns
   a public elevation model into `assets/city/land.bin`), the real houses of the suburbs east and south of the map
   (`tools/bake_suburbs.py`, `suburbs.bin`; only a backdrop), some 40,000 trees that have grown since (birch, willow, poplar, rowan, and spruce away from the bomb) and lupin on the gravel, parked cars, and shadows
-  beyond the shadow maps. Past 450 m cars and trees are only a few triangles each. The shadows are worked out once at the start as the sun never moves.
+  beyond the shadow maps. Past 450 m cars and trees are only a few triangles each. The shadows follow the sun, some lines of the map every frame.
 - `src/gfx.rs` and `src/shaders/`: the renderer. Three shadow maps, fog, a few point lights, one vertex format. `src/relief.rs` works out from each texture where its hollows are, for small shadows in the surface; `crevice.wgsl` darkens corners and creases at half resolution.
 - `src/creatures.rs`: people and creatures. Bodies are blobs of clay melted together and meshed (`src/sculpt.rs`), then moved by
   two-bone limbs and stepping cycles written in code.
 - `src/heads.rs`: faces are clay as well, shaped by some twenty sliders (jaw, brow, nose, lips, age and so on). Those with names have theirs written down; settlers are dealt theirs from their number. Hair, brows and beards are strips of strands that the shader cuts out, grown from the scalp and combed.
 - `src/clothes.rs`: what people wear, and the same pieces as things to find.
-- `src/weather.rs`: overcast, clear, fog, rain, snow and radiation storms, one drifting into the next.
+- `src/weather.rs`: overcast, clear, fog, rain, snow and radiation storms, one drifting into the next, and the time of day.
 - `src/effects.rs`: muzzle flashes, blood, sparks, bullet holes, grenades.
 - `src/music.rs`, `src/sound.rs`: every sound and the music are computed when the game starts.
 - `src/arms.rs`: the newer weapons and what is fitted to them.

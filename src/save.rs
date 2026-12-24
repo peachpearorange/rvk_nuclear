@@ -47,6 +47,11 @@ pub struct Save {
     limbs: [f32; 3],
     #[serde(default)]
     friends: Vec<crate::friends::Friend>,
+    #[serde(default = "start")]
+    hour: f32,
+}
+fn start() -> f32 {
+    crate::weather::START
 }
 
 /// What was saved last time, if anything.
@@ -59,7 +64,7 @@ pub fn save(g: &mut Game) -> bool {
     let pl = &g.pl;
     let s = Save {
         pos: pl.pos.into(), yaw: pl.yaw, hp: pl.hp, rads: pl.rads, bag: pl.bag.clone(), weapon: pl.weapon, worn: pl.worn, wear: pl.wear.clone(), mods: pl.mods.clone(), clip: pl.clip.clone(), quest: g.quest, machine: g.machine,
-        boxes: g.boxes.clone(), found: g.found.clone(), taken: g.chunks.taken.clone(), disks: pl.disks.clone(), marks: pl.marks.clone(), xp: pl.xp, perks: pl.perks.clone(), drugs: pl.drugs.clone(), hooked: pl.hooked.clone(), limbs: pl.limbs, friends: pl.friends.clone(),
+        boxes: g.boxes.clone(), found: g.found.clone(), taken: g.chunks.taken.clone(), disks: pl.disks.clone(), marks: pl.marks.clone(), xp: pl.xp, perks: pl.perks.clone(), drugs: pl.drugs.clone(), hooked: pl.hooked.clone(), limbs: pl.limbs, friends: pl.friends.clone(), hour: g.sky.hour,
         dead: g.pop.dead.iter().copied().chain(g.npcs.iter().filter(|n| n.hp <= 0.0).map(|n| n.id)).collect(),
     };
     let ok = serde_json::to_string(&s).is_ok_and(|t| disk::write(&t));
@@ -75,6 +80,7 @@ pub fn load(g: &mut Game, s: Save) {
     (pl.disks, pl.marks, pl.xp, pl.perks) = (s.disks, s.marks, s.xp, s.perks);
     (pl.bag, pl.weapon, pl.worn, pl.clip, pl.reload, pl.cooldown) = (s.bag, s.weapon, s.worn, s.clip, 0.0, 0.0);
     (g.quest, g.boxes, g.found, g.chunks.taken) = (s.quest, s.boxes, s.found, s.taken);
+    g.sky.hour = s.hour;
     (g.machine, g.rig) = (s.machine, Default::default());
     (pl.drugs, pl.hooked, pl.limbs) = (s.drugs, s.hooked, s.limbs);
     (pl.friends, pl.trail) = (s.friends, vec![]);

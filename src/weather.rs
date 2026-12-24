@@ -33,6 +33,35 @@ pub struct Air {
     pub flash: f32,
     /// How far the wind has carried the clouds.
     pub drift: Vec2,
+    /// The way to the sun.
+    pub to: Vec3,
+    /// How much is left of the light of day, 1 until late in the afternoon.
+    pub day: f32,
+}
+impl Air {
+    /// The same weather at this time of day.
+    pub fn at(self, hour: f32) -> Air {
+        let to = sun(hour);
+        let t = ((to.y + 0.12) / 0.32).clamp(0.0, 1.0);
+        let day = NIGHT + (1.0 - NIGHT) * t * t * (3.0 - 2.0 * t);
+        // Lightning is as bright at night.
+        let flash = self.flash * 1.6;
+        Air { sun: self.sun * (to.y / 0.12).clamp(0.0, 1.0), light: (self.light - flash) * day + flash, fog: self.fog * day, to, day, ..self }
+    }
+}
+/// What is left of daylight at night.
+const NIGHT: f32 = 0.05;
+/// When a new game starts.
+pub const START: f32 = 14.654;
+/// How long you sleep.
+pub const SLEEP: f32 = 8.0;
+/// Seconds an hour takes: a day is 48 minutes, as in Fallout 3.
+const HOUR: f32 = 120.0;
+/// The way to the sun: up in the east at six, highest in the south at noon, down in the west at eighteen.
+/// It moves once a minute, so shadows stand still in between.
+pub fn sun(hour: f32) -> Vec3 {
+    let (s, c) = (((hour * 60.0).floor() / 60.0 - 12.0) / 24.0 * std::f32::consts::TAU).sin_cos();
+    Vec3::new(-s, 0.7399 * c, 0.6727 * c)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -75,7 +104,10 @@ impl Sky {
 
 pub struct Weather {
     pub sky: Sky,
+    /// As it is by day.
     pub air: Air,
+    /// Time of day, 0 to 24.
+    pub hour: f32,
     from: Air,
     /// Seconds since it began to change, and until the next change.
     since: f32,
@@ -90,7 +122,7 @@ pub struct Weather {
 impl Weather {
     pub fn new() -> Weather {
         let seed = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(1, |d| d.as_millis() as u64);
-        Weather { sky: Overcast, air: Overcast.air(), from: Overcast.air(), since: 99.0, left: 70.0, bolt: 5.0, thunder: -1.0, gust: 0.0, rng: Rng::new(seed) }
+        Weather { sky: Overcast, hour: START, air: Overcast.air(), from: Overcast.air(), since: 99.0, left: 70.0, bolt: 5.0, thunder: -1.0, gust: 0.0, rng: Rng::new(seed) }
     }
     /// At once, for tests.
     pub fn force(&mut self, s: Sky) {
@@ -110,6 +142,7 @@ pub fn change(g: &mut Game) {
     if !mode.live() {
         return;
     }
+    w.hour = (w.hour + dt / HOUR) % 24.0;
     w.left -= dt;
     w.since += dt;
     if w.left < 0.0 {
@@ -149,6 +182,7 @@ pub fn change(g: &mut Game) {
         snowfall: (old.snowfall + (wind + Vec3::NEG_Y * 1.5) * dt / boxes).fract(),
         flash: (old.flash - dt * 4.0).max(0.0),
         drift: old.drift + wind.xz() * dt * 0.0025,
+        ..old
     };
     // `light` must not feed on its own flash when the next change starts from here.
     if w.since == 0.0 {
@@ -180,4 +214,16 @@ pub fn change(g: &mut Game) {
         snd.play_at(Sound::Gust(which), loud * (wind.length() / 7.0).min(1.0) * k, speed);
     }
     snd.set(Sound::Rain, w.air.rain * 0.3 * k);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_sun_goes_round() {
+        assert!(sun(START).distance(Vec3::new(-0.6408, 0.5684, 0.5167)) < 0.01);
+        assert!(sun(9.0).x > 0.5 && sun(15.0).x < -0.5 && sun(12.0).y > 0.7 && sun(0.0).y < -0.7);
+        let (day, night) = (Overcast.air().at(START), Overcast.air().at(0.0));
+        assert!(day.light == Overcast.air().light && night.light < 0.11 && night.sun == Vec3::ZERO);
+    }
 }

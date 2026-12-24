@@ -4,6 +4,7 @@ use crate::blast::*;
 use crate::buildings::*;
 use crate::city::*;
 use crate::details::{Placed, Spot};
+use crate::gfx::Pixels;
 use crate::geo::*;
 use crate::kit::{At, Auto, coat};
 use crate::landmarks::Church;
@@ -543,68 +544,122 @@ pub fn lived_in(scenes: &[Placed]) -> Vec<Vec2> {
     scenes.iter().filter(|s| matches!(s.scene, Spot::Hamlet | Spot::Stockade | Spot::Roost | Spot::Loft | Spot::Row)).map(|s| s.p).collect()
 }
 
-/// The sun never moves, so what it cannot reach is worked out once: into the fourth channel of the ground
-/// mask goes the height below which each spot is in shadow, in half metres.
-pub fn shadows(city: &City, blast: &Blast, church: &Church, trees: &[Growth], cover: &mut Cover) {
-    let (w, h) = (cover.img.w as usize, cover.img.h as usize);
-    let from = city.lo();
-    let px = city.all().size() / Vec2::new(w as f32, h as f32);
-    let at = |x: usize, y: usize| (Vec2::new(x as f32, y as f32) + 0.5) * px + from;
-    // Column by column, as the shadows run.
-    let mut top: Vec<f32> = (0..w).flat_map(|x| (0..h).map(move |y| (x, y))).map(|(x, y)| city.ground(at(x, y)).max(0.0)).collect();
-    let mut fill = |lo: Vec2, hi: Vec2, f: &dyn Fn(Vec2) -> Option<f32>| {
-        let (a, b) = (((lo - from) / px).max(Vec2::ZERO).as_uvec2(), ((hi - from) / px).max(Vec2::ZERO).as_uvec2());
-        for x in a.x as usize..=(b.x as usize).min(w - 1) {
-            for y in a.y as usize..=(b.y as usize).min(h - 1) {
-                if let Some(v) = f(at(x, y)) {
-                    top[x * h + y] = top[x * h + y].max(v);
+/// Shadows beyond the shadow maps. Into the fourth channel of the ground mask goes the height below which each
+/// spot is in shadow, in half metres. Worked out some lines of the map at a time, as the sun moves.
+pub struct Shade {
+    /// How high whatever stands on each spot reaches, column by column.
+    top: Vec<f32>,
+    size: UVec2,
+    px: Vec2,
+    /// Where the sun was when this round began, the next line, and the shadow on the last one.
+    sun: Vec3,
+    next: u32,
+    line: Vec<f32>,
+}
+/// Lines a frame. A round takes a few seconds.
+const LINES: u32 = 8;
+impl Shade {
+    pub fn new(city: &City, blast: &Blast, church: &Church, trees: &[Growth], img: &Pixels) -> Shade {
+        let (w, h) = (img.w as usize, img.h as usize);
+        let from = city.lo();
+        let px = city.all().size() / Vec2::new(w as f32, h as f32);
+        let at = |x: usize, y: usize| (Vec2::new(x as f32, y as f32) + 0.5) * px + from;
+        let mut top: Vec<f32> = (0..w).flat_map(|x| (0..h).map(move |y| (x, y))).map(|(x, y)| city.ground(at(x, y)).max(0.0)).collect();
+        let mut fill = |lo: Vec2, hi: Vec2, f: &dyn Fn(Vec2) -> Option<f32>| {
+            let (a, b) = (((lo - from) / px).max(Vec2::ZERO).as_uvec2(), ((hi - from) / px).max(Vec2::ZERO).as_uvec2());
+            for x in a.x as usize..=(b.x as usize).min(w - 1) {
+                for y in a.y as usize..=(b.y as usize).min(h - 1) {
+                    if let Some(v) = f(at(x, y)) {
+                        top[x * h + y] = top[x * h + y].max(v);
+                    }
                 }
             }
+        };
+        for (b, d) in city.buildings.iter().zip(&blast.damage) {
+            if matches!(b.name.as_deref(), Some("Hallgrímskirkja" | "Harpa")) {
+                continue;
+            }
+            let (lo, hi) = b.poly.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+            let high = b.base + (b.levels as f32 * STOREY + if b.roof == "gable" { 1.6 } else { 0.0 }) * (1.45 - d.amount).clamp(0.1, 1.0);
+            fill(lo, hi, &|p| inside(&b.poly, p).then_some(high));
         }
-    };
-    for (b, d) in city.buildings.iter().zip(&blast.damage) {
-        if matches!(b.name.as_deref(), Some("Hallgrímskirkja" | "Harpa")) {
-            continue;
+        for t in trees.iter().filter(|t| t.h > 2.5) {
+            let wide = t.h * if matches!(t.kind, Tree::Spruce | Tree::Poplar) { 0.13 } else { 0.26 };
+            fill(t.p - wide, t.p + wide, &|p| (p.distance(t.p) < wide).then(|| city.ground(p) + t.h * 0.8));
         }
-        let (lo, hi) = b.poly.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
-        let high = b.base + (b.levels as f32 * STOREY + if b.roof == "gable" { 1.6 } else { 0.0 }) * (1.45 - d.amount).clamp(0.1, 1.0);
-        fill(lo, hi, &|p| inside(&b.poly, p).then_some(high));
+        let c = church.at(0.0, 30.0);
+        fill(c - 45.0, c + 45.0, &|p| {
+            let d = p - church.front;
+            let (s, t) = (d.dot(church.axis.perp()).abs(), d.dot(church.axis));
+            let high = if t < 0.0 || t > 66.0 { return None } else if t < 9.6 && s < 5.0 { 72.0 - 3.0 * s } else if t < 12.4 && s < 25.0 { 6.0 + 44.0 * (-(s - 6.0).max(0.0) / 5.6).exp() } else if s < 10.4 { 23.0 - 0.8 * s } else { return None };
+            Some(church.y + high)
+        });
+        Shade { top, size: UVec2::new(img.w, img.h), px, sun: Vec3::ZERO, next: 0, line: vec![] }
     }
-    for t in trees.iter().filter(|t| t.h > 2.5) {
-        let wide = t.h * if matches!(t.kind, Tree::Spruce | Tree::Poplar) { 0.13 } else { 0.26 };
-        fill(t.p - wide, t.p + wide, &|p| (p.distance(t.p) < wide).then(|| city.ground(p) + t.h * 0.8));
-    }
-    let c = church.at(0.0, 30.0);
-    fill(c - 45.0, c + 45.0, &|p| {
-        let d = p - church.front;
-        let (s, t) = (d.dot(church.axis.perp()).abs(), d.dot(church.axis));
-        let high = if t < 0.0 || t > 66.0 { return None } else if t < 9.6 && s < 5.0 { 72.0 - 3.0 * s } else if t < 12.4 && s < 25.0 { 6.0 + 44.0 * (-(s - 6.0).max(0.0) / 5.6).exp() } else if s < 10.4 { 23.0 - 0.8 * s } else { return None };
-        Some(church.y + high)
-    });
-    // Each spot is shaded by its neighbour towards the sun, and by whatever shades that.
-    let sun = Vec2::new(-0.6408, 0.5167);
-    let slope = 0.5684 / sun.length();
-    let dy = sun.y / -sun.x * px.x / px.y;
-    let fall = slope * px.x * sun.length() / -sun.x;
-    let mut line = vec![0.0f32; h];
-    for x in 0..w {
-        if x > 0 {
-            let before: Vec<f32> = (0..h).map(|y| top[(x - 1) * h + y].max(line[y])).collect();
-            for (y, l) in line.iter_mut().enumerate() {
-                let q = (y as f32 + dy).min(h as f32 - 1.001);
-                let (i, f) = (q as usize, q.fract());
-                *l = before[i] + (before[i + 1] - before[i]) * f - fall;
+    /// Carry on, and say which part of the mask is new: its corner and size.
+    pub fn step(&mut self, sun: Vec3, img: &mut Pixels) -> Option<(UVec2, UVec2)> {
+        if sun.y <= 0.0 {
+            return None;
+        }
+        // After you sleep all of it is wrong. At sunrise too, but then there is time before the sun is bright enough to tell.
+        let jump = sun.y > 0.05 && sun.dot(self.sun) < 0.99;
+        if jump {
+            self.next = 0;
+        }
+        if self.next == 0 {
+            self.sun = sun;
+        }
+        // Line by line away from the sun, along whichever side of the map it runs more.
+        let to = self.sun.xz() / self.px;
+        let across = to.x.abs() > to.y.abs();
+        let (size, to) = if across { (self.size, to) } else { (UVec2::new(self.size.y, self.size.x), Vec2::new(to.y, to.x)) };
+        if self.next == 0 {
+            self.line = vec![0.0; size.y as usize];
+        }
+        let h = self.size.y as usize;
+        let (first, end) = (self.next, if jump { size.x } else { (self.next + LINES).min(size.x) });
+        let at = |u: u32| if to.x < 0.0 { u } else { size.x - 1 - u };
+        for u in first..end {
+            let cell = |u: u32, v: usize| if across { (at(u) as usize, v) } else { (v, at(u) as usize) };
+            if u > 0 {
+                // Each spot is shaded by its neighbour towards the sun, and by whatever shades that.
+                let before: Vec<f32> = self.line.iter().enumerate().map(|(v, l)| { let (x, y) = cell(u - 1, v); self.top[x * h + y].max(*l) }).collect();
+                for (v, l) in self.line.iter_mut().enumerate() {
+                    let q = (v as f32 + to.y / to.x.abs()).clamp(0.0, size.y as f32 - 1.001);
+                    let (i, f) = (q as usize, q.fract());
+                    *l = before[i] + (before[i + 1] - before[i]) * f - self.sun.y / to.x.abs();
+                }
+            }
+            for (v, l) in self.line.iter().enumerate() {
+                let (x, y) = cell(u, v);
+                img.rgba[(y * img.w as usize + x) * 4 + 3] = (l * 2.0).clamp(0.0, 255.0) as u8;
             }
         }
-        for (y, l) in line.iter().enumerate() {
-            cover.img.rgba[(y * w + x) * 4 + 3] = (l * 2.0).clamp(0.0, 255.0) as u8;
-        }
+        self.next = end % size.x;
+        let (lo, part) = (UVec2::new(at(first).min(at(end - 1)), 0), UVec2::new(end - first, size.y));
+        Some(if across { (lo, part) } else { (UVec2::new(0, lo.x), UVec2::new(part.y, part.x)) })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A tower throws its shadow away from the sun, all day.
+    #[test]
+    fn shadows_follow_the_sun() {
+        let (w, h) = (40usize, 30usize);
+        let mut top = vec![0.0; w * h];
+        top[20 * h + 15] = 20.0;
+        let mut s = Shade { top, size: UVec2::new(40, 30), px: Vec2::ONE, sun: Vec3::ZERO, next: 0, line: vec![] };
+        let mut img = Pixels { w: 40, h: 30, rgba: vec![0; w * h * 4] };
+        for hour in [8.0, 9.5, 12.0, 14.0, 16.5] {
+            let sun = crate::weather::sun(hour);
+            assert_eq!(s.step(sun, &mut img), Some((UVec2::ZERO, UVec2::new(40, 30))));
+            let dark = |d: Vec2| { let p = Vec2::new(20.0, 15.0) + d; img.rgba[(p.y.round() as usize * w + p.x.round() as usize) * 4 + 3] };
+            let away = -sun.xz().normalize() * 7.0;
+            assert!(dark(away) > 0 && dark(-away) == 0, "{hour}: {} {}", dark(away), dark(-away));
+        }
+    }
     /// Esja stands 914 m high in the north-east, and the ring closes with the map.
     #[test]
     fn esja_is_there() {

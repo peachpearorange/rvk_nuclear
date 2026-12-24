@@ -10,6 +10,7 @@ struct Air {
     rainfall: vec3<f32>, rain: f32,
     snowfall: vec3<f32>, snow: f32,
     white: f32, flash: f32, drift: vec2<f32>,
+    to: vec3<f32>, day: f32,
 }
 struct Frame {
     clip: mat4x4<f32>,
@@ -35,8 +36,6 @@ struct Inst { m: mat4x4<f32> }    // rows 0-2 of a transform, then a tint
 @group(0) @binding(7) var mask: texture_2d<f32>;
 @group(1) @binding(0) var<storage, read> insts: array<Inst>;
 @group(2) @binding(0) var<uniform> cascade: mat4x4<f32>;
-
-const SUN = vec3(-0.6408, 0.5684, 0.5167);
 
 struct V {
     @location(0) pos: vec3<f32>,
@@ -175,7 +174,7 @@ fn open_sky(world: vec3<f32>, n: vec3<f32>) -> f32 {
     }
     return mix(s / 12.0, 1.0, smoothstep(0.85, 1.0, edge));
 }
-/// Beyond the shadow maps: shadows worked out when the game starts, see distance.rs.
+/// Beyond the shadow maps: shadows worked out a little at a time, see distance.rs.
 fn far_shade(world: vec3<f32>, n: vec3<f32>) -> f32 {
     let uv = (world.xz + n.xz * 1.6 - F.map.xy) / F.map.zw;
     if any(uv != clamp(uv, vec2(0.0), vec2(1.0))) { return 1.0; }
@@ -188,7 +187,7 @@ fn shade(world: vec3<f32>, n: vec3<f32>) -> f32 {
     if depth > F.splits.x { c = 1; }
     if depth > F.splits.y { c = 2; }
     let texel = array(0.02, 0.05, 0.14)[c];
-    let q = (F.shadow[c] * vec4(world + n * texel * 1.6 + SUN * texel, 1.0)).xyz;
+    let q = (F.shadow[c] * vec4(world + n * texel * 1.6 + F.air.to * texel, 1.0)).xyz;
     let uv = q.xy * vec2(0.5, -0.5) + 0.5;
     var s = 0.0;
     // Corners first: where they agree, so would the rest.
@@ -237,9 +236,9 @@ fn light(world: vec3<f32>, flat_n: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, r
     let nv = max(dot(n, v), 0.0);
     let rim = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
     var c = amb * (albedo * (1.0 - metal) + rim * mix(1.0, 0.35, rough));
-    let nl = dot(n, SUN);
-    if nl > 0.0 && dot(flat_n, SUN) > 0.0 {
-        c += F.air.sun * nl * shade(world, flat_n) * reaches(pit, nl) * (base + ggx(n, v, SUN, max(rough, 0.12), f0));
+    let nl = dot(n, F.air.to);
+    if nl > 0.0 && dot(flat_n, F.air.to) > 0.0 {
+        c += F.air.sun * nl * shade(world, flat_n) * reaches(pit, nl) * (base + ggx(n, v, F.air.to, max(rough, 0.12), f0));
     }
     for (var i = 0; i < i32(F.splits.w); i++) {
         let l = F.lights[i];
@@ -787,11 +786,11 @@ struct SkyOut { @builtin(position) clip: vec4<f32>, @location(0) far: vec4<f32> 
     for (var o = 1.0; o < 32.0; o *= 2.0) {
         n += blobs(p * o + o * 17.0) * 0.5 / o;
     }
-    let sun = max(dot(d, SUN), 0.0);
+    let sun = max(dot(d, F.air.to), 0.0);
     let blue = mix(vec3(0.26, 0.43, 0.66), vec3(0.03, 0.12, 0.37), sqrt(max(d.y, 0.0))) + F.air.sun * (pow(sun, 900.0) * 3.0 + pow(sun, 12.0) * 0.04);
     let cloud = mix(F.air.dark, F.air.pale, clamp((n - 0.32) * 2.6, 0.0, 1.0));
     let c = vivid(mix(blue, cloud, smoothstep(0.62, 0.9, n + F.air.cover * 0.9)), outdoors());
-    return grade(mix(F.air.fog, c, clamp(d.y * 4.5 - 0.1, 0.0, 1.0)) + F.air.flash * F.air.pale);
+    return grade(mix(F.air.fog, c * F.air.day, clamp(d.y * 4.5 - 0.1, 0.0, 1.0)) + F.air.flash * F.air.pale);
 }
 
 // ------------------------------------------------- smoke, flashes, drops, holes, rain and snow
@@ -841,7 +840,7 @@ fn facing(at: vec3<f32>, n: vec3<f32>, size: f32, uv: vec2<f32>) -> vec3<f32> {
     if wet {
         o.kind = 5u;
         o.world = streak(at, (F.air.wind + vec3(0.0, -13.0, 0.0)) * 0.022, 0.006, o.uv);
-        o.col = vec4(F.air.fog * 0.75 + 0.18, 0.34);
+        o.col = vec4(F.air.fog * 0.75 + 0.18 * F.air.day, 0.34);
     } else {
         o.kind = 4u;
         at += 0.25 * sin(F.air.time * 1.3 + h * 40.0);

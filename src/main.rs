@@ -76,6 +76,7 @@ pub struct Game {
     pub city: city::City,
     pub blast: blast::Blast,
     pub cover: world::Cover,
+    pub shade: distance::Shade,
     pub church: landmarks::Church,
     pub sites: landmarks::Sites,
     pub scenes: Vec<details::Placed>,
@@ -151,7 +152,7 @@ impl Game {
         let (chunks, scenes) = world::lay_out(&city, &blast, &cover, &church, &sites);
         cover.kept = details::kept(&scenes);
         cover.lived = distance::lived_in(&scenes);
-        distance::shadows(&city, &blast, &church, &chunks.trees(), &mut cover);
+        let shade = distance::Shade::new(&city, &blast, &church, &chunks.trees(), &cover.img);
         cover.kept.push(details::Kept::stage(&church));
         cover.kept.push(details::Kept::round(sites.speaker, 3.0));
         let pl = Player::new(&city);
@@ -160,7 +161,7 @@ impl Game {
         greet(&mut log);
         let save = save::last();
         Game {
-            input: default(), city, blast, cover, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), machine: default(), rig: default(), film: default(), boxes: default(), found: default(),
+            input: default(), city, blast, cover, shade, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), machine: default(), rig: default(), film: default(), boxes: default(), found: default(),
             mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, looting: None, search: None, route: None, eaten: default(), sell: false, tab: 0, branch: 0, bench: 0, hold: 0.0, target: default(), map: default(), holo: default(), pad: default(), desk: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
             lamp_on: false, placed: false, ready: false, busy: false, tick: 0.0, t: 0.0, dt: 0.0,
         }
@@ -193,10 +194,13 @@ impl Game {
         self.dt = dt;
         player::fight(self);
         weather::change(self);
+        if let Some((lo, size)) = self.shade.step(weather::sun(self.sky.hour), &mut self.cover.img) {
+            gfx.patch(&self.cover.img, lo, size);
+        }
     }
     fn draw(&mut self, gfx: &mut Gfx, models: &mut models::Models, atlas: &mut Atlas, bare: bool) {
         let (w, h) = gfx.size();
-        let mut s = Scene { map: self.city.all(), air: self.sky.air, ..default() };
+        let mut s = Scene { map: self.city.all(), air: self.sky.air.at(self.sky.hour), ..default() };
         let mut model = |n: &'static str, far: bool| models.get(gfx, n, far);
         if self.mode == Mode::Intro {
             intro::camera(self, &mut s, &mut model);

@@ -602,6 +602,7 @@ pub fn interact(g: &mut Game) {
         }
         g.pl.limbs = [0.0; 3];
         crate::trade::SHOPS.iter().for_each(|s| _ = g.boxes.remove(&crate::trade::till(s.0)));
+        g.sky.hour = (g.sky.hour + crate::weather::SLEEP) % 24.0;
         let ok = crate::save::save(g);
         g.pl.blink = BLINK;
         g.log.say(if ok { "Þú sefur. Leikurinn er vistaður." } else { "Þú sefur, en ekki tókst að vista leikinn." });

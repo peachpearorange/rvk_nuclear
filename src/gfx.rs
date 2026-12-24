@@ -196,6 +196,7 @@ pub struct Gfx {
     ui_bind: BindGroup,
     ui_size: Buffer,
     font: Texture,
+    mask: Texture,
     ui_verts: Buffer,
     sprites: Buffer,
     /// The sun shadows as last drawn: middle, matrix and age in frames; None when something was built since.
@@ -393,7 +394,7 @@ impl Gfx {
         let sprites = buf(512 * size_of::<Sprite>() as u64, BufferUsages::VERTEX);
         let (colour, depth) = targets(&device, &config, samples);
         let crevice = crevices(&device, &config, &crevice_layouts, &view, &depth);
-        let mut g = Gfx { device, queue, surface, config, samples, colour, depth, crevice, crevice_layouts, view, offscreen: None, pipes, frame, frame_bind, insts, insts_bind, insts_layout, shadow_layers, cascades, cascade_bind, cut_bind, ui_bind, ui_size, font, ui_verts, sprites, sun_at: [None; 3], roof_at: None, statics: vec![], models: vec![], drawn: [0; 3] };
+        let mut g = Gfx { device, queue, surface, config, samples, colour, depth, crevice, crevice_layouts, view, offscreen: None, pipes, frame, frame_bind, insts, insts_bind, insts_layout, shadow_layers, cascades, cascade_bind, cut_bind, ui_bind, ui_size, font, mask, ui_verts, sprites, sun_at: [None; 3], roof_at: None, statics: vec![], models: vec![], drawn: [0; 3] };
         g.resize(w, h);
         g
     }
@@ -488,6 +489,11 @@ impl Gfx {
         self.models.push(Model { b, bones, coarse });
         self.models.len() - 1
     }
+    /// Bring part of the ground mask up to date.
+    pub fn patch(&self, img: &Pixels, lo: UVec2, size: UVec2) {
+        let px: Vec<u8> = (lo.y..lo.y + size.y).flat_map(|y| &img.rgba[((y * img.w + lo.x) * 4) as usize..][..size.x as usize * 4]).copied().collect();
+        self.queue.write_texture(TexelCopyTextureInfo { texture: &self.mask, mip_level: 0, origin: Origin3d { x: lo.x, y: lo.y, z: 0 }, aspect: TextureAspect::All }, &px, TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.x * 4), rows_per_image: None }, Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 });
+    }
     pub fn render(&mut self, s: &mut Scene, ui: &[UiVert], atlas: &mut Atlas) {
         let (w, h) = self.size();
         for (m, t, tint) in std::mem::take(&mut s.props) {
@@ -499,8 +505,7 @@ impl Gfx {
         let aspect = w as f32 / h as f32;
         let clip = Mat4::perspective_infinite_reverse_rh(s.fov, aspect, 0.05) * view;
         let far_dir = Mat4::from_quat(s.turn) * Mat4::from_cols(Vec4::X * (s.fov / 2.0).tan() * aspect, Vec4::Y * (s.fov / 2.0).tan(), Vec4::NEG_Z, Vec4::ZERO);
-        let sun = Vec3::new(-0.6408, 0.5684, 0.5167);
-        let turn = Mat4::look_to_rh(Vec3::ZERO, -sun, Vec3::Y);
+        let turn = Mat4::look_to_rh(Vec3::ZERO, -s.air.to, Vec3::Y);
         let mut near = 0.0;
         let mut sun_old = [false; 3];
         let shadow = [0, 1, 2].map(|i| {

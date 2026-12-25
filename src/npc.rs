@@ -44,6 +44,10 @@ pub enum Who {
     Hekla,
     /// Runs Verkstæðið.
     Thordis,
+    /// Sells drugs from an old pharmacy. The only one of these you can kill.
+    Lulli,
+    /// A Tollman, and a customer of his.
+    Geiri,
     /// In power armour at the door there, until the bill is paid.
     Suit(u8),
     /// The one you built.
@@ -71,6 +75,8 @@ impl Who {
             Who::Halldor => "Halldór í klefa 4",
             Who::Hekla => "Hekla",
             Who::Thordis => "Þórdís á Verkstæðinu",
+            Who::Lulli => "Lúlli í apótekinu",
+            Who::Geiri => "Geiri, tollari á bakvakt",
             Who::Suit(_) => "Vörður í brynju",
             Who::Bot(_) => "Vélmennið þitt",
             // In step with the four bodies in creatures.rs.
@@ -133,6 +139,7 @@ impl Kind {
             Kind::Beetle => s(55.0, 9.0, 3.8, 18.0, 0.0, 1.2, 0.4, 0.6),
             Kind::Survivor(Who::Bot(b)) => b.stats(),
             Kind::Survivor(Who::Hekla) => s(140.0, 9.0, 3.6, 40.0, 26.0, 0.9, 0.35, 1.8),
+            Kind::Survivor(Who::Lulli) => s(100.0, 7.0, 3.6, 38.0, 22.0, 0.9, 0.35, 1.8),
             Kind::Survivor(Who::Suit(_)) => s(100.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.5, 2.1),
             Kind::Survivor(_) => s(100.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.35, 1.8),
         }
@@ -174,6 +181,7 @@ impl Kind {
             Kind::Spider => b.add(Item::Adhesive, 1 + (r.u() % 2) as u32),
             Kind::Beetle => b.add(Item::Plastic, 1 + (r.u() % 2) as u32),
             Kind::Fox => b.add(Item::Cloth, 1 + (r.u() % 2) as u32),
+            Kind::Survivor(Who::Lulli) => b = crate::trade::stock(Who::Lulli),
             _ => {
                 b = loot_bag("home", r);
                 b.add(Item::Cloth, 1);
@@ -191,6 +199,10 @@ impl Kind {
     /// Someone you could call a person.
     pub fn human(self) -> bool {
         matches!(self, Kind::Raider | Kind::Ember | Kind::Survivor(_))
+    }
+    /// Can you hurt it? Not those who live here, but for one.
+    pub fn mortal(self) -> bool {
+        !matches!(self, Kind::Survivor(w) if w != Who::Lulli)
     }
     /// Ray against an upright cylinder. Returns distance and what it hit.
     pub fn ray(self, feet: Vec3, o: Vec3, d: Vec3, fat: f32) -> Option<(f32, Limb)> {
@@ -268,8 +280,12 @@ impl Npc {
             (self.act, self.clock) = (a, 0.0);
         }
     }
+    /// Would it attack you? People only when you have hurt them, until they forget.
+    pub fn foe(&self) -> bool {
+        !matches!(self.kind, Kind::Survivor(_)) || self.kind.mortal() && self.alert > 0.0
+    }
     pub fn hurt(&mut self, d: f32) {
-        if matches!(self.kind, Kind::Survivor(_)) {
+        if !self.kind.mortal() {
             return;
         }
         self.hp -= d * if matches!(self.kind, Kind::Robot(_)) { 0.75 } else { 1.0 };
@@ -366,7 +382,7 @@ impl Npc {
     }
     /// Damage to one limb. True if that was the last it could take.
     pub fn maim(&mut self, l: Limb, d: f32) -> bool {
-        if l == Limb::Body || self.lame(l) || matches!(self.kind, Kind::Survivor(_)) {
+        if l == Limb::Body || self.lame(l) || !self.kind.mortal() {
             return false;
         }
         self.limbs[l as usize] += d;
@@ -545,6 +561,9 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
     for (w, p) in crate::garage::people(city, sites.workshop) {
         add(&mut pop, Kind::Survivor(w), p);
     }
+    add(&mut pop, Kind::Survivor(Who::Lulli), crate::stories::lulli(city, blast));
+    let p = crate::stories::geiri(city);
+    add(&mut pop, Kind::Survivor(Who::Geiri), up(p, city.ground(p)));
     // The rest did other work before.
     for s in &mut pop.spawns {
         if s.kind == Kind::Robot(Bot::GUARD) && s.at.xz().distance(harpa.centre) > 90.0 {
@@ -646,7 +665,7 @@ pub fn think(g: &mut Game) {
             n.act(Act::Die);
             continue;
         }
-        if let Kind::Survivor(w) = n.kind {
+        if let Kind::Survivor(w) = n.kind && !n.foe() {
             if w == Who::Isleifur && rig.t.is_some() {
                 continue; // on his way
             }
@@ -804,7 +823,7 @@ pub fn think(g: &mut Game) {
     for b in blows {
         let Some(n) = npcs.iter_mut().find(|n| n.id == b.on && n.hp > 0.0 && !n.down) else { continue };
         fx.wound(n.kind, b.at, b.dir);
-        if matches!(n.kind, Kind::Survivor(_)) {
+        if !n.kind.mortal() {
             n.hp -= b.damage;
             if n.hp <= 0.0 {
                 (n.hp, n.down, n.windup) = (1.0, true, 0.0);

@@ -242,7 +242,7 @@ pub fn step(g: &mut Game) {
                     pl.fell(n.kind, log);
                 }
             }
-            if n.pos.distance(at) < 60.0 {
+            if n.pos.distance(at) < 60.0 && !matches!(n.kind, crate::npc::Kind::Survivor(_)) {
                 n.alert = n.alert.max(8.0);
             }
         }

@@ -1,8 +1,9 @@
 //! Perks, and the experience that pays for them. There are no other numbers to raise.
 use crate::body::Limb;
 use crate::items::{Item, Use, Weapon};
-use crate::npc::{Kind, Npc};
+use crate::npc::{Kind, Npc, Who};
 use crate::player::{Log, Player};
+use crate::quest::Mark;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
@@ -100,7 +101,7 @@ impl Kind {
         match self {
             Kind::Fox | Kind::Spider | Kind::Beetle => 15,
             Kind::Draugur => 20,
-            Kind::Ember | Kind::Raider => 25,
+            Kind::Ember | Kind::Raider | Kind::Survivor(Who::Lulli) => 25,
             Kind::Robot(_) => 50,
             Kind::Haugbui => 100,
             Kind::Survivor(_) => 0,
@@ -159,6 +160,9 @@ impl Player {
             (self.ap, self.spent) = (100.0, false);
         }
         self.learn(k.xp(), log);
+        if k == Kind::Survivor(Who::Lulli) {
+            self.marks.insert(Mark::LulliDead);
+        }
     }
 
     // What perks do to numbers.

@@ -1,5 +1,6 @@
-//! Small stories tied to particular places: the fifth record, the way into Harpa, the sleeper in Bjarnaborg and what lies in Tjörnin.
+//! Small stories tied to particular places: the fifth record, the way into Harpa, the sleeper in Bjarnaborg what lies in Tjörnin, and Lúlli's customers.
 use crate::Game;
+use crate::blast::Blast;
 use crate::buildings::*;
 use crate::city::*;
 use crate::details::Kit;
@@ -66,6 +67,22 @@ pub fn build(city: &City, sites: &Sites, out: &mut Built) {
     let y = city.water(p).unwrap_or(city.ground(p));
     crate::town::shell(&mut k, crate::kit::Xf { o: up(p, y - 0.9), q: Quat::from_rotation_y(2.0) * Quat::from_rotation_x(0.9) }, THIRD);
 }
+/// Lúlli keeps shop under the sign of an old pharmacy on Laugavegur.
+pub fn lulli(city: &City, blast: &Blast) -> Vec3 {
+    let road = city.place("Laugavegur");
+    let signs = (0..city.buildings.len()).flat_map(|i| city.buildings[i].signs.iter().filter(|s| s.0 == "APÓTEK").map(move |s| (i, v(&[s.1, s.2]))));
+    let (i, sign) = signs.min_by(|a, b| a.1.distance(road).total_cmp(&b.1.distance(road))).expect("pharmacy");
+    let p = sign + Plan::new(city, blast, i).front(city).1 * 3.0;
+    up(p, city.ground(p) + 0.1)
+}
+/// Two of those he delivers to: a settler on a roof, by number, and a Tollman out of sight of the others.
+pub const HELGI: (Who, Vec2) = (Who::Settler(110), Vec2::new(544.0, -110.5));
+pub const ROOF: &str = "Þakið hans Helga";
+pub const WATCH: &str = "Bakvaktin";
+pub fn geiri(city: &City) -> Vec2 {
+    city.place("Hlemmur") + Vec2::new(20.0, -116.0)
+}
+
 /// Where Marteinn stands.
 pub fn stand(city: &City, sites: &Sites) -> Vec3 {
     let p = sites.speaker + Vec2::new(-1.5, 0.4);
@@ -125,6 +142,27 @@ mod tests {
             println!("{name}: {near:.1?}");
             assert!(near.iter().all(|n| *n < 1.6), "{name} {near:?}");
         }
+    }
+    /// Lúlli and Geiri stand in the open with nobody near who shoots, and Helgi is up on his roof.
+    #[test]
+    fn customers_are_where_they_should_be() {
+        let (city, blast, mut cover) = crate::world::make();
+        let church = crate::landmarks::Church::new(&city);
+        let sites = Sites::find(&city, &blast);
+        let scenes = crate::world::lay_out(&city, &blast, &cover, &church, &sites).1;
+        cover.kept = crate::details::kept(&scenes);
+        let start = crate::player::Player::new(&city).pos.xz();
+        let all = crate::npc::populate(&city, &blast, &cover, &church, &sites, &scenes, start).spawns;
+        let at = |w| all.iter().find(|s| s.kind == Kind::Survivor(w)).expect("customer").at;
+        for w in [Who::Lulli, Who::Geiri] {
+            let p = at(w);
+            assert!(city.building_at(p.xz()).is_none() && city.water(p.xz()).is_none(), "{w:?}");
+            let foe = all.iter().filter(|s| s.kind == Kind::Raider).map(|s| s.at.distance(p)).fold(f32::MAX, f32::min);
+            assert!(foe > 55.0, "{w:?} {foe}");
+        }
+        assert!(at(Who::Lulli).xz().distance(city.place("Laugavegur")) < 40.0);
+        let p = at(HELGI.0);
+        assert!(p.xz().distance(HELGI.1) < 3.0 && p.y > city.ground(p.xz()) + 5.0, "{p}");
     }
     #[test]
     fn it_lies_in_the_water() {

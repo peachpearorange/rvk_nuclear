@@ -15,7 +15,7 @@ pub enum Item {
     // aid
     Rations, CannedFish, MedKit, RadFlush,
     // drugs
-    Iodine, Morphine, Berserk, Steroids, Steam,
+    Iodine, Morphine, Berserk, Steroids, Steam, Cocaine,
     // gear
     PistolAmmo, RifleAmmo, Crowbar, Pistol, Rifle, Grenade, ArmourPlate, PumpController,
     // for the time machine
@@ -130,6 +130,7 @@ impl Item {
             Berserk => d("Berserkur", 0.1, "syringe_red", 1.0, 0.0, Drug(120.0, 0.1)),
             Steroids => d("Sterar", 0.1, "pills_brown", 1.0, 0.0, Drug(120.0, 0.1)),
             Steam => d("Gufa", 0.1, "inhaler", 1.0, 0.0, Drug(10.0, 0.15)),
+            Cocaine => d("Kókaín", 0.1, "pills_white", 1.0, 0.0, Drug(60.0, 0.2)),
             PistolAmmo => d("9 mm skot", 0.01, "ammo_box", 0.8, 0.0, Ammo),
             RifleAmmo => d("7,62 skot", 0.02, "ammo_box", 1.0, 0.0, Ammo),
             Crowbar => d("Kúbein", 3.0, "crowbar", 1.0, 0.02, self::Weapon::melee(22.0, 2.4, 0.55)),
@@ -340,7 +341,7 @@ mod tests {
     #[test]
     fn everything_has_a_model() {
         let made = RECIPES.iter().flat_map(|r| r.needs.iter().map(|n| n.0).chain([r.makes.0]));
-        for i in ["medical", "food", "bar", "workshop", "police", "office", "school", "hotel", "shop", ""].iter().flat_map(|u| table(u).to_vec()).chain(made).chain([Crowbar, PumpController, AtomClock, RadioTube, MagnetCoil, Record, Ticket, Krona]) {
+        for i in ["medical", "food", "bar", "workshop", "police", "office", "school", "hotel", "shop", ""].iter().flat_map(|u| table(u).to_vec()).chain(made).chain([Crowbar, PumpController, AtomClock, RadioTube, MagnetCoil, Record, Ticket, Krona, Cocaine]) {
             assert!(crate::models::build(i.def().model, 2.2).iter().any(|m| !m.geo.is_empty()), "{i:?}");
         }
     }

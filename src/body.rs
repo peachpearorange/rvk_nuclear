@@ -98,6 +98,7 @@ pub fn effect(i: Item) -> &'static str {
         Item::Berserk => "+25 % SKAÐI",
         Item::Steroids => "+50 LÍF  +25 KG",
         Item::Steam => "HÆGIR Á ÖLLU",
+        Item::Cocaine => "+20 % HRAÐI  ÞOL KEMUR FYRR AFTUR",
         _ => "",
     }
 }
@@ -111,7 +112,7 @@ mod tests {
         let gun = Item::Pistol.weapon().unwrap();
         let all = |pl: &Player| [pl.exposed(), pl.soft(), pl.damage(&gun), pl.max_hp(), pl.carry()];
         let plain = all(&pl);
-        let drugs = [Item::Iodine, Item::Morphine, Item::Berserk, Item::Steroids, Item::Steam];
+        let drugs = [Item::Iodine, Item::Morphine, Item::Berserk, Item::Steroids, Item::Steam, Item::Cocaine];
         // Never unlucky, then always.
         drugs.iter().for_each(|i| pl.swallow(*i, 1.0, &mut log));
         assert_eq!(all(&pl), [0.5, 0.75, 30.0, 150.0, 105.0]);

@@ -797,7 +797,7 @@ fn hud(g: &Game, u: &mut Ui) {
     u.text(40.0, h - 130.0, 20.0, 0.0, &pl.state());
     // Enemies nearby, in red along the compass. Not with a cracked head.
     let cell = u.cell(20.0);
-    for n in g.npcs.iter().filter(|n| !pl.lame(body::Limb::Head) && n.hp > 0.0 && n.act != crate::npc::Act::Sleep && !matches!(n.kind, Kind::Survivor(_)) && n.pos.distance(pl.pos) < 50.0) {
+    for n in g.npcs.iter().filter(|n| !pl.lame(body::Limb::Head) && n.hp > 0.0 && n.act != crate::npc::Act::Sleep && n.foe() && n.pos.distance(pl.pos) < 50.0) {
         let d = off(pl, n.pos.xz()) / 1.7;
         if d.abs() < 1.0 {
             u.rect(40.0 + cell * (17.5 + d * 16.5) - 3.5, h - 97.0, 7.0, 7.0, RED);
@@ -839,7 +839,7 @@ fn hud(g: &Game, u: &mut Ui) {
             u.text(w / 2.0, 60.0, 23.0, 0.5, &format!("LÍF {:.0}/{all:.0}", hp.ceil()));
         }
         if pl.sneak {
-            let seen = g.npcs.iter().any(|n| n.hp > 0.0 && n.alert > 0.0 && !matches!(n.kind, Kind::Survivor(_)) && !pl.friends(n.kind));
+            let seen = g.npcs.iter().any(|n| n.hp > 0.0 && n.alert > 0.0 && n.foe() && !pl.friends(n.kind));
             u.text(w / 2.0, 32.0, 23.0, 0.5, if seen { "[SÉST]" } else { "[Í FELUM]" });
         }
     }

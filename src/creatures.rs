@@ -184,6 +184,8 @@ pub fn pose(kind: Kind, act: Act, clock: f32, was: (Act, f32), speed: f32, out: 
         Kind::Survivor(Who::Disa) => (&MAN, "disa"),
         Kind::Survivor(Who::Isleifur) => (&MAN, "isleifur"),
         Kind::Survivor(Who::Hekla) => (&MAN, "hekla"),
+        Kind::Survivor(Who::Lulli) => (&MAN, "lulli"),
+        Kind::Survivor(Who::Geiri) => (&MAN, "raider_b"),
         Kind::Survivor(Who::Thordis) => (&MAN, "thordis"),
         Kind::Survivor(Who::Marteinn) => (&MAN, "marteinn"),
         Kind::Survivor(Who::Halldor) => (&MAN, "halldor"),
@@ -262,7 +264,7 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
             let lean = if run { 0.22 } else { 0.05 };
             p.hips += v3((ph[0]).cos() * -0.018, (ph[0] * 2.0).cos() * leg * 0.02 - leg * if run { 0.07 } else { 0.03 }, 0.0);
             // Hands that hold something keep the chest still.
-            let twist = ph[0].sin() * if matches!(kind, Raider | Robot(_) | Survivor(Who::Hekla)) { 0.03 } else if run && beast { 0.07 } else { 0.13 };
+            let twist = ph[0].sin() * if matches!(kind, Raider | Robot(_) | Survivor(Who::Hekla | Who::Lulli | Who::Geiri)) { 0.03 } else if run && beast { 0.07 } else { 0.13 };
             p.turn = rx(lean + hunch * 0.3) * ry(-twist);
             p.chest = ry(twist * 2.0) * rx(hunch * 0.6 + lean * 0.4);
             p.head = ry(-twist) * rx(-hunch * 0.8 - lean);
@@ -303,7 +305,7 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
             p.head = rx(0.2 * up - 0.7 * down);
             p.foot[1].z += leg * 0.35 * down;
         }
-        Raider | Survivor(Who::Hekla) if act != Act::Die => {
+        Raider | Survivor(Who::Hekla | Who::Lulli | Who::Geiri) if act != Act::Die => {
             // Carried low, shouldered to shoot.
             let k = if hit >= 0.0 { ease(hit / 0.25) } else { 0.0 };
             let (a, b) = (v3(-0.02, 1.12, 0.26), v3(-0.13, 1.42, 0.3));
@@ -318,7 +320,7 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
                 p.foot[1].z -= 0.14 * k;
             }
         }
-        Raider | Survivor(Who::Hekla) => {
+        Raider | Survivor(Who::Hekla | Who::Lulli | Who::Geiri) => {
             // Drops it.
             let b = ease(t / 0.5);
             p.held = v3(-0.35 * b - 0.02, 1.12 + (0.05 - 1.12) * b * b, 0.3);
@@ -507,6 +509,7 @@ fn look(name: &str) -> Look {
         "hekla" => Look { face: Face { jaw: 0.3, cheek: 0.9, brow: 0.3, full: -0.4, slant: 0.7, nose: 0.1, lips: 0.1, chin: 0.2, ..f(v3(0.9, 0.8, 0.74), v3(0.1, 0.15, 0.16), 0.25) }, hair: Hair { mess: 0.3, ..h(v3(0.045, 0.03, 0.02), Style::Mohawk, 0.1) } },
         "marteinn" => Look { face: Face { wide: 0.6, full: 0.9, jaw: 0.4, nose: 0.5, nostril: 0.8, hump: -0.3, ears: 0.7, chin: -0.5, slant: -0.4, stubble: 0.5, ..f(v3(1.0, 0.84, 0.78), v3(0.12, 0.16, 0.2), 0.9) }, hair: Hair { thin: 0.9, lip: 0.024, ..h(v3(0.42, 0.41, 0.39), Style::Back, 0.1) } },
         "thordis" => Look { face: Face { jaw: 0.2, wide: 0.2, cheek: 0.4, full: 0.2, nose: 0.3, lips: -0.2, mouth: 0.3, chin: 0.3, brow: 0.1, ..f(v3(0.98, 0.88, 0.84), blue, 0.6) }, hair: h(v3(0.2, 0.15, 0.09), Style::Bun, 0.1) },
+        "lulli" => Look { face: Face { wide: 0.3, full: 0.6, jaw: -0.2, nose: 0.2, lips: 0.3, mouth: 0.6, ears: 0.5, ..f(v3(1.0, 0.88, 0.83), brown, 0.45) }, hair: Hair { lip: 0.014, ..h(v3(0.08, 0.06, 0.045), Style::Parted(0.02), 0.07) } },
         // The dead do not comb their hair.
         "halldor" => Look { face: Face { long: 0.5, full: -1.2, cheek: 0.6, jaw: 0.1, nose: 0.4, brow: 0.7, stubble: 0.8, ..f(v3(0.72, 0.8, 0.8), v3(0.3, 0.32, 0.32), 0.9) }, hair: Hair { mess: 0.6, ..h(v3(0.2, 0.19, 0.18), Style::Parted(0.015), 0.19) } },
         _ => Look { face: Face { jaw: 1.0, wide: 0.7, brow: 1.0, chin: 0.7, nose: 0.4, hump: 0.8, nostril: 0.7, full: 0.2, ears: -0.4, stubble: 0.8, ..f(v3(0.8, 0.72, 0.68), green, 0.4) }, hair: Hair { beard: 0.055, lip: 0.02, curl: 0.5, hat: Some(0.05), ..h(v3(0.07, 0.04, 0.025), Style::Short, 0.05) } },
@@ -716,6 +719,15 @@ fn citizen(m: &mut Rigged, open: &mut Rigged, name: &str) {
             overalls(m, v3(0.05, 0.08, 0.17));
             work_boots(m, brown, true);
             glasses(m, v3(0.05, 0.05, 0.05), true);
+        }
+        "lulli" => {
+            shirt(m, v3(0.2, 0.28, 0.36), 0.0, 0.0, true);
+            long_coat(m, v3(0.6, 0.6, 0.58), 0.58);
+            pants(m, v3(0.06, 0.06, 0.07), false, 0.0);
+            work_boots(m, brown, false);
+            glasses(m, v3(0.05, 0.05, 0.05), true);
+            carbine(m);
+            m.bind(HELD);
         }
         "marteinn" => {
             jumper(m, v3(0.26, 0.05, 0.05), Some(3.0), 0.0);
@@ -2030,7 +2042,7 @@ pub fn build(name: &str, detail: f32) -> Option<[Rigged; 2]> {
         "una" => una(a, b),
         "stella" => stella(a, b),
         "gunnar" => gunnar(a, b),
-        "ragna" | "otto" | "disa" | "kari" | "hekla" | "isleifur" | "marteinn" | "halldor" | "thordis" => citizen(a, b, name),
+        "ragna" | "otto" | "disa" | "kari" | "hekla" | "isleifur" | "marteinn" | "halldor" | "thordis" | "lulli" => citizen(a, b, name),
         "raider" => raider(a, b, 0),
         "raider_b" => raider(a, b, 1),
         "raider_c" => raider(a, b, 2),
@@ -2053,4 +2065,4 @@ fn beast(name: &str, detail: f32) -> Option<[Rigged; 2]> {
         _ => return None,
     })
 }
-pub const ALL: [&str; 64] = ["thordis", "marteinn", "halldor", "sigrun", "bjarki", "una", "stella", "gunnar", "ragna", "otto", "disa", "kari", "hekla", "isleifur", "settler_0", "settler_1", "settler_2", "settler_3", "settler_4", "settler_5", "settler_6", "settler_7", "settler_8", "settler_9", "settler_10", "settler_11", "settler_12", "settler_13", "settler_14", "settler_15", "settler_16", "settler_17", "settler_18", "settler_19", "wear_0", "wear_1", "wear_2", "wear_3", "wear_4", "wear_5", "wear_6", "wear_7", "raider", "raider_b", "raider_c", "draugur", "ember", "haugbui", "bot_feet", "bot_tracks", "bot_hover", "bot_light", "bot_body", "bot_heavy", "bot_dome", "bot_lens", "bot_lamp", "bot_laser", "bot_nails", "bot_saws", "fox", "knight", "spider", "beetle"];
+pub const ALL: [&str; 65] = ["lulli", "thordis", "marteinn", "halldor", "sigrun", "bjarki", "una", "stella", "gunnar", "ragna", "otto", "disa", "kari", "hekla", "isleifur", "settler_0", "settler_1", "settler_2", "settler_3", "settler_4", "settler_5", "settler_6", "settler_7", "settler_8", "settler_9", "settler_10", "settler_11", "settler_12", "settler_13", "settler_14", "settler_15", "settler_16", "settler_17", "settler_18", "settler_19", "wear_0", "wear_1", "wear_2", "wear_3", "wear_4", "wear_5", "wear_6", "wear_7", "raider", "raider_b", "raider_c", "draugur", "ember", "haugbui", "bot_feet", "bot_tracks", "bot_hover", "bot_light", "bot_body", "bot_heavy", "bot_dome", "bot_lens", "bot_lamp", "bot_laser", "bot_nails", "bot_saws", "fox", "knight", "spider", "beetle"];

@@ -322,12 +322,12 @@ pub fn walk(g: &mut Game) {
     }
     let wet = city.water(pl.pos.xz()).is_some_and(|w| pl.pos.y < w - 0.6);
     let speed = if run { 6.8 } else if pl.sneak && pl.perk(Perk::Quiet) < 3 { 2.1 } else { 4.2 } * if wet && pl.perk(Perk::Seal) == 0 { 0.5 } else { 1.0 } * if pl.load() > pl.carry() { 0.45 } else { 1.0 };
-    let speed = speed * if pl.lame(Limb::Leg) { 0.7 } else { 1.0 } * if pl.perk(Perk::Light) > 0 && !pl.armoured() { 1.1 } else { 1.0 } * pl.clothes().map(|w| w.speed).product::<f32>();
+    let speed = speed * if pl.lame(Limb::Leg) { 0.7 } else { 1.0 } * if pl.perk(Perk::Light) > 0 && !pl.armoured() { 1.1 } else { 1.0 } * pl.clothes().map(|w| w.speed).product::<f32>() * pl.high(Item::Cocaine, 1.2, 0.9);
     // Slower uphill.
     let dir = dir.normalize_or_zero();
     let rise = if pl.grounded { ((solids.floor(city, pl.pos.xz() + dir * 0.5, pl.pos.y + 0.6) - pl.pos.y) / 0.5).clamp(0.0, 1.0) } else { 0.0 };
     let speed = speed / (1.0 + 1.3 * rise);
-    pl.ap = (pl.ap + if run { -11.0 * pl.high(Item::Steam, 1.0, 2.0) / (1.0 + 0.5 * pl.perk(Perk::Stamina) as f32) } else { 14.0 } * dt).clamp(0.0, 100.0);
+    pl.ap = (pl.ap + if run { -11.0 * pl.high(Item::Steam, 1.0, 2.0) / (1.0 + 0.5 * pl.perk(Perk::Stamina) as f32) } else { 14.0 * pl.high(Item::Cocaine, 2.0, 0.5) } * dt).clamp(0.0, 100.0);
     let was = pl.pos.y;
     let due = if pl.grounded { was } else { was + (pl.vy - 14.0 * dt) * dt };
     let mut p = slide(city, solids, pl.pos, dir * speed * dt, RADIUS, HEIGHT);
@@ -499,7 +499,7 @@ pub fn target(g: &mut Game) {
     }
     let (o, d) = (pl.eye(), pl.look());
     if pl.perk(Perk::Anatomy) > 0 {
-        let hit = npcs.iter().filter(|n| n.hp > 0.0 && n.act != Act::Sleep && !matches!(n.kind, Kind::Survivor(_))).filter_map(|n| Some((n.kind.ray(n.pos, o, d, 0.0)?.0, n))).min_by(|a, b| a.0.total_cmp(&b.0));
+        let hit = npcs.iter().filter(|n| n.hp > 0.0 && n.act != Act::Sleep && n.kind.mortal()).filter_map(|n| Some((n.kind.ray(n.pos, o, d, 0.0)?.0, n))).min_by(|a, b| a.0.total_cmp(&b.0));
         target.health = hit.filter(|(t, _)| *t < 100.0 && solids.ray(city, o, d, *t).is_none()).map(|(_, n)| (n.hp, n.kind.stats().hp));
     }
     let mut best = f32::MAX;
@@ -550,6 +550,7 @@ pub fn target(g: &mut Game) {
             target.what = Some(Hovered::Corpse(n.kind));
         } else if let Kind::Survivor(w) = n.kind
             && !n.down
+            && !n.foe()
             && test(n.pos + Vec3::Y * 1.3, 0.6, 3.5)
         {
             target.prompt = format!("E) TALA\n{}", w.name());
@@ -619,6 +620,10 @@ pub fn interact(g: &mut Game) {
         *cur = 0;
     }
     if let Some(id) = target.loot {
+        // What he had not sold yet is on him.
+        if let Some(Hovered::Corpse(Kind::Survivor(Who::Lulli))) = target.what && let Some(b) = boxes.remove(&crate::trade::till(Who::Lulli)) {
+            boxes.insert(id, b);
+        }
         let b = boxes.entry(id).or_insert_with(|| match &target.what {
             Some(Hovered::Corpse(k)) => k.loot(&mut Rng::new(id)),
             Some(Hovered::Prop(p)) => {
@@ -837,7 +842,7 @@ pub fn fight(g: &mut Game) {
                     log.say(format!("Laumuárás: skaði × {sly}").replace('.', ","));
                 }
                 let (odds, times) = pl.luck();
-                let lucky = sly == 1.0 && !matches!(n.kind, Kind::Survivor(_)) && fastrand(t + 4.1) < odds;
+                let lucky = sly == 1.0 && n.kind.mortal() && fastrand(t + 4.1) < odds;
                 if lucky && first {
                     log.say(format!("Heppnishögg: skaði × {times}"));
                 }
@@ -856,7 +861,7 @@ pub fn fight(g: &mut Game) {
                 }
             }
             // Gunfire carries.
-            if w.ammo.is_some() && n.pos.distance(pl.pos) < if n.act == Act::Sleep { w.loud.min(12.0) } else { w.loud } {
+            if w.ammo.is_some() && !matches!(n.kind, Kind::Survivor(_)) && n.pos.distance(pl.pos) < if n.act == Act::Sleep { w.loud.min(12.0) } else { w.loud } {
                 n.alert = n.alert.max(8.0);
             }
         }    }

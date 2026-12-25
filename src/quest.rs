@@ -3,6 +3,7 @@ use crate::items::*;
 use crate::npc::Who;
 use crate::perks::QUEST;
 use crate::player::*;
+use crate::stories::{HELGI, ROOF, WATCH};
 use crate::timemachine::Rig;
 use std::collections::BTreeSet;
 
@@ -35,6 +36,10 @@ pub enum Act {
     GoHome,
     /// Off whatever you are hooked on.
     Wean,
+    /// Lúlli's packages: take them along, hand one over, and be paid.
+    Courier,
+    Deliver,
+    Collect,
 }
 
 /// What has happened in the smaller stories.
@@ -50,6 +55,13 @@ pub enum Mark {
     /// You have stood beside the third, and Ottó knows.
     Beside,
     Third,
+    /// You deliver for Lúlli, these have had theirs, and he has paid.
+    Courier,
+    Sigrun,
+    Helgi,
+    Geiri,
+    Paid,
+    LulliDead,
 }
 pub type Marks = BTreeSet<Mark>;
 
@@ -66,6 +78,22 @@ pub enum Machine {
 pub const PARTS: [(Item, &str); 3] = [(Item::AtomClock, "Raunvísindastofnun"), (Item::RadioTube, "Loftskeytastöð"), (Item::MagnetCoil, "Barnaspítali Hringsins")];
 fn all_parts(bag: &Bag) -> bool {
     PARTS.iter().all(|(i, _)| bag.count(*i) > 0)
+}
+
+const PAY: &str = "Sæktu launin til Lúlla í apótekinu á Laugavegi";
+/// Lúlli's customers, what to do, and where.
+const ROUND: [(Who, Mark, &str, &str); 3] = [
+    (Who::Sigrun, Mark::Sigrun, "Færðu Sigrúnu kókaínið", "Hallgrímskirkja"),
+    (HELGI.0, Mark::Helgi, "Færðu Helga kókaínið, uppi á þaki", ROOF),
+    (Who::Geiri, Mark::Geiri, "Færðu Geira kókaínið, norðan við Hlemm", WATCH),
+];
+/// How many still wait for theirs.
+fn waiting(marks: &Marks) -> u32 {
+    ROUND.iter().filter(|r| !marks.contains(&r.1)).count() as u32
+}
+/// Delivering, and neither paid nor out of an employer.
+fn delivering(marks: &Marks) -> bool {
+    marks.contains(&Mark::Courier) && !marks.contains(&Mark::Paid) && !marks.contains(&Mark::LulliDead)
 }
 
 /// What there is to do, each with the name of the place where.
@@ -85,6 +113,12 @@ pub fn goals(q: Quest, m: Machine, marks: &Marks, bag: &Bag) -> Vec<(String, &'s
     if marks.contains(&Mark::Record) && !marks.contains(&Mark::Played) && !marks.contains(&Mark::Dance) {
         to.push(if bag.count(Item::Record) > 0 { ("Færðu Marteini fimmtu plötuna".into(), "Hljómskálinn") } else { ("Finndu fimmtu plötuna í Safnahúsinu".into(), "Safnahúsið") });
     }
+    if delivering(marks) {
+        to.extend(ROUND.iter().filter(|r| !marks.contains(&r.1)).map(|r| (r.2.into(), r.3)));
+        if waiting(marks) == 0 {
+            to.push((PAY.into(), "Laugavegur"));
+        }
+    }
     to
 }
 
@@ -102,6 +136,10 @@ pub fn journal(q: Quest, m: Machine, marks: &Marks, bag: &Bag) -> String {
     if marks.contains(&Mark::Record) {
         let done = marks.contains(&Mark::Played) || marks.contains(&Mark::Dance);
         all.push(("Fimmta platan", done, vec![("Finndu fimmtu plötuna í Safnahúsinu".into(), has(Item::Record)), ("Færðu Marteini fimmtu plötuna".into(), false)]));
+    }
+    if marks.contains(&Mark::Courier) {
+        let steps = ROUND.iter().map(|r| (r.2.into(), marks.contains(&r.1)));
+        all.push(("Heimsending", !delivering(marks), steps.chain([(PAY.into(), false)]).collect()));
     }
     let mut s = String::new();
     for (name, _, steps) in all.iter().filter(|a| !a.1) {
@@ -134,9 +172,57 @@ const SETTLERS: [((&str, &str), &str); 13] = [
 ];
 
 pub fn line(who: Who, node: u32, q: Quest, m: Machine, marks: &Marks, bag: &Bag) -> (&'static str, Vec<(&'static str, Act)>) {
+    let (says, mut answers) = script(who, node, q, m, marks, bag);
+    if node == 0 && delivering(marks) && bag.count(Item::Cocaine) > 0 && ROUND.iter().any(|r| r.0 == who && !marks.contains(&r.1)) {
+        answers.insert(0, ("Sending frá Lúlla. (1 Kókaín)", Act::Deliver));
+    }
+    (says, answers)
+}
+/// Where the one who got a package says thanks.
+const THANKS: u32 = 30;
+fn script(who: Who, node: u32, q: Quest, m: Machine, marks: &Marks, bag: &Bag) -> (&'static str, Vec<(&'static str, Act)>) {
     use Act::*;
     let has = |m| marks.contains(&m);
     match (who, node) {
+        (Who::Sigrun, THANKS) => (
+            "Í vasann hjá mér, ekki á borðið. Þú sást ljósið hérna uppi, á hverju kvöldi. Einhver þarf að vaka yfir því. Ég er sextíu og átta ára. Hvernig hélstu að ég færi að þessu?",
+            vec![("Ég segi engum frá.", Bye)],
+        ),
+        (Who::Settler(_), THANKS) => (
+            "Frá Lúlla? Þá stend ég vaktina í nótt líka. Einhver þarf að horfa í allar áttir í einu. Ég svaf síðast á sunnudaginn, og þá misstum við stigann.",
+            vec![("Reyndu að sofa.", Bye)],
+        ),
+        (Who::Geiri, THANKS) => ("Loksins. Ef foringinn spyr, þá varstu refur.", vec![("Bless.", Bye)]),
+        (Who::Geiri, 0) => (
+            "Ekki svona hátt. Hinir eru hérna rétt fyrir sunnan og þeir skjóta fyrst. Ég ætti að gera það líka, en ég er á bakvakt.",
+            vec![("Af hverju skýtur þú ekki?", Go(1)), ("Bless.", Bye)],
+        ),
+        (Who::Geiri, _) => ("Foringinn telur skotin á kvöldin. Ef það vantar eitt þarf ég að skrifa skýrslu. Þú ert ekki skýrslunnar virði, ekki taka því illa.", vec![("Alls ekki.", Bye)]),
+        (Who::Lulli, 0) if delivering(marks) && waiting(marks) == 0 => ("Þrjú nöfn, þrjú strik. Það er sjaldgæfara en þú heldur. Gjörðu svo vel, hundrað og fimmtíu krónur, eins og um var samið.", vec![("Takk.", Collect)]),
+        (Who::Lulli, 0) if delivering(marks) && bag.count(Item::Cocaine) < waiting(marks) => (
+            "Ég taldi þrjá skammta ofan í pokann. Nú eru þeir færri en viðskiptavinirnir sem bíða. Ég spyr einskis. En það sem vantar kaupir þú hjá mér, eins og aðrir.",
+            vec![("Hvað áttu til sölu?", Trade), ("Ég redda þessu.", Bye)],
+        ),
+        (Who::Lulli, 0) if delivering(marks) => (
+            "Sigrún í Hallgrímskirkju, Helgi á þakinu, Geiri norðan við Hlemm. Ég strika yfir nöfnin þegar þú kemur aftur.",
+            vec![("Hvað áttu til sölu?", Trade), ("Ég er á leiðinni.", Bye)],
+        ),
+        (Who::Lulli, 0) if has(Mark::Paid) => (
+            "Góðan dag. Viðskiptavinirnir spyrja eftir þér. Yfirleitt spyrja þeir bara eftir mér. Hvað má bjóða þér?",
+            vec![("Hvað áttu til sölu?", Trade), ("Ert þú lyfjafræðingur?", Go(1)), ("Ekkert. Bless.", Bye)],
+        ),
+        (Who::Lulli, 0) => (
+            "Góðan dag. Þetta var apótek og er það enn. Það er engin biðröð, svo þú mátt sleppa því að taka númer. Hvað má bjóða þér?",
+            vec![("Hvað áttu til sölu?", Trade), ("Ert þú lyfjafræðingur?", Go(1)), ("Vantar þig aðstoð?", Go(2)), ("Ekkert. Bless.", Bye)],
+        ),
+        (Who::Lulli, 2) => (
+            "Með heimsendingar, já. Þrír skammtar af kókaíni, þrír viðskiptavinir, allt greitt fyrir fram. Sigrún í Hallgrímskirkju. Helgi, hann býr uppi á þaki hér austar við götuna. Og Geiri, hann er Tollari og bíður einn norðan við Hlemm. Ekki rugla honum saman við hina. Þú færð hundrað og fimmtíu krónur þegar allir hafa fengið sitt. Ég tel.",
+            vec![("Ég skal fara með þetta.", Courier), ("Kannski seinna.", Bye)],
+        ),
+        (Who::Lulli, _) => (
+            "Nei. Þeir dóu. Ég var á kassanum um helgar. Þegar fólk hélt áfram að koma fannst mér ókurteist að loka. Ég skrifa allt niður, hver fær hvað og hversu mikið. Það er munurinn á apóteki og hinu.",
+            vec![("Eitt enn.", Go(0))],
+        ),
         (Who::Sigrun, 0) => match q {
             Quest::FindHill => (
                 "Ekki ertu frá þeim á Austurvelli, þá hefðirðu komið inn skjótandi. Undan Landakoti? Við héldum að það skýli væri gröf. Sestu. Veggirnir eru þykkir og rykið heldur sig úti, að mestu.",
@@ -419,6 +505,26 @@ pub fn choose(act: Act, who: Who, q: &mut Quest, m: &mut Machine, rig: &mut Rig,
             log.say(if pl.hooked.is_empty() { "Þú ert ekki háð neinu lyfi." } else { "Löngunin er horfin." });
             pl.hooked.clear();
         }
+        Act::Courier => {
+            pl.marks.insert(Mark::Courier);
+            pl.bag.add(Item::Cocaine, 3);
+            log.say("Bætt við: Kókaín (3)");
+            log.say("NÝTT VERKEFNI: Heimsending");
+        }
+        Act::Deliver => {
+            if let Some(r) = ROUND.iter().find(|r| r.0 == who) && pl.bag.take(Item::Cocaine, 1) {
+                pl.marks.insert(r.1);
+                return Mode::Talk(who, THANKS);
+            }
+        }
+        Act::Collect => {
+            pl.marks.insert(Mark::Paid);
+            pl.bag.add(Item::Krona, 150);
+            log.say("Bætt við: Krónur (150)");
+            log.say(format!("VERKEFNI LOKIÐ: Heimsending. +{} reynsla", pl.worth(QUEST)));
+            pl.learn(QUEST, log);
+            return Mode::Talk(who, 0);
+        }
         Act::Decontaminate => {
             if pl.bag.take(Item::RadFlush, 1) {
                 pl.rads = 0.0;
@@ -435,14 +541,36 @@ pub fn choose(act: Act, who: Who, q: &mut Quest, m: &mut Machine, rig: &mut Rig,
 mod tests {
     use super::*;
     #[test]
+    fn packages_are_counted() {
+        let (mut pl, mut log) = (Player::new(&crate::world::make().0), Log::default());
+        let (mut q, mut m, mut rig) = (Quest::default(), Machine::default(), Rig::default());
+        let offers = |pl: &Player, who| matches!(line(who, 0, Quest::FindHill, Machine::Unmet, &pl.marks, &pl.bag).1[0].1, Act::Deliver);
+        assert!(!offers(&pl, Who::Sigrun));
+        choose(Act::Courier, Who::Lulli, &mut q, &mut m, &mut rig, &mut pl, &mut log);
+        assert!(goals(q, m, &pl.marks, &pl.bag).len() == 4 && !offers(&pl, Who::Settler(1)));
+        for (n, (who, ..)) in ROUND.into_iter().enumerate() {
+            assert!(offers(&pl, who));
+            choose(Act::Deliver, who, &mut q, &mut m, &mut rig, &mut pl, &mut log);
+            assert!(!offers(&pl, who) && pl.bag.count(Item::Cocaine) == 2 - n as u32);
+        }
+        assert!(matches!(line(Who::Lulli, 0, q, m, &pl.marks, &pl.bag).1[0].1, Act::Collect));
+        // Nobody is left to pay you.
+        let paid = pl.marks.clone();
+        pl.fell(crate::npc::Kind::Survivor(Who::Lulli), &mut log);
+        assert!(!delivering(&pl.marks) && goals(q, m, &pl.marks, &pl.bag).len() == 1);
+        pl.marks = paid;
+        choose(Act::Collect, Who::Lulli, &mut q, &mut m, &mut rig, &mut pl, &mut log);
+        assert!(pl.bag.count(Item::Krona) == 150 && !delivering(&pl.marks));
+    }
+    #[test]
     fn every_dialogue_can_end() {
         use Mark::*;
         let mut bag = Bag::default();
         bag.add(Item::Record, 1);
-        for who in [Who::Sigrun, Who::Bjarki, Who::Una, Who::Stella, Who::Gunnar, Who::Ragna, Who::Otto, Who::Disa, Who::Kari, Who::Isleifur, Who::Marteinn, Who::Halldor, Who::Hekla, Who::Thordis, Who::Suit(0), Who::Suit(1), Who::Bot(crate::robots::Bot::PLAIN)].into_iter().chain((0..30).map(Who::Settler)) {
+        for who in [Who::Sigrun, Who::Bjarki, Who::Una, Who::Stella, Who::Gunnar, Who::Ragna, Who::Otto, Who::Disa, Who::Kari, Who::Isleifur, Who::Marteinn, Who::Halldor, Who::Hekla, Who::Thordis, Who::Lulli, Who::Geiri, Who::Suit(0), Who::Suit(1), Who::Bot(crate::robots::Bot::PLAIN)].into_iter().chain((0..30).map(Who::Settler)) {
             for (q, m, marks) in [(Quest::FindHill, Machine::Unmet, vec![]), (Quest::GetController, Machine::Seeking, vec![Record, Beside]), (Quest::Done, Machine::Gone, vec![Record, Played, Beside, Third]), (Quest::Done, Machine::Gone, vec![Record, Dance])] {
                 let marks = Marks::from_iter(marks);
-                let (mut seen, mut todo, mut ends) = (vec![], vec![0, 10, 20], false);
+                let (mut seen, mut todo, mut ends) = (vec![], vec![0, 10, 20, THANKS], false);
                 while let Some(n) = todo.pop() {
                     if seen.contains(&n) {
                         continue;

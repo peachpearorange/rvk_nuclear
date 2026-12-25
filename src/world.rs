@@ -162,6 +162,9 @@ pub fn make() -> (City, Blast, Cover) {
     }
     let c = crate::garage::door(&city, &blast).0;
     city.places.insert(crate::garage::NAME.into(), [c.x, -c.y]);
+    for (name, p) in [(crate::stories::ROOF, crate::stories::HELGI.1), (crate::stories::WATCH, crate::stories::geiri(&city))] {
+        city.places.insert(name.into(), [p.x, -p.y]);
+    }
     let c = crate::stories::third(&city);
     city.places.insert(crate::stories::THIRD.into(), [c.x, -c.y]);
     (city, blast, cover)

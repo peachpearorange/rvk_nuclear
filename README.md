@@ -58,13 +58,13 @@ Eating the dead is one of them: sneak up to the body of a person and press E, an
 
 ## Drugs, limbs and luck
 
-Morphine, berserk, steroids, steam and iodine tablets work for a while: less pain, more damage, more health and strength, everyone else slowed down, half the radiation. All but the iodine can hook you, and then you are worse off whenever you go without. Bjarki in Hallgrímskirkja gets you off them. Iodine can be made at any workbench, the rest takes the perk Lyfjagerð.
+Morphine, berserk, steroids, steam and iodine tablets work for a while: less pain, more damage, more health and strength, everyone else slowed down, half the radiation. All but the iodine can hook you, and then you are worse off whenever you go without. Cocaine makes you a fifth faster and gives your breath back twice as fast for a minute, hooks you more easily than the others, and can't be made. Bjarki in Hallgrímskirkja gets you off them. Iodine can be made at any workbench, the rest takes the perk Lyfjagerð.
 
 One hit in twenty does double damage. Head, arms and legs can be crippled, theirs and yours. A crippled leg slows you down and stops you running, an arm spoils your aim and weakens your blows, and with a crippled head the compass no longer shows enemies. Enemies walk slower, hit less and see less. A med kit, a bed, Bjarki or Dísa puts you right.
 
 ## Shops
 
-Ragna and Dísa in Skrot, Stella on Grandi, Bjarki and Þórdís at Verkstæðið buy and sell for krónur, which lie in containers and in raiders' pockets. They have new stock after you have slept.
+Ragna and Dísa in Skrot, Stella on Grandi, Bjarki, Lúlli on Laugavegur and Þórdís at Verkstæðið buy and sell for krónur, which lie in containers and in raiders' pockets. They have new stock after you have slept.
 
 ## Companions and robots
 
@@ -88,6 +88,8 @@ The robots that roam the city are put together from the same parts: guards, road
 - **Marteinn**: has a loudspeaker by the ruins of Hljómskálinn and nothing to play on it.
 
 - **Verkstæðið**: mends anything, at the door of the old engineers' school by Háteigsvegur, and trades. The ones in power armour there are working off what they owe.
+
+- **Lúlli**: sells drugs under the sign of an old pharmacy on Laugavegur, and needs three packages delivered. He counts. Unlike everyone else friendly he can be hurt and killed: he shoots back, forgets if you stay away for a while, and has his stock on him.
 
 - **Settlers**: small groups with no colours, on rooftops, in broken houses, in shacks and walled streets. Friendly. Raiders live the same way, and shoot.
 

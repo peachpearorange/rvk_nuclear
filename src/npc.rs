@@ -42,6 +42,10 @@ pub enum Who {
     Halldor,
     /// Left Tollararnir. Can come with you.
     Hekla,
+    /// Runs Verkstæðið.
+    Thordis,
+    /// In power armour at the door there, until the bill is paid.
+    Suit(u8),
     /// The one you built.
     Bot(Bot),
     /// One of the many in the small settlements.
@@ -66,6 +70,8 @@ impl Who {
             Who::Marteinn => "Marteinn við Hljómskálann",
             Who::Halldor => "Halldór í klefa 4",
             Who::Hekla => "Hekla",
+            Who::Thordis => "Þórdís á Verkstæðinu",
+            Who::Suit(_) => "Vörður í brynju",
             Who::Bot(_) => "Vélmennið þitt",
             // In step with the four bodies in creatures.rs.
             Who::Settler(n) => {
@@ -127,6 +133,7 @@ impl Kind {
             Kind::Beetle => s(55.0, 9.0, 3.8, 18.0, 0.0, 1.2, 0.4, 0.6),
             Kind::Survivor(Who::Bot(b)) => b.stats(),
             Kind::Survivor(Who::Hekla) => s(140.0, 9.0, 3.6, 40.0, 26.0, 0.9, 0.35, 1.8),
+            Kind::Survivor(Who::Suit(_)) => s(100.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.5, 2.1),
             Kind::Survivor(_) => s(100.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.35, 1.8),
         }
     }
@@ -535,6 +542,9 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
     let p = town::hekla(city);
     add(&mut pop, Kind::Survivor(Who::Hekla), up(p, city.ground(p)));
     wild(&new, city, blast, cover, church, sites, scenes, &mut pop, &mut r, &mut settlers, &mut add);
+    for (w, p) in crate::garage::people(city, sites.workshop) {
+        add(&mut pop, Kind::Survivor(w), p);
+    }
     // The rest did other work before.
     for s in &mut pop.spawns {
         if s.kind == Kind::Robot(Bot::GUARD) && s.at.xz().distance(harpa.centre) > 90.0 {
@@ -542,7 +552,7 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
         }
     }
     // Afterwards, so that the others keep their numbers in saved games.
-    pop.spawns.retain(|s| matches!(s.kind, Kind::Survivor(_)) || s.at.xz().distance(sites.speaker) > 60.0);
+    pop.spawns.retain(|s| matches!(s.kind, Kind::Survivor(_)) || s.at.xz().distance(sites.speaker) > 60.0 && s.at.xz().distance(sites.workshop.0) > 60.0);
     info!("{} creatures and people", pop.spawns.len());
     pop
 }
@@ -591,7 +601,7 @@ const STIRS: f32 = 6.5;
 
 pub fn think(g: &mut Game) {
     let dt = g.dt;
-    let Game { npcs, pl, city, solids, fx, snd, t: now, mode, rig, log, route, .. } = g;
+    let Game { npcs, pl, city, sites, solids, fx, snd, t: now, mode, rig, log, route, .. } = g;
     let now = *now;
     // Harpa's robots take you for one of the audience.
     let harpa = city.place("Harpa");
@@ -645,9 +655,12 @@ pub fn think(g: &mut Game) {
                 blows.extend(friends::act(n, k, pl, &foes, &others, city, solids, fx, snd, now, dt));
                 continue;
             }
-            if talk {
+            let guard = matches!(w, Who::Suit(_));
+            if talk || guard {
                 n.act(Act::Idle);
                 n.wait = 2.0;
+                // Guards look out from the door.
+                let to = if talk { to } else { up(sites.workshop.1, 0.0) };
                 let turn = (to.x.atan2(to.z) - n.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
                 n.yaw += turn.clamp(-2.5 * dt, 2.5 * dt);
             } else {

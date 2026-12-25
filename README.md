@@ -64,7 +64,7 @@ One hit in twenty does double damage. Head, arms and legs can be crippled, their
 
 ## Shops
 
-Ragna and Dísa in Skrot, Stella on Grandi and Bjarki buy and sell for krónur, which lie in containers and in raiders' pockets. They have new stock after you have slept.
+Ragna and Dísa in Skrot, Stella on Grandi, Bjarki and Þórdís at Verkstæðið buy and sell for krónur, which lie in containers and in raiders' pockets. They have new stock after you have slept.
 
 ## Companions and robots
 
@@ -86,6 +86,8 @@ The robots that roam the city are put together from the same parts: guards, road
 - **Ísleifur**: is building a time machine on Arnarhóll, and is a few parts short.
 
 - **Marteinn**: has a loudspeaker by the ruins of Hljómskálinn and nothing to play on it.
+
+- **Verkstæðið**: mends anything, at the door of the old engineers' school by Háteigsvegur, and trades. The ones in power armour there are working off what they owe.
 
 - **Settlers**: small groups with no colours, on rooftops, in broken houses, in shacks and walled streets. Friendly. Raiders live the same way, and shoot.
 
@@ -118,7 +120,7 @@ and the map is wrong near Tjörnin.
    gardens, graves, shrines, wrecks, settlements, raider forts. Some settlements and all forts are streets
    shut at both ends with trash walls between houses that still stand, and barricades reach from house to house.
    `src/settle.rs` builds the settlements in, on and against houses: ramps up to a flat roof or a broken floor, patched floors
-   and roofs, shacks, trash walls where the house is open, planks to the next roof, and two-storey rows of shacks. `src/town.rs` builds Skrot, `src/cellars.rs` the robot makers' cellars, `src/timemachine.rs` the time machine, `src/stories.rs` the smaller stories tied to one place, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read, `src/computers.rs` what is on the computers and floppy disks.
+   and roofs, shacks, trash walls where the house is open, planks to the next roof, and two-storey rows of shacks. `src/town.rs` builds Skrot, `src/cellars.rs` the robot makers' cellars, `src/timemachine.rs` the time machine, `src/garage.rs` Verkstæðið, `src/stories.rs` the smaller stories tied to one place, `src/streets.rs` the signs, crossings, wires, billboards and shop fronts. `src/kit.rs` builds the pieces and `src/notes.rs` holds the notes you can read, `src/computers.rs` what is on the computers and floppy disks.
 
 `src/robots.rs` has the robot parts and what they do, `src/friends.rs` how companions follow and fight, `src/paths.rs` how creatures find a way round things,
 `src/doors.rs` which doors there are and which are locked.

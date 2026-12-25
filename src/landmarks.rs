@@ -383,6 +383,8 @@ pub struct Sites {
     pub machine: Vec2,
     /// Marteinn's loudspeaker.
     pub speaker: Vec2,
+    /// The door of Verkstæðið, and the way out.
+    pub workshop: (Vec2, Vec2),
     cranes: Vec<Vec2>,
 }
 impl Sites {
@@ -399,7 +401,7 @@ impl Sites {
                 })
                 .unwrap_or(want)
         };
-        Sites { plane: site(blast.zero, 190.0, 17.0, 99.0), trawler: site(city.place("Grandi"), 0.0, 15.0, 6.0), machine: site(city.place("Arnarhóll"), 0.0, 7.0, 99.0), speaker: site(city.buildings[city.named("Hljómskálinn")].centre, 9.0, 3.5, 99.0), cranes: vec![site(city.place("Grandi"), 90.0, 6.0, 9.0), site(city.place("Harpa"), 130.0, 6.0, 9.0)] }
+        Sites { workshop: crate::garage::door(city, blast), plane: site(blast.zero, 190.0, 17.0, 99.0), trawler: site(city.place("Grandi"), 0.0, 15.0, 6.0), machine: site(city.place("Arnarhóll"), 0.0, 7.0, 99.0), speaker: site(city.buildings[city.named("Hljómskálinn")].centre, 9.0, 3.5, 99.0), cranes: vec![site(city.place("Grandi"), 90.0, 6.0, 9.0), site(city.place("Harpa"), 130.0, 6.0, 9.0)] }
     }
     pub fn taken(&self, p: Vec2) -> bool {
         p.distance(self.plane) < 24.0 || p.distance(self.trawler) < 19.0 || p.distance(self.machine) < 12.0 || self.cranes.iter().any(|c| c.distance(p) < 8.0)

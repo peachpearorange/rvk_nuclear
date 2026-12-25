@@ -304,6 +304,17 @@ pub fn line(who: Who, node: u32, q: Quest, m: Machine, marks: &Marks, bag: &Bag)
             vec![("Bíddu hér.", Wait), ("Farðu heim í Skrot.", GoHome), ("Höldum áfram.", Bye)],
         ),
         (Who::Hekla, _) => ("Þú ert á lífi. Ég var hætt að veðja á það.", vec![("Komdu með mér.", Join), ("Farðu heim í Skrot.", GoHome), ("Bíddu aðeins lengur.", Bye)]),
+        (Who::Thordis, 0) => (
+            "Góðan dag. Hvað er bilað?",
+            vec![("Hvað áttu til sölu?", Trade), ("Hverjir eru í brynjunum?", Go(1)), ("Hvað kostar viðgerð?", Go(2)), ("Hvar lærðuð þið þetta?", Go(3)), ("Ekkert. Bless.", Bye)],
+        ),
+        (Who::Thordis, 1) => ("Viðskiptavinir. Fólk sem vantaði eitthvað og gat ekki borgað strax. Nú vinnur það upp í. Brynjan er líka á reikningnum, og hún er ekki ódýr.", vec![("Eitt enn.", Go(0))]),
+        (Who::Thordis, 2) => ("Fyrsta viðgerðin kostar næstum ekkert. Við gerum við dælur og ofna um alla borg, og hér skuldar enginn neitt sem hann skrifaði ekki undir. Ég á allar undirskriftirnar.", vec![("Eitt enn.", Go(0))]),
+        (Who::Thordis, _) => ("Hér. Þetta var skóli fyrir vélstjóra. Rennibekkirnir stóðu í kjallaranum og teikningarnar að brynjunni voru í tölvu. Við lásum leiðbeiningarnar. Það hafði enginn annar gert.", vec![("Eitt enn.", Go(0))]),
+        (Who::Suit(0), 0) => ("Ekki banka í brynjuna. Beyglur fara á reikninginn.", vec![("Hvað skuldarðu?", Go(1)), ("Bless.", Bye)]),
+        (Who::Suit(0), _) => ("Þetta byrjaði á ofni. Það eru þrír vetur síðan. Ofninn bilaði í fyrra.", vec![("Farðu varlega.", Bye)]),
+        (Who::Suit(_), 0) => ("Verkstæðið er opið. Viltu standa beint fyrir framan mig? Ég sé ekkert til hliðar.", vec![("Geturðu ekki farið úr þessu?", Go(1)), ("Bless.", Bye)]),
+        (Who::Suit(_), _) => ("Jú. En þá telst brynjunni skilað, og skilagjaldið er hærra en leigan.", vec![("Farðu varlega.", Bye)]),
         (Who::Bot(_), 10) => (
             "RAFHLÖÐUR: 84%. RYKSÖFNUN: Í LÁGMARKI. LÍFSLÍKUR EIGANDA: ÓÁKVEÐNAR. GÓÐAN DAG.",
             vec![("Bíddu hér.", Wait), ("Farðu heim í kjallarann.", GoHome), ("Höldum áfram.", Bye)],
@@ -428,7 +439,7 @@ mod tests {
         use Mark::*;
         let mut bag = Bag::default();
         bag.add(Item::Record, 1);
-        for who in [Who::Sigrun, Who::Bjarki, Who::Una, Who::Stella, Who::Gunnar, Who::Ragna, Who::Otto, Who::Disa, Who::Kari, Who::Isleifur, Who::Marteinn, Who::Halldor, Who::Hekla, Who::Bot(crate::robots::Bot::PLAIN)].into_iter().chain((0..30).map(Who::Settler)) {
+        for who in [Who::Sigrun, Who::Bjarki, Who::Una, Who::Stella, Who::Gunnar, Who::Ragna, Who::Otto, Who::Disa, Who::Kari, Who::Isleifur, Who::Marteinn, Who::Halldor, Who::Hekla, Who::Thordis, Who::Suit(0), Who::Suit(1), Who::Bot(crate::robots::Bot::PLAIN)].into_iter().chain((0..30).map(Who::Settler)) {
             for (q, m, marks) in [(Quest::FindHill, Machine::Unmet, vec![]), (Quest::GetController, Machine::Seeking, vec![Record, Beside]), (Quest::Done, Machine::Gone, vec![Record, Played, Beside, Third]), (Quest::Done, Machine::Gone, vec![Record, Dance])] {
                 let marks = Marks::from_iter(marks);
                 let (mut seen, mut todo, mut ends) = (vec![], vec![0, 10, 20], false);

@@ -6,11 +6,12 @@ use crate::player::Player;
 use Item::*;
 
 /// What each of them sells, and the money they have.
-pub const SHOPS: [(Who, &[(Item, u32)]); 4] = [
+pub const SHOPS: [(Who, &[(Item, u32)]); 5] = [
     (Who::Ragna, &[(Crowbar, 1), (Pistol, 1), (PistolAmmo, 60), (RifleAmmo, 20), (Grenade, 4), (Shotgun, 1), (Shells, 20), (Machete, 1), (Sledge, 1), (Helmet, 1), (ArmourPlate, 1), (Steel, 20), (Screws, 15), (Copper, 10), (Adhesive, 8), (Circuitry, 5), (Krona, 400)]),
     (Who::Disa, &[(Rations, 6), (CannedFish, 8), (Steam, 3), (Berserk, 2), (Steroids, 2), (Lopapeysa, 2), (LeatherJacket, 1), (Beanie, 2), (Sneakers, 1), (Backpack, 1), (Krona, 200)]),
     (Who::Stella, &[(CannedFish, 12), (PistolAmmo, 30), (RifleAmmo, 30), (Oil, 10), (Cloth, 6), (Knife, 1), (Parka, 1), (WorkBoots, 1), (Shells, 10), (Krona, 200)]),
     (Who::Bjarki, &[(MedKit, 5), (RadFlush, 5), (Iodine, 3), (Morphine, 3), (Chemicals, 8), (GasMask, 1), (RadSuit, 1), (Krona, 200)]),
+    (Who::Thordis, &[(Steel, 40), (Screws, 30), (Copper, 20), (Circuitry, 15), (Oil, 10), (Adhesive, 8), (Plastic, 15), (Glass, 8), (HardHat, 1), (ArmourPlate, 2), (Krona, 600)]),
 ];
 /// Where their things are kept among the containers.
 pub fn till(w: Who) -> u64 {

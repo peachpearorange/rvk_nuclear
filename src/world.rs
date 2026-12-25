@@ -160,6 +160,8 @@ pub fn make() -> (City, Blast, Cover) {
         let c = city.buildings[city.named(name)].centre;
         city.places.insert(name.into(), [c.x, -c.y]);
     }
+    let c = crate::garage::door(&city, &blast).0;
+    city.places.insert(crate::garage::NAME.into(), [c.x, -c.y]);
     let c = crate::stories::third(&city);
     city.places.insert(crate::stories::THIRD.into(), [c.x, -c.y]);
     (city, blast, cover)
@@ -213,6 +215,7 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
     let mut kept = details::kept(&scenes);
     kept.push(details::Kept::stage(church));
     kept.push(details::Kept::round(sites.speaker, 3.0));
+    kept.push(details::Kept::round(sites.workshop.0, 7.0));
     kept.extend(art.iter().map(|t| details::Kept::round(v(&t.at), 2.0)));
     for c in chunks.map.values_mut() {
         c.outdoor.retain(|o| {
@@ -227,6 +230,7 @@ pub fn lay_out(city: &City, blast: &Blast, cover: &Cover, church: &Church, sites
     }
     // Last of all, so that everything else stays where it was: more cars, and what has grown since.
     let mut room = Room::default();
+    room.take(sites.workshop.0, 7.0);
     scenes.iter().for_each(|s| room.take(s.p, s.scene.radius() + 1.5));
     for o in chunks.map.values().flat_map(|c| &c.outdoor) {
         match o {
@@ -417,7 +421,7 @@ pub fn setup(g: &mut Game, gfx: &mut Gfx) {
     }
 
     // Landmarks are few and must show on the skyline, so they are always at full detail.
-    for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b), &|b: &mut Built| glass_hill(city, b), &|b: &mut Built| crate::parts::build(city, b), &|b: &mut Built| crate::campus::build(city, b), &|b: &mut Built| crate::timemachine::build(city, sites.machine, b), &|b: &mut Built| crate::intro::build(city, church, b), &|b: &mut Built| crate::stories::build(city, sites, b)] {
+    for build in [&(|b: &mut Built| church.build(city, b)) as &dyn Fn(&mut Built), &|b: &mut Built| sun_voyager(city, b), &|b: &mut Built| sites.build(city, b), &|b: &mut Built| town::build(city, blast, b), &|b: &mut Built| kiosk(city, b), &|b: &mut Built| glass_hill(city, b), &|b: &mut Built| crate::parts::build(city, b), &|b: &mut Built| crate::campus::build(city, b), &|b: &mut Built| crate::timemachine::build(city, sites.machine, b), &|b: &mut Built| crate::intro::build(city, church, b), &|b: &mut Built| crate::stories::build(city, sites, b), &|b: &mut Built| crate::garage::build(city, sites.workshop, b)] {
         let mut b = Built::default();
         build(&mut b);
         gfx.add_static([&b.geo[0], &b.geo[1], &b.small[0], &b.small[1]], Of::Things, true);

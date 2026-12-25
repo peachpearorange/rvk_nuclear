@@ -11,6 +11,7 @@ mod cellars;
 mod city;
 mod clothes;
 mod arms;
+mod garage;
 mod gear;
 mod computers;
 mod creatures;
@@ -155,6 +156,7 @@ impl Game {
         let shade = distance::Shade::new(&city, &blast, &church, &chunks.trees(), &cover.img);
         cover.kept.push(details::Kept::stage(&church));
         cover.kept.push(details::Kept::round(sites.speaker, 3.0));
+        cover.kept.push(details::Kept::round(sites.workshop.0, 7.0));
         let pl = Player::new(&city);
         let pop = npc::populate(&city, &blast, &cover, &church, &sites, &scenes, pl.pos.xz());
         let mut log = player::Log::default();

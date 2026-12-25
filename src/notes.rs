@@ -50,6 +50,7 @@ pub const NOTES: &[Note] = &[
     at(crate::cellars::FILE, "TIL PÓSTBERANS", "Ekki skilja pakkana eftir á tröppunum, þar blotnar allt. Vélmennið við dyrnar er bilað og tekur ekki við neinu.\n\nKomdu heldur með þá niður í kjallara. Ef þú heyrir suð í vélum er ég líklega með eyrnatappa. Skildu þá pakkann eftir í stiganum.\n\nHreinn"),
     at(crate::cellars::FILE, "GAKKTU HÆGT UM", "Elsku gestur. Verkstæðið er í kjallaranum, stiginn er innst.\n\nEf þú ert hér til að skoða Gorm skaltu klappa honum á kollinn áður en þú kveikir á honum. Honum bregður svo ef það er gert í myrkri.\n\nKaffi á brúsa.\n\nAddý"),
     at(crate::cellars::FILE, "VIÐVÖRUN", "AÐGANGUR AÐ KJALLARA BANNAÐUR. Þetta á líka við um ykkur, Hreinn og Addý.\n\nVörðurinn er kominn á sjálfstýringu og þekkir ekki muninn á vinum og innbrotsþjófum. Ég ber enga ábyrgð á útlimum sem tapast.\n\nSturla"),
+    at(crate::garage::NAME, "REIKNINGUR NR. 1.140", "Brynja, leiga ......... 400 dósir\nBeygla á brjósti ....... 60 dósir\nKúla, fjarlægð ......... 15 dósir\nGreitt ................. 12 dósir\n\nTakk fyrir viðskiptin."),
 ];
 
 /// The note outside a robot maker's house.

@@ -38,8 +38,10 @@ mod paths;
 mod perks;
 mod player;
 mod quest;
+mod ravens;
 mod relief;
 mod robots;
+mod routine;
 mod save;
 mod sculpt;
 mod settle;
@@ -50,6 +52,7 @@ mod streets;
 mod testdrive;
 mod timemachine;
 mod town;
+mod traces;
 mod trade;
 mod ui;
 mod weather;
@@ -122,6 +125,7 @@ pub struct Game {
     pub desk: computers::Desk,
     pub log: player::Log,
     pub fx: effects::Effects,
+    pub flock: ravens::Flock,
     pub sky: weather::Weather,
     /// Where dying takes you back to.
     pub save: Option<save::Save>,
@@ -164,7 +168,7 @@ impl Game {
         let save = save::last();
         Game {
             input: default(), city, blast, cover, shade, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), machine: default(), rig: default(), film: default(), boxes: default(), found: default(),
-            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, looting: None, search: None, route: None, eaten: default(), sell: false, tab: 0, branch: 0, bench: 0, hold: 0.0, target: default(), map: default(), holo: default(), pad: default(), desk: default(), log, fx: effects::Effects::new(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
+            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, looting: None, search: None, route: None, eaten: default(), sell: false, tab: 0, branch: 0, bench: 0, hold: 0.0, target: default(), map: default(), holo: default(), pad: default(), desk: default(), log, fx: effects::Effects::new(), flock: default(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
             lamp_on: false, placed: false, ready: false, busy: false, tick: 0.0, t: 0.0, dt: 0.0,
         }
     }
@@ -196,6 +200,10 @@ impl Game {
         self.dt = dt;
         player::fight(self);
         weather::change(self);
+        traces::step(self);
+        ravens::step(self);
+        let ears = self.pl.eye();
+        self.snd.hear(ears, self.pl.turn() * Vec3::X, |p| self.solids.sees(&self.city, ears, p));
         if let Some((lo, size)) = self.shade.step(weather::sun(self.sky.hour), &mut self.cover.img) {
             gfx.patch(&self.cover.img, lo, size);
         }
@@ -210,6 +218,7 @@ impl Game {
             player::camera(self, &mut s, &mut model, w as f32 / h as f32, bare);
         }
         npc::show(self, &mut s, &mut model);
+        ravens::show(self, &mut s, &mut model);
         timemachine::show(self, &mut s, &mut model);
         cellars::show(self, &mut s, &mut model);
         effects::show(self, &mut s, model("grenade", false));

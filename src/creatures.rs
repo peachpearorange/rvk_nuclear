@@ -154,7 +154,7 @@ pub const WAKING: f32 = 0.8;
 pub fn pose(kind: Kind, act: Act, clock: f32, was: (Act, f32), speed: f32, out: &mut Vec<Mat4>) -> &'static str {
     let kind = kind.bot().map_or(kind, Kind::Robot);
     // Getting up takes longer than anything else.
-    let t = ease(clock / if was.0 == Act::Sleep { WAKING } else { 0.18 });
+    let t = ease(clock / if was.0 == Act::Sleep || act == Act::Sleep || act == Act::Sit || was.0 == Act::Sit { WAKING } else { 0.18 });
     if let Kind::Spider | Kind::Beetle = kind {
         let (b, name) = if kind == Kind::Spider { (&SPIDER, "spider") } else { (&BEETLE, "beetle") };
         bug_pose(b, act, clock, was, t, speed, out);
@@ -192,8 +192,8 @@ pub fn pose(kind: Kind, act: Act, clock: f32, was: (Act, f32), speed: f32, out: 
         Kind::Survivor(Who::Settler(n)) => (&MAN, SETTLERS[n as usize % 20]),
         _ => (&MAN, "kari"),
     };
-    // Asleep is lying as if dead.
-    let lying = |a: Act, t: f32| if a == Act::Sleep { (Act::Die, 9.0) } else { (a, t) };
+    // Asleep is lying as if dead, but for people, who have something to lie on.
+    let lying = |a: Act, t: f32| if a == Act::Sleep && !kind.human() { (Act::Die, 9.0) } else { (a, t) };
     let (act, clock) = lying(act, clock);
     let mut p = biped(f, kind, act, clock, speed);
     if t < 1.0 {
@@ -237,7 +237,33 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
         aim: Quat::IDENTITY,
     };
     match act {
-        Act::Idle | Act::Attack | Act::Sleep => {}
+        Act::Idle | Act::Attack => {}
+        Act::Sleep => {
+            // On the back, hands on the belly.
+            let low = 0.155 + leg * 0.13;
+            p.hips = v3(0.0, low - f.hips.y, 0.0);
+            p.turn = rx(-1.55);
+            p.chest = rx(0.06 + breath * 0.02);
+            p.head = rx(0.14) * ry(0.35);
+            for i in 0..2 {
+                p.foot[i] = side(v3(0.09, 0.2, leg * 0.96), i);
+                p.toe[i] = -0.3;
+                p.hand[i] = side(v3(0.05, low + 0.17, -0.12 - 0.07 * i as f32), i);
+                p.elbow[i] = side(v3(1.0, -0.4, 0.2), i);
+            }
+        }
+        Act::Sit => {
+            // On the ground, knees up and arms round them.
+            p.hips = v3(0.0, -(f.hips.y - leg * 0.17), 0.0);
+            p.turn = rx(-0.12);
+            p.chest = rx(0.42 + breath * 0.015);
+            p.head = rx(-0.1) * ry((t * 0.43).sin() * 0.3);
+            for i in 0..2 {
+                p.foot[i] = side(f.ankle + v3(0.03, 0.0, leg * (0.62 + 0.08 * i as f32)), i);
+                p.hand[i] = side(v3(0.05, leg * 0.5, leg * 0.5), i);
+                p.elbow[i] = side(v3(1.0, -0.3, -0.2), i);
+            }
+        }
         Act::Walk | Act::Run => {
             let run = act == Act::Run;
             let v = if run { speed } else { 1.3 };
@@ -305,7 +331,7 @@ fn biped(f: &Frame, kind: Kind, act: Act, t: f32, speed: f32) -> Pose {
             p.head = rx(0.2 * up - 0.7 * down);
             p.foot[1].z += leg * 0.35 * down;
         }
-        Raider | Survivor(Who::Hekla | Who::Lulli | Who::Geiri) if act != Act::Die => {
+        Raider | Survivor(Who::Hekla | Who::Lulli | Who::Geiri) if !matches!(act, Act::Die | Act::Sleep) => {
             // Carried low, shouldered to shoot.
             let k = if hit >= 0.0 { ease(hit / 0.25) } else { 0.0 };
             let (a, b) = (v3(-0.02, 1.12, 0.26), v3(-0.13, 1.42, 0.3));
@@ -1515,7 +1541,7 @@ fn fox_move(act: Act, t: f32, speed: f32) -> Four {
                 p.paw[i] = l[2].lerp(v3(-0.5, if low { 0.05 } else { 0.14 }, l[2].z * 1.15 + if low { 0.1 } else { 0.0 }), b);
             }
         }
-        Act::Idle | Act::Sleep => {}
+        Act::Idle | Act::Sleep | Act::Sit => {}
     }
     p
 }
@@ -1882,7 +1908,7 @@ fn crawl(b: &Bug, act: Act, t: f32, speed: f32) -> Crawl {
     let mut p = Crawl { lift: v3(0.0, (t * 2.1).sin() * 0.008, 0.0), turn: Quat::IDENTITY, tail: rx((t * 2.1).sin() * 0.03), foot: std::array::from_fn(|i| side(b.leg[i / 2][2], i % 2)) };
     let h = b.body.y;
     match act {
-        Act::Idle => {}
+        Act::Idle | Act::Sit => {}
         Act::Walk | Act::Run => {
             let v = if act == Act::Run { speed } else { 1.3 };
             let stride = if act == Act::Run { 0.3 } else { 0.16 };
@@ -2059,10 +2085,11 @@ fn beast(name: &str, detail: f32) -> Option<[Rigged; 2]> {
         "haugbui" => haugbui(detail),
         _ if name.starts_with("bot_") => bot(detail, name),
         "fox" => fox(detail),
+        "raven" => crate::ravens::build(detail),
         "knight" => knight(detail),
         "spider" => spider(detail),
         "beetle" => beetle(detail),
         _ => return None,
     })
 }
-pub const ALL: [&str; 65] = ["lulli", "thordis", "marteinn", "halldor", "sigrun", "bjarki", "una", "stella", "gunnar", "ragna", "otto", "disa", "kari", "hekla", "isleifur", "settler_0", "settler_1", "settler_2", "settler_3", "settler_4", "settler_5", "settler_6", "settler_7", "settler_8", "settler_9", "settler_10", "settler_11", "settler_12", "settler_13", "settler_14", "settler_15", "settler_16", "settler_17", "settler_18", "settler_19", "wear_0", "wear_1", "wear_2", "wear_3", "wear_4", "wear_5", "wear_6", "wear_7", "raider", "raider_b", "raider_c", "draugur", "ember", "haugbui", "bot_feet", "bot_tracks", "bot_hover", "bot_light", "bot_body", "bot_heavy", "bot_dome", "bot_lens", "bot_lamp", "bot_laser", "bot_nails", "bot_saws", "fox", "knight", "spider", "beetle"];
+pub const ALL: [&str; 66] = ["raven", "lulli", "thordis", "marteinn", "halldor", "sigrun", "bjarki", "una", "stella", "gunnar", "ragna", "otto", "disa", "kari", "hekla", "isleifur", "settler_0", "settler_1", "settler_2", "settler_3", "settler_4", "settler_5", "settler_6", "settler_7", "settler_8", "settler_9", "settler_10", "settler_11", "settler_12", "settler_13", "settler_14", "settler_15", "settler_16", "settler_17", "settler_18", "settler_19", "wear_0", "wear_1", "wear_2", "wear_3", "wear_4", "wear_5", "wear_6", "wear_7", "raider", "raider_b", "raider_c", "draugur", "ember", "haugbui", "bot_feet", "bot_tracks", "bot_hover", "bot_light", "bot_body", "bot_heavy", "bot_dome", "bot_lens", "bot_lamp", "bot_laser", "bot_nails", "bot_saws", "fox", "knight", "spider", "beetle"];

@@ -31,6 +31,8 @@ A new game opens with a short film (`src/intro.rs`). Space, E, Enter or Esc skip
 
 A day takes 48 minutes, as in Fallout 3. Sleeping takes eight hours of it. The sun is up from six to eighteen, and nights are dark.
 
+People live by the clock: they are about by day, sit by the fire in the evening, sleep at night and get under a roof in rain and radiation storms. Wake someone with E if you need to talk. Raiders sleep too, but always leave some on watch.
+
 Dying takes you back to where you last slept. The game keeps one save, in `~/.rvk_nuclear.json` or the browser's storage.
 
 Junk breaks down into components at a workbench: raider forts, dead hamlets and old workshops have them. Old food heals slowly and adds radiation. Radiation lowers your maximum health until you flush it.
@@ -46,7 +48,7 @@ You can wear one thing each on head, body, feet and back, and one kind of armour
 
 ## Sneaking
 
-You are slower, and seen at half the distance, or an eighth from behind. The first blow on someone who has not noticed does double damage. The sign at the top says whether anyone has: `[Í FELUM]` hidden, `[SÉST]` seen.
+You are slower, and seen at half the distance, or an eighth from behind. The first blow on someone who has not noticed does double damage. In the dark you are seen at half the distance, unless your light is on or you stand by a lamp or a fire. Those who lose sight of you go to where they last saw you and look around. The sign at the top says whether anyone has: `[Í FELUM]` hidden, `[SÉST]` seen.
 
 ## Perks
 
@@ -92,6 +94,8 @@ The robots that roam the city are put together from the same parts: guards, road
 - **Lúlli**: sells drugs under the sign of an old pharmacy on Laugavegur, and needs three packages delivered. He counts. Unlike everyone else friendly he can be hurt and killed: he shoots back, forgets if you stay away for a while, and has his stock on him.
 
 - **Settlers**: small groups with no colours, on rooftops, in broken houses, in shacks and walled streets. Friendly. Raiders live the same way, and shoot.
+
+Raiders, robots, foxes and the things from the crater fight each other when they meet, whether you are there or not. Bodies lie where they fell, and ravens come to them.
 
 Also draugar, foxes and robots. In some houses draugar, mutated spiders or mutated beetles lie dormant until you walk in on them. They do not exist until you are within 30 m, and then cost one distance check a frame. Cairns with orange rags mark safe paths.
 
@@ -144,8 +148,9 @@ only on the storey you are on, or where a window or doorway shows them, and shri
 - `src/heads.rs`: faces are clay as well, shaped by some twenty sliders (jaw, brow, nose, lips, age and so on). Those with names have theirs written down; settlers are dealt theirs from their number. Hair, brows and beards are strips of strands that the shader cuts out, grown from the scalp and combed.
 - `src/clothes.rs`: what people wear, and the same pieces as things to find.
 - `src/weather.rs`: overcast, clear, fog, rain, snow and radiation storms, one drifting into the next, and the time of day.
-- `src/effects.rs`: muzzle flashes, blood, sparks, bullet holes, grenades.
-- `src/music.rs`, `src/sound.rs`: every sound and the music are computed when the game starts.
+- `src/effects.rs`: muzzle flashes, sparks and grenades, the marks that stay (bullet holes, soot, blood, footprints in snow; the newest 500 are saved with the game, all but the footprints), small fires, and small things knocked about.
+- `src/traces.rs`: footsteps by what is underfoot, breath in the cold, and how well you are lit. `src/routine.rs`: what people do at each time of day, and what they say as you walk by. `src/ravens.rs`: ravens.
+- `src/music.rs`, `src/sound.rs`: every sound and the music are computed when the game starts. What has a place is heard from there, and dull through walls.
 - `src/arms.rs`: the newer weapons and what is fitted to them.
 - `src/models.rs`: older weapons, furniture and junk, from boxes, lathed shapes, pipes and clay. `src/homeware.rs` has what stands about in homes, `src/workware.rs` what stands in shops, offices, cafés, bars and hotels.
 

@@ -81,6 +81,13 @@ pub struct Player {
     pub kick: f32,
     /// Metres a second over the ground.
     pub speed: f32,
+    /// How well you are lit, 0 to 1.
+    pub lit: f32,
+    /// A foot has just come down, this hard. And whether it was the left one.
+    pub trod: Option<f32>,
+    pub left: bool,
+    /// Until anyone says something to you in passing.
+    pub hush: f32,
     /// Half a turn for every step taken.
     stride: f32,
     /// Knees giving when you jump and land: height and speed.
@@ -151,7 +158,7 @@ impl Player {
     }
         Player {
             pos, vy: 0.0, grounded: true, sneak: false, burst: false, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(), xp: 0, perks: default(), drugs: default(), friends: vec![], trail: vec![], plan: crate::robots::Bot::PLAIN, hooked: default(), limbs: [0.0; 3],
-            weapon: Item::Pistol, worn: false, wear: default(), mods: default(), clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
+            weapon: Item::Pistol, worn: false, wear: default(), mods: default(), clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, lit: 1.0, trod: None, left: false, hush: 5.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
         }
     }
 }
@@ -357,6 +364,7 @@ pub fn walk(g: &mut Game) {
         }
         if !pl.grounded {
             pl.knees.y += pl.vy.max(-9.0) * 0.3;
+            pl.trod = (pl.vy < -2.0).then_some(0.35);
         }
         y = floor;
         pl.vy = 0.0;
@@ -374,7 +382,13 @@ pub fn walk(g: &mut Game) {
     pl.step *= (-dt * 9.0).exp();
     pl.vel = (p.xz() - pl.pos.xz()) / dt.max(1e-4);
     pl.speed += (gone / dt.max(1e-4) - pl.speed) * (dt * 10.0).min(1.0);
+    // The foot is down when the head is lowest.
+    let foot = |s: f32| (s / std::f32::consts::PI + 0.5).floor();
+    let was = foot(pl.stride);
     pl.stride += gone / if run { 2.1 } else { 1.5 } * std::f32::consts::PI;
+    if foot(pl.stride) > was {
+        pl.trod = Some(crate::traces::tread(pl.speed, pl.sneak));
+    }
     for _ in 0..4 {
         pl.knees.y -= (pl.knees.x * 170.0 + pl.knees.y * 20.0) * dt / 4.0;
         pl.knees.x += pl.knees.y * dt / 4.0;
@@ -551,9 +565,9 @@ pub fn target(g: &mut Game) {
         } else if let Kind::Survivor(w) = n.kind
             && !n.down
             && !n.foe()
-            && test(n.pos + Vec3::Y * 1.3, 0.6, 3.5)
+            && test(n.pos + Vec3::Y * match n.act { Act::Sleep => 0.25, Act::Sit => 0.6, _ => 1.3 }, 0.6, 3.5)
         {
-            target.prompt = format!("E) TALA\n{}", w.name());
+            target.prompt = format!("E) {}\n{}", if n.nap { "VEKJA" } else { "TALA" }, w.name());
             target.loot = None;
             target.what = Some(Hovered::Person(w));
         } else if matches!(n.kind, Kind::Robot(_)) && n.hp > 0.0 && pl.perk(Perk::Robots) > 0 && test(n.pos + Vec3::Y * 1.2, 0.6, 3.0) {
@@ -604,6 +618,7 @@ pub fn interact(g: &mut Game) {
         g.pl.limbs = [0.0; 3];
         crate::trade::SHOPS.iter().for_each(|s| _ = g.boxes.remove(&crate::trade::till(s.0)));
         g.sky.hour = (g.sky.hour + crate::weather::SLEEP) % 24.0;
+        g.npcs.iter_mut().for_each(|n| n.fresh = true);
         let ok = crate::save::save(g);
         g.pl.blink = BLINK;
         g.log.say(if ok { "Þú sefur. Leikurinn er vistaður." } else { "Þú sefur, en ekki tókst að vista leikinn." });
@@ -704,7 +719,7 @@ pub fn interact(g: &mut Game) {
 
 pub fn fight(g: &mut Game) {
     let dt = g.dt;
-    let Game { pl, mode, input: keys, npcs, city, solids, fx, log, snd, t, busy, lamp_on, .. } = g;
+    let Game { pl, mode, input: keys, npcs, city, solids, fx, log, snd, t, busy, lamp_on, chunks, .. } = g;
     if keys.just_pressed(Key::KeyF) && *mode == Mode::Play {
         *lamp_on = !*lamp_on;
     }
@@ -818,6 +833,14 @@ pub fn fight(g: &mut Game) {
             }
         }
         let at = o + d * reach;
+        // Small things on the way are knocked over.
+        for p in chunks.props.iter().filter(|p| matches!(p.kind, PropKind::Item(_))) {
+            let c = p.pos + Vec3::Y * 0.06 - o;
+            let along = c.dot(d);
+            if along > 0.0 && along < reach + 0.1 && c.distance(d * along) < 0.12 {
+                fx.knock(p.id, d * if w.ammo.is_some() { 5.0 } else { 2.5 } + Vec3::Y * 1.5);
+            }
+        }
         if hit.is_none() && reach < w.range {
             // Only the hole needs to know which way the wall faces.
             let n = solids.normal(city, o, d, reach);
@@ -857,11 +880,12 @@ pub fn fight(g: &mut Game) {
                 }
                 fx.wound(n.kind, at, d);
                 if n.hp <= 0.0 {
+                    n.fling = d.with_y(0.0) * if long { 3.0 } else { 1.0 };
                     pl.fell(n.kind, log);
                 }
             }
             // Gunfire carries.
-            if w.ammo.is_some() && !matches!(n.kind, Kind::Survivor(_)) && n.pos.distance(pl.pos) < if n.act == Act::Sleep { w.loud.min(12.0) } else { w.loud } {
+            if w.ammo.is_some() && !matches!(n.kind, Kind::Survivor(_)) && n.pos.distance(pl.pos) < if n.act == Act::Sleep && !n.nap { w.loud.min(12.0) } else { w.loud } {
                 n.alert = n.alert.max(8.0);
             }
         }    }

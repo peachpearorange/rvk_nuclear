@@ -50,7 +50,7 @@ impl Air {
     }
 }
 /// What is left of daylight at night.
-const NIGHT: f32 = 0.05;
+pub const NIGHT: f32 = 0.05;
 /// When a new game starts.
 pub const START: f32 = 14.654;
 /// How long you sleep.

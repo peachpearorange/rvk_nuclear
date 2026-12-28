@@ -779,6 +779,22 @@ struct SkyOut { @builtin(position) clip: vec4<f32>, @location(0) far: vec4<f32> 
     o.far = F.unclip * vec4(q, 1.0, 1.0);
     return o;
 }
+/// Curtains of light over clear nights, green below and violet at the top.
+fn northern_lights(d: vec3<f32>) -> vec3<f32> {
+    let k = smoothstep(0.2, 0.06, F.air.day) * smoothstep(0.7, 0.3, F.air.cover) * smoothstep(0.05, 0.3, d.y);
+    if k <= 0.0 { return vec3(0.0); }
+    var c = vec3(0.0);
+    for (var i = 0; i < 12; i++) {
+        let h = f32(i) / 12.0;
+        let p = d.xz / d.y * (1.0 + 0.5 * h);
+        // The lights lie from east to west, and wave slowly.
+        let bend = blobs(vec2(p.x * 0.5 + F.air.time * 0.02, 3.0)) * 2.4 + 0.35 * blobs(vec2(p.x * 2.3 - F.air.time * 0.07, 9.0));
+        let off = p.y + 2.6 - bend;
+        let ray = 0.35 + 0.65 * blobs(vec2(p.x * 7.0 + F.air.time * 0.15, 5.0));
+        c += exp(-off * off * 26.0) * ray * mix(vec3(0.05, 0.6, 0.22), vec3(0.3, 0.08, 0.42), h) * (1.0 - h);
+    }
+    return c * k * 0.16;
+}
 @fragment fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
     let d = normalize(i.far.xyz);
     var p = d.xz / (max(d.y, 0.0) + 0.12) * 0.9 - F.air.drift;
@@ -790,7 +806,7 @@ struct SkyOut { @builtin(position) clip: vec4<f32>, @location(0) far: vec4<f32> 
     let blue = mix(vec3(0.26, 0.43, 0.66), vec3(0.03, 0.12, 0.37), sqrt(max(d.y, 0.0))) + F.air.sun * (pow(sun, 900.0) * 3.0 + pow(sun, 12.0) * 0.04);
     let cloud = mix(F.air.dark, F.air.pale, clamp((n - 0.32) * 2.6, 0.0, 1.0));
     let c = vivid(mix(blue, cloud, smoothstep(0.62, 0.9, n + F.air.cover * 0.9)), outdoors());
-    return grade(mix(F.air.fog, c * F.air.day, clamp(d.y * 4.5 - 0.1, 0.0, 1.0)) + F.air.flash * F.air.pale);
+    return grade(mix(F.air.fog, c * F.air.day + northern_lights(d), clamp(d.y * 4.5 - 0.1, 0.0, 1.0)) + F.air.flash * F.air.pale);
 }
 
 // ------------------------------------------------- smoke, flashes, drops, holes, rain and snow
@@ -818,14 +834,21 @@ fn facing(at: vec3<f32>, n: vec3<f32>, size: f32, uv: vec2<f32>) -> vec3<f32> {
     var o: Puff;
     o.uv = corner(i);
     o.kind = u32(kind);
-    if o.kind == 1u { o.world = streak(pos, axis, size, o.uv); } else if o.kind == 3u { o.world = facing(pos, axis, size, o.uv); } else { o.world = facing(pos, normalize(F.eye.xyz - pos), size, o.uv); }
+    if o.kind == 1u { o.world = streak(pos, axis, size, o.uv); } else if o.kind == 8u {
+        // A foot, the way it went: that is in the colour.
+        let n = normalize(axis);
+        let h = vec3(col.r, 0.0, col.g);
+        let f = normalize(h - n * dot(h, n));
+        o.world = pos + (cross(n, f) * o.uv.x * 0.42 + f * o.uv.y) * size;
+    } else if o.kind == 3u || o.kind > 5u { o.world = facing(pos, axis, size, o.uv); } else { o.world = facing(pos, normalize(F.eye.xyz - pos), size, o.uv); }
     o.clip = F.clip * vec4(o.world, 1.0);
     // Holes lie on a surface; keep them clear of it at any distance.
     if o.kind == 3u { o.clip.z *= 1.004; }
+    if o.kind > 5u { o.clip.z *= 1.015; }
     o.col = col;
     // Lit ones take the light of the place.
-    if o.kind == 0u || o.kind == 4u { o.col = vec4(grade(col.rgb * indoors() * (0.12 + 1.1 * open_sky(pos, vec3(0.0)))).rgb, col.a); }
-    o.seed = axis.xy * 9.0 + pos.xz * f32(o.kind == 3u);
+    if o.kind == 0u || o.kind == 4u || o.kind == 7u { o.col = vec4(grade(col.rgb * indoors() * (0.12 + 1.1 * open_sky(pos, vec3(0.0)))).rgb, col.a); }
+    o.seed = axis.xy * 9.0 + pos.xz * f32(o.kind == 3u || o.kind > 5u);
     return o;
 }
 /// Drops and flakes fill a box around the eye that wraps round as you move.
@@ -878,6 +901,23 @@ fn facing(at: vec3<f32>, n: vec3<f32>, size: f32, uv: vec2<f32>) -> vec3<f32> {
     if i.kind == 5u { // rain
         let a = c.a * (1.0 - abs(i.uv.y)) * (1.0 - i.uv.x * i.uv.x);
         return vec4(c.rgb * a, a);
+    }
+    if i.kind == 6u { // soot: black where it burned, streaks outwards
+        let a = atan2(i.uv.y, i.uv.x);
+        let rag = blobs(vec2(cos(a), sin(a)) * 4.0 + i.seed) * 0.6 + blobs(i.uv * 5.0 + i.seed) * 0.4;
+        return vec4(0.0, 0.0, 0.0, c.a * (1.0 - smoothstep(0.12, 0.55 + 0.45 * rag, r)) * (0.75 + 0.25 * rag));
+    }
+    if i.kind == 7u { // blood: a pool with ragged edges, and drops around it
+        let a = atan2(i.uv.y, i.uv.x);
+        let edge = 0.42 + 0.35 * blobs(vec2(cos(a), sin(a)) * 1.7 + i.seed);
+        let drops = smoothstep(0.76, 0.8, blobs(i.uv * 7.0 + i.seed)) * (1.0 - smoothstep(0.8, 1.0, r));
+        let k = c.a * max(1.0 - smoothstep(edge - 0.06, edge, r), drops);
+        return vec4(c.rgb * k, k);
+    }
+    if i.kind == 8u { // a boot: sole and heel
+        let sole = length((i.uv - vec2(0.0, 0.3)) / vec2(0.85, 0.62));
+        let heel = length((i.uv - vec2(0.0, -0.68)) / vec2(0.62, 0.3));
+        return vec4(0.0, 0.0, 0.0, c.a * (1.0 - smoothstep(0.75, 1.0, min(sole, heel))));
     }
     let a = c.a * clamp((1.0 - r) * 1.6, 0.0, 1.0) * smoothstep(0.15, 0.65, blobs(i.uv * 2.2 + i.seed) + 0.35 * (1.0 - r));
     return vec4(c.rgb * a, a);

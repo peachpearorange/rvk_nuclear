@@ -81,6 +81,8 @@ pub fn spawn(npcs: &mut Vec<Npc>, pl: &Player, city: &City, solids: &Solids) {
 
 /// A blow struck: whom it hits, how hard, where and which way.
 pub struct Blow {
+    /// Struck on your side.
+    pub yours: bool,
     pub on: u64,
     pub damage: f32,
     pub at: Vec3,
@@ -129,9 +131,9 @@ pub fn act(n: &mut Npc, k: usize, pl: &mut Player, foes: &[(u64, Vec3, f32)], ot
                 let seed = n.dice(now);
                 hit = fastrand(seed) < 0.85 - flat / st.shoots * 0.4;
                 let miss = Vec3::new(fastrand(seed + 1.0) - 0.5, fastrand(seed + 2.0) * 0.8, fastrand(seed + 3.0) - 0.5) * 2.2;
-                n.fire(chest(f) + if hit { Vec3::ZERO } else { miss }, away, fx, snd);
+                n.fire(chest(f) + if hit { Vec3::ZERO } else { miss }, fx, snd);
             }
-            return hit.then(|| Blow { on: f.0, damage: st.damage * FORCE, at: chest(f), dir });
+            return hit.then(|| Blow { yours: true, on: f.0, damage: st.damage * FORCE, at: chest(f), dir });
         }
         if flat < reach {
             n.yaw = to.x.atan2(to.z);

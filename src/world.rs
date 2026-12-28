@@ -766,6 +766,10 @@ pub fn stream(g: &mut Game, gfx: &mut Gfx) {
 }
 
 impl Chunks {
+    /// Props of a sort, wherever they are built.
+    pub fn within(&self, which: impl Fn(&Prop) -> bool) -> impl Iterator<Item = &Prop> {
+        self.map.values().flat_map(|c| &c.props).filter(move |p| which(p))
+    }
     /// Where everything of this kind is in the houses close by, and how it is turned. For tests.
     pub fn all(&self, model: &str) -> Vec<(Vec3, Quat)> {
         let props = self.map.values().flat_map(|c| &c.props).filter(|p| p.model == model && !p.usage.is_empty()).map(|p| (p.pos, Quat::from_rotation_y(p.yaw)));

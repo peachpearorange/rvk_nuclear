@@ -278,12 +278,12 @@ pub fn swing(chunks: &mut Chunks, solids: &mut Solids, id: u64) {
 }
 /// Creatures and people push doors open as they come to them.
 pub fn step(g: &mut Game) {
-    let Game { chunks, solids, npcs, snd, pl, .. } = g;
+    let Game { chunks, solids, npcs, snd, .. } = g;
     let at = |n: &Npc, p: &Prop| n.hp > 0.0 && n.act != Act::Sleep && n.pos.distance(p.leaf() - Vec3::Y * 1.05) < 0.95;
-    let open: Vec<(u64, f32)> = chunks.props.iter().filter(|p| p.kind == PropKind::Door(Latch::Shut) && npcs.iter().any(|n| at(n, p))).map(|p| (p.id, p.pos.distance(pl.pos))).collect();
-    for (id, far) in open {
+    let open: Vec<(u64, Vec3)> = chunks.props.iter().filter(|p| p.kind == PropKind::Door(Latch::Shut) && npcs.iter().any(|n| at(n, p))).map(|p| (p.id, p.leaf())).collect();
+    for (id, at) in open {
         swing(chunks, solids, id);
-        snd.play(Sound::Click, 0.4 / (1.0 + far * 0.2));
+        snd.from(Sound::Click, 0.4, 1.0, 25.0, at);
     }
 }
 

@@ -7,6 +7,7 @@ use crate::body::Limb;
 use crate::buildings::up;
 use crate::city::*;
 use crate::creatures;
+use crate::routine::{self, Surroundings, Want};
 use crate::effects::Effects;
 use crate::friends::{self, Blow};
 use crate::geo::Solids;
@@ -87,7 +88,7 @@ impl Who {
         }
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Kind {
     Draugur,
     Fox,
@@ -204,6 +205,22 @@ impl Kind {
     pub fn mortal(self) -> bool {
         !matches!(self, Kind::Survivor(w) if w != Who::Lulli)
     }
+    /// Whose side it is on, among those who fight.
+    fn side(self) -> Option<u8> {
+        match self {
+            Kind::Raider => Some(0),
+            // The crater looks after its own.
+            Kind::Draugur | Kind::Haugbui | Kind::Ember => Some(1),
+            Kind::Fox => Some(2),
+            Kind::Robot(_) => Some(3),
+            Kind::Spider | Kind::Beetle => Some(4),
+            Kind::Survivor(_) => None,
+        }
+    }
+    /// Would the two fight if you were not there?
+    pub fn hates(self, o: Kind) -> bool {
+        self.side().zip(o.side()).is_some_and(|(a, b)| a != b)
+    }
     /// Ray against an upright cylinder. Returns distance and what it hit.
     pub fn ray(self, feet: Vec3, o: Vec3, d: Vec3, fat: f32) -> Option<(f32, Limb)> {
         let s = self.stats();
@@ -239,6 +256,8 @@ pub struct Npc {
     /// Seconds of remembering where the player is.
     pub alert: f32,
     home: Vec2,
+    /// Height of the floor there.
+    base: f32,
     wander: Vec2,
     wait: f32,
     pub cooldown: f32,
@@ -264,6 +283,27 @@ pub struct Npc {
     /// The way round what was in the way, nearest first, and how long until it may look for another.
     pub route: VecDeque<Vec3>,
     pub ask: f32,
+    /// Where it last knew you to be, and `alert` as it was then: more than that, and it has heard something new.
+    seen: Vec3,
+    heed: f32,
+    /// Asleep because it is night, not dormant.
+    pub nap: bool,
+    /// Seconds to stay up after being woken.
+    pub up: f32,
+    pub want: Want,
+    /// The place chosen for that and which way to face there, and seconds on the way.
+    pub spot: Option<(Vec3, f32)>,
+    pub trip: f32,
+    /// Just come into being, or you have slept: it is where it should be by now.
+    pub fresh: bool,
+    /// Until it says something to you again.
+    said: f32,
+    /// A body thrown by a blast, metres a second.
+    pub fling: Vec3,
+    /// Where it was a moment ago, metres since the last footstep, and which foot that was.
+    pub last: Vec3,
+    pub tread: f32,
+    pub left: bool,
 }
 impl Npc {
     /// A seed for `fastrand`, its own at every moment. The numbers people go by are far too large to add to seconds.
@@ -272,7 +312,15 @@ impl Npc {
     }
     /// Standing at p, doing this.
     pub fn posed(kind: Kind, pos: Vec3, yaw: f32, act: Act, clock: f32) -> Npc {
-        Npc { id: 0, kind, pos, hp: 100.0, limbs: [0.0; 3], alert: 0.0, home: Vec2::ZERO, wander: Vec2::ZERO, wait: 0.0, cooldown: 0.0, windup: 0.0, aim: Vec2::ZERO, dodge: 0.0, stuck: 0.0, yaw, act, clock, was: (act, clock), pace: kind.stats().speed, hunts: false, down: false, lost: 0.0, route: default(), ask: 0.0 }
+        Npc { id: 0, kind, pos, hp: 100.0, limbs: [0.0; 3], alert: 0.0, home: Vec2::ZERO, wander: Vec2::ZERO, wait: 0.0, cooldown: 0.0, windup: 0.0, aim: Vec2::ZERO, dodge: 0.0, stuck: 0.0, yaw, act, clock, was: (act, clock), pace: kind.stats().speed, hunts: false, down: false, lost: 0.0, route: default(), ask: 0.0, base: pos.y, seen: pos, heed: 0.0, nap: false, up: 0.0, want: Want::Day, spot: None, trip: 0.0, fresh: false, said: 0.0, fling: Vec3::ZERO, last: pos, tread: 0.0, left: false }
+    }
+    pub fn home(&self) -> Vec3 {
+        up(self.home, self.base)
+    }
+    /// Turn that way, without hurry.
+    pub fn face(&mut self, yaw: f32, dt: f32) {
+        let turn = (yaw - self.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+        self.yaw += turn.clamp(-2.5 * dt, 2.5 * dt);
     }
     pub fn act(&mut self, a: Act) {
         if self.act != a {
@@ -353,6 +401,28 @@ impl Npc {
         let floor = solids.floor(city, self.pos.xz(), self.pos.y + 0.6);
         self.pos.y = if floor < self.pos.y { (self.pos.y - 9.0 * dt).max(floor) } else { floor };
     }
+    /// Towards a place, straight on or by a way that is looked for when that fails. True while on such a way.
+    #[allow(clippy::too_many_arguments)]
+    pub fn seek(&mut self, goal: Vec3, speed: f32, keen: bool, others: &[(u64, Vec2)], city: &City, solids: &Solids, route: &mut Option<Search>, now: f32, dt: f32) -> bool {
+        self.ask = (self.ask - dt).max(0.0);
+        if self.route.back().is_some_and(|e| e.distance(goal) > 6.0) {
+            self.route.clear();
+        }
+        if !self.route.is_empty() {
+            self.follow(speed, city, solids, dt);
+            return true;
+        }
+        let seeking = route.as_ref().is_some_and(|r| r.who == self.id);
+        self.walk(goal.xz(), speed, keen, others, city, solids, now, dt);
+        if seeking {
+            // Soon it knows a better way than round whatever is nearest.
+            self.dodge = 0.0;
+        }
+        if !seeking && (self.dodge != 0.0 || self.stuck > 0.2) && self.ask == 0.0 && route.is_none() {
+            *route = Some(Search::new(self.id, self.pos, goal, &self.kind.stats()));
+        }
+        false
+    }
     /// Stand about, and now and then go somewhere else no further than this from home.
     #[allow(clippy::too_many_arguments)]
     fn stroll(&mut self, far: f32, others: &[(u64, Vec2)], city: &City, solids: &Solids, now: f32, dt: f32) {
@@ -368,11 +438,11 @@ impl Npc {
             self.walk(self.wander, 1.3 * if self.lame(Limb::Leg) { 0.5 } else { 1.0 }, false, others, city, solids, now, dt);
         }
     }
-    /// Shoot at a place, `away` from the listener.
-    pub fn fire(&self, end: Vec3, away: f32, fx: &mut Effects, snd: &mut Sounds) {
+    /// Shoot at a place.
+    pub fn fire(&self, end: Vec3, fx: &mut Effects, snd: &mut Sounds) {
         let mouth = self.pos + Vec3::Y * self.kind.stats().height * 0.8;
         let laser = self.kind.bot().is_some_and(|b| b.laser());
-        snd.play(if laser { Sound::Laser } else { Sound::Shot }, (1.0 - away / 50.0).max(0.1) * 0.5);
+        snd.from(if laser { Sound::Laser } else { Sound::Shot }, 0.6, 1.0, 160.0, mouth);
         let gun = mouth - Vec3::Y * 0.2 + up((end - mouth).xz().normalize_or_zero() * 0.6, 0.0);
         if laser { fx.laser(gun, end) } else { fx.shot(gun, (end - gun).normalize_or(Vec3::Z), end, 1.3) }
     }
@@ -398,8 +468,9 @@ pub enum Act {
     Run,
     Attack,
     Die,
-    /// Dormant, until someone walks in.
+    /// Dormant, until someone walks in. Or only asleep.
     Sleep,
+    Sit,
 }
 #[derive(Clone, Copy)]
 pub struct Spawn {
@@ -413,6 +484,26 @@ pub struct Population {
     pub spawns: Vec<Spawn>,
     pub live: HashSet<u64>,
     pub dead: HashSet<u64>,
+    /// Those who lie where they fell while you are elsewhere.
+    pub bodies: Vec<Body>,
+}
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct Body {
+    id: u64,
+    kind: Kind,
+    pos: Vec3,
+    yaw: f32,
+}
+/// The oldest are gone after this many.
+const BODIES: usize = 80;
+impl Population {
+    pub fn bury(&mut self, n: &Npc) {
+        self.dead.insert(n.id);
+        self.bodies.push(Body { id: n.id, kind: n.kind, pos: n.pos, yaw: n.yaw });
+        if self.bodies.len() > BODIES {
+            self.bodies.remove(0);
+        }
+    }
 }
 
 /// Creatures of one part of the map, and whoever belongs to its scenes.
@@ -584,14 +675,22 @@ pub fn spawn(g: &mut Game) {
     }
     npcs.retain(|n| {
         let mate = if let Kind::Survivor(w) = n.kind { pl.friend(w) } else { None };
-        let near = mate.is_some_and(|f| f.follows) || n.pos.distance(pl.pos) < if n.act == Act::Sleep { WAKEFUL + 5.0 } else { 115.0 };
+        let near = mate.is_some_and(|f| f.follows) || n.pos.distance(pl.pos) < if n.act == Act::Sleep && !n.nap { WAKEFUL + 5.0 } else { 115.0 };
         if !near {
             pop.live.remove(&n.id);
             if n.hp <= 0.0 {
-                pop.dead.insert(n.id);
+                pop.bury(n);
             }
         }
         near
+    });
+    let Population { bodies, live, .. } = pop;
+    bodies.retain(|b| {
+        let near = b.pos.distance(pl.pos) < 95.0;
+        if near && live.insert(b.id) {
+            npcs.push(Npc { id: b.id, hp: 0.0, ..Npc::posed(b.kind, b.pos, b.yaw, Act::Die, 99.0) });
+        }
+        !near
     });
     for s in &pop.spawns {
         if s.at.distance(pl.pos) > 95.0 || pop.dead.contains(&s.id) || matches!(s.kind, Kind::Survivor(w) if pl.friend(w).is_some()) || !pop.live.insert(s.id) {
@@ -600,7 +699,7 @@ pub fn spawn(g: &mut Game) {
         let st = s.kind.stats();
         let p = solids.push_out(s.at.xz(), s.at.y, st.height, st.radius, 0.5);
         let y = solids.floor(city, p, s.at.y + 1.0);
-        npcs.push(Npc { id: s.id, hp: st.hp, home: p, wander: p, ..Npc::posed(s.kind, up(p, y), (s.id % 628) as f32 / 100.0, Act::Idle, (s.id % 70) as f32 / 10.0) });
+        npcs.push(Npc { id: s.id, hp: st.hp, home: p, wander: p, fresh: true, ..Npc::posed(s.kind, up(p, y), (s.id % 628) as f32 / 100.0, Act::Idle, (s.id % 70) as f32 / 10.0) });
     }
     friends::spawn(npcs, pl, city, solids);
     // Those asleep indoors belong to the block they are in, and are nobody at all until you are almost there.
@@ -620,7 +719,7 @@ const STIRS: f32 = 6.5;
 
 pub fn think(g: &mut Game) {
     let dt = g.dt;
-    let Game { npcs, pl, city, sites, solids, fx, snd, t: now, mode, rig, log, route, .. } = g;
+    let Game { npcs, pl, city, sites, solids, fx, snd, t: now, mode, rig, log, route, chunks, sky, lamp_on, .. } = g;
     let now = *now;
     // Harpa's robots take you for one of the audience.
     let harpa = city.place("Harpa");
@@ -634,7 +733,13 @@ pub fn think(g: &mut Game) {
     let others: Vec<(u64, Vec2)> = npcs.iter().filter(|n| n.hp > 0.0 && n.act != Act::Sleep).map(|n| (n.id, n.pos.xz())).collect();
     pl.track();
     let foes: Vec<(u64, Vec3, f32)> = npcs.iter().filter(|n| n.hunts && n.hp > 0.0).map(|n| (n.id, n.pos, n.kind.stats().height)).collect();
-    let mates: Vec<(u64, Vec3)> = npcs.iter().filter(|n| !n.down && matches!(n.kind, Kind::Survivor(w) if pl.friend(w).is_some())).map(|n| (n.id, n.pos)).collect();
+    pl.hush = (pl.hush - dt).max(0.0);
+    let mates: Vec<(u64, Vec3, f32)> = npcs.iter().filter(|n| !n.down && matches!(n.kind, Kind::Survivor(w) if pl.friend(w).is_some())).map(|n| (n.id, n.pos, 1.2)).collect();
+    // Those who may be at each other's throats.
+    let wild: Vec<(u64, Vec3, Kind)> = npcs.iter().filter(|n| n.id != 0 && n.hp > 0.0 && n.act != Act::Sleep && n.kind.side().is_some()).map(|n| (n.id, n.pos, n.kind)).collect();
+    let w = Surroundings { city, solids, chunks, hour: sky.hour, foul: routine::foul(sky), others: &others, taken: npcs.iter().filter_map(|n| Some((n.id, n.spot?.0))).collect(), now, dt };
+    // Whoever has just seen you, and calls the others.
+    let mut calls: Vec<(Vec3, Kind)> = vec![];
     let mut blows: Vec<Blow> = vec![];
     if let Some((whole, way)) = route.as_mut().and_then(|r| r.step(city, solids, dt)) {
         let who = route.take().map(|r| r.who);
@@ -645,7 +750,19 @@ pub fn think(g: &mut Game) {
     }
     // Number 0 is only posing for a picture.
     for n in npcs.iter_mut().filter(|n| n.id != 0) {
-        if n.act == Act::Sleep && n.hp > 0.0 {
+        n.said = (n.said - dt).max(0.0);
+        if n.nap && n.hp > 0.0 && n.kind == Kind::Raider {
+            // Light sleepers, but not that light.
+            let near = pl.dead == 0.0 && n.pos.distance(pl.pos) < if pl.sneak { 3.0 * pl.noticed(true) } else { 7.0 } && solids.sees(city, n.pos + Vec3::Y * 0.4, eye);
+            if n.alert == 0.0 && !near {
+                n.clock += dt;
+                routine::live(n, &w, route);
+                continue;
+            }
+            (n.nap, n.up) = (false, 60.0);
+            n.act(Act::Idle);
+        }
+        if n.act == Act::Sleep && !n.nap && n.hp > 0.0 {
             // Costs next to nothing: one distance, and a look only when that is short.
             let near = inside && !(pl.sneak && pl.perk(Perk::Quiet) > 1) && pl.dead == 0.0 && n.pos.distance(pl.pos) < STIRS * pl.noticed(true) && (n.pos.y - pl.pos.y).abs() < 1.5;
             if !(n.alert > 0.0 || near && solids.sees(city, n.pos + Vec3::Y * 0.4, eye)) {
@@ -662,33 +779,62 @@ pub fn think(g: &mut Game) {
         let to = pl.pos - n.pos;
         let flat = to.xz().length();
         if n.hp <= 0.0 {
+            if n.act != Act::Die && n.kind.bot().is_none() {
+                fx.pool(n.pos, solids.normal(city, n.pos + Vec3::Y * 0.5, Vec3::NEG_Y, solids.ray(city, n.pos + Vec3::Y * 0.5, Vec3::NEG_Y, 1.0).unwrap_or(0.5)).unwrap_or(Vec3::Y));
+            }
+            n.nap = false;
             n.act(Act::Die);
+            if n.fling != Vec3::ZERO {
+                // Through the air, then along the ground until it stops.
+                n.fling.y -= 9.8 * dt;
+                let p = slide(city, solids, n.pos, n.fling.xz() * dt, 0.3, 0.6);
+                let (y, floor) = (n.pos.y + n.fling.y * dt, solids.floor(city, p.xz(), p.y + 0.4));
+                let low = y <= floor;
+                n.pos = p.with_y(y.max(floor));
+                if low {
+                    n.fling = (n.fling * (-6.0 * dt).exp()).with_y(0.0);
+                    if n.fling.length() < 0.3 {
+                        n.fling = Vec3::ZERO;
+                    }
+                }
+            }
             continue;
         }
-        if let Kind::Survivor(w) = n.kind && !n.foe() {
-            if w == Who::Isleifur && rig.t.is_some() {
+        if let Kind::Survivor(who) = n.kind && !n.foe() {
+            if who == Who::Isleifur && rig.t.is_some() {
                 continue; // on his way
             }
-            let talk = matches!(*mode, Mode::Talk(x, _) if x == w);
-            if !talk && let Some(k) = pl.friends.iter().position(|f| f.who == w) {
+            let talk = matches!(*mode, Mode::Talk(x, _) if x == who);
+            if !talk && let Some(k) = pl.friends.iter().position(|f| f.who == who) {
                 blows.extend(friends::act(n, k, pl, &foes, &others, city, solids, fx, snd, now, dt));
                 continue;
             }
-            let guard = matches!(w, Who::Suit(_));
+            let guard = matches!(who, Who::Suit(_));
+            if talk {
+                // Up now, and for a while.
+                (n.nap, n.up) = (false, 45.0);
+            } else if flat < 4.5 && !n.nap && pl.hush == 0.0 && n.said == 0.0 && *mode == Mode::Play && !guard && pl.dead == 0.0 && solids.sees(city, n.pos + Vec3::Y * 0.9, eye) {
+                (pl.hush, n.said) = (routine::HUSH, routine::SAID);
+                log.say(format!("{}: {}", who.name(), routine::remark(pl, sky, *lamp_on, fastrand(n.dice(now)))));
+            }
             if talk || guard {
                 n.act(Act::Idle);
                 n.wait = 2.0;
                 // Guards look out from the door.
                 let to = if talk { to } else { up(sites.workshop.1, 0.0) };
-                let turn = (to.x.atan2(to.z) - n.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-                n.yaw += turn.clamp(-2.5 * dt, 2.5 * dt);
-            } else {
-                n.stroll(3.5, &others, city, solids, now, dt);
+                n.face(to.x.atan2(to.z), dt);
+            } else if !routine::live(n, &w, route) {
+                // Those with a name are easy to find again.
+                n.stroll(if matches!(who, Who::Settler(_)) { 7.0 } else { 3.5 }, &others, city, solids, now, dt);
             }
             continue;
         }
         n.cooldown = (n.cooldown - dt).max(0.0);
+        if n.alert > n.heed {
+            n.seen = pl.pos;
+        }
         n.alert = (n.alert - dt).max(0.0);
+        n.heed = n.alert;
         let mouth = n.pos + Vec3::Y * st.height * 0.8;
         // Hurt one, and it takes a while to forget.
         let host = guest && matches!(n.kind, Kind::Robot(_)) && n.home.distance(harpa) < 90.0;
@@ -708,21 +854,29 @@ pub fn think(g: &mut Game) {
                     Kind::Spider | Kind::Beetle => Sound::Hiss,
                     _ => Sound::Shout,
                 };
-                snd.play(call, (1.0 - flat / 40.0).max(0.1) * 0.6);
+                snd.from(call, 0.7, 1.0, 70.0, mouth);
+                calls.push((n.pos, n.kind));
             }
-            n.alert = n.alert.max(7.0);
+            // People and robots look for you longer.
+            n.alert = n.alert.max(if matches!(n.kind, Kind::Raider | Kind::Ember | Kind::Robot(_)) { 14.0 } else { 7.0 });
+            n.seen = pl.pos;
         }
         let hunting = !polite && n.alert > 0.0 && pl.dead == 0.0;
         n.hunts = hunting;
         // Whoever stands nearest is the one it goes for.
         let gap = |p: Vec3| p.xz().distance(n.pos.xz());
-        let foe = mates.iter().filter(|m| hunting && gap(m.1) < st.sight && (!sees || gap(m.1) < flat) && solids.sees(city, mouth, m.1 + Vec3::Y * 1.2)).min_by(|a, b| gap(a.1).total_cmp(&gap(b.1))).copied();
+        let foe = mates.iter().filter(|m| hunting && gap(m.1) < st.sight && (!sees || gap(m.1) < flat) && solids.sees(city, mouth, m.1 + Vec3::Y * m.2)).min_by(|a, b| gap(a.1).total_cmp(&gap(b.1))).copied();
+        // Or whatever else it can't stand, if that is nearer than you.
+        let near = if hunting { foe.map_or(flat, |f| gap(f.1)).min(18.0) } else { 18.0 };
+        let rival = wild.iter().filter(|o| o.0 != n.id && n.kind.hates(o.2) && gap(o.1) < near.min(st.sight) && (o.1.y - n.pos.y).abs() < 4.0).map(|o| (o.0, o.1, o.2.stats().height * 0.6))
+            .min_by(|a, b| gap(a.1).total_cmp(&gap(b.1))).filter(|o| solids.sees(city, mouth, o.1 + Vec3::Y * o.2));
+        let foe = rival.or(foe);
         let (to, flat, sees) = foe.map_or((to, flat, sees), |f| (f.1 - n.pos, gap(f.1), true));
-        if foe.is_some() {
+        if foe.is_some() && rival.is_none() {
             n.alert = n.alert.max(3.0);
         }
         let reach = if st.shoots > 0.0 { st.shoots } else { 1.9 };
-        let in_reach = hunting && sees && flat < reach && (st.shoots > 0.0 || to.y.abs() < 1.6);
+        let in_reach = (hunting || rival.is_some()) && sees && flat < reach && (st.shoots > 0.0 || to.y.abs() < 1.6);
         // Attack: wind up, then strike if the player is still there.
         if n.windup > 0.0 {
             n.windup -= dt;
@@ -730,24 +884,23 @@ pub fn think(g: &mut Game) {
             n.yaw = to.x.atan2(to.z);
             if n.windup <= 0.0 {
                 n.cooldown = st.delay;
-                if let Some((on, p)) = foe {
+                if let Some((on, p, high)) = foe {
                     let seed = n.dice(now);
                     let shaky = |l| if n.lame(l) { 0.5 } else { 1.0 };
                     let mut hit = flat < reach + 0.5 && to.y.abs() < 1.8;
                     if st.shoots > 0.0 {
                         hit = fastrand(seed) < (0.75 - flat / st.shoots * 0.4) * shaky(Limb::Arm) * shaky(Limb::Head);
                         let miss = Vec3::new(fastrand(seed + 1.0) - 0.5, fastrand(seed + 2.0) * 0.8, fastrand(seed + 3.0) - 0.5) * 2.2;
-                        n.fire(p + Vec3::Y * 1.2 + if hit { Vec3::ZERO } else { miss }, n.pos.distance(pl.pos), fx, snd);
+                        n.fire(p + Vec3::Y * high + if hit { Vec3::ZERO } else { miss }, fx, snd);
                     }
                     if hit {
-                        blows.push(Blow { on, damage: st.damage, at: p + Vec3::Y * 1.2, dir: to.normalize_or(Vec3::Z) });
+                        blows.push(Blow { yours: false, on, damage: st.damage, at: p + Vec3::Y * high, dir: to.normalize_or(Vec3::Z) });
                     }
                     continue;
                 }
-                let vol = (1.0 - flat / 50.0).max(0.1) * 0.5;
                 if st.shoots > 0.0 {
                     let laser = matches!(n.kind, Kind::Robot(b) if b.laser());
-                    snd.play(if laser { Sound::Laser } else { Sound::Shot }, vol);
+                    snd.from(if laser { Sound::Laser } else { Sound::Shot }, 0.6, 1.0, 160.0, mouth);
                     let seed = n.dice(now);
                     // Every part of you behind something is a part it can't hit, moving makes it harder, and changing
                     // course after it took aim harder still.
@@ -793,31 +946,31 @@ pub fn think(g: &mut Game) {
             continue;
         }
         // Walk: after someone, or idly around home.
-        let (goal, speed) = if hunting {
-            (foe.map_or(pl.pos, |f| f.1), st.speed * if n.lame(Limb::Leg) { 0.5 } else { 1.0 })
+        let (goal, speed) = if hunting && foe.is_none() && !sees && n.seen.distance(n.pos) < 2.0 && n.route.is_empty() {
+            // You were here a moment ago. Have a look around.
+            let home = std::mem::replace(&mut n.home, n.seen.xz());
+            n.wait = n.wait.min(1.0);
+            n.stroll(7.0, &others, city, solids, now, dt);
+            n.home = home;
+            continue;
+        } else if hunting || foe.is_some() {
+            (foe.map_or(if sees { pl.pos } else { n.seen }, |f| f.1), st.speed * if n.lame(Limb::Leg) { 0.5 } else { 1.0 })
+        } else if n.kind == Kind::Raider && routine::live(n, &w, route) {
+            continue;
         } else {
             n.route.clear();
             n.stroll(9.0, &others, city, solids, now, dt);
             continue;
         };
-        n.ask = (n.ask - dt).max(0.0);
-        if n.route.back().is_some_and(|e| e.distance(goal) > 6.0) {
-            n.route.clear();
-        }
-        if !n.route.is_empty() {
-            n.follow(speed, city, solids, dt);
+        if n.seek(goal, speed, true, &others, city, solids, route, now, dt) && hunting {
             // Nobody gives up halfway.
             n.alert = n.alert.max(1.0);
-            continue;
+            n.heed = n.alert;
         }
-        let seeking = route.as_ref().is_some_and(|r| r.who == n.id);
-        n.walk(goal.xz(), speed, true, &others, city, solids, now, dt);
-        if seeking {
-            // Soon it knows a better way than round whatever is nearest.
-            n.dodge = 0.0;
-        }
-        if !seeking && (n.dodge != 0.0 || n.stuck > 0.2) && n.ask == 0.0 && route.is_none() {
-            *route = Some(Search::new(n.id, n.pos, goal, &st));
+    }
+    for (at, kind) in calls {
+        for n in npcs.iter_mut().filter(|n| n.alert == 0.0 && n.kind.side() == kind.side() && matches!(kind, Kind::Raider | Kind::Ember | Kind::Robot(_)) && n.pos.distance(at) < 18.0) {
+            n.alert = 7.0;
         }
     }
     for b in blows {
@@ -830,8 +983,12 @@ pub fn think(g: &mut Game) {
                 log.say(format!("{} liggur í roti.", n.kind.name()));
             }
         } else {
+            let alert = n.alert;
             n.hurt(b.damage);
-            if n.hp <= 0.0 {
+            if !b.yours {
+                // Nothing to do with you.
+                n.alert = alert;
+            } else if n.hp <= 0.0 {
                 pl.fell(n.kind, log);
             }
         }
@@ -843,6 +1000,10 @@ pub fn show(g: &Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, bool) -
     let mut bones = vec![];
     for n in &g.npcs {
         bones.clear();
+        if n.want == Want::Sleep && let Some((p, yaw)) = n.spot {
+            // Something to lie on, laid out for the night.
+            s.props.push((model("mattress", p.distance(s.eye) > 12.0), Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), p), Vec3::ONE));
+        }
         let name = creatures::pose(n.kind, n.act, n.clock, n.was, n.pace, &mut bones);
         let at = Mat4::from_rotation_translation(Quat::from_rotation_y(n.yaw), n.pos);
         bones.iter_mut().for_each(|b| *b = at * *b);

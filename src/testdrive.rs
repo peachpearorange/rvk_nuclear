@@ -2,7 +2,7 @@
 //!   RVK_TEST="go 0 0 90 -5; shot out/a; key KeyE; wait 5; state"
 //! go X Z YAW PITCH (degrees) | at PLACE YAW PITCH [back metres] | scene KIND METRES [ANGLE] | fly Y | key/hold/release NAME | click
 //! | front KIND N METRES UP [ANGLE] (the Nth settlement of a kind and folk, from in front and above)
-//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | gallery METRES MODEL... | shot PATH | time FRAMES | home/shop/office/food/bar/hotel N IN [YAW] [STOREY] | thing MODEL METRES N [ANGLE] | hurt HP DX DZ (from there) | learn | hour H XP | perk NAME LEVEL | slay KIND | talk WHO | break LIMB | state. The game exits at the end.
+//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | gallery METRES MODEL... | shot PATH | time FRAMES | home/shop/office/food/bar/hotel N IN [YAW] [STOREY] | thing MODEL METRES N [ANGLE] | hurt HP DX DZ (from there) | learn | hour H XP | perk NAME LEVEL | slay KIND | talk WHO | meet KIND KIND METRES | break LIMB | state. The game exits at the end.
 use crate::player::*;
 use crate::Game;
 use crate::npc::*;
@@ -39,7 +39,7 @@ impl Script {
 
 /// Runs before each frame, in place of a keyboard and mouse.
 pub fn run(s: &mut Script, g: &mut Game) -> Do {
-    let Game { input: keys, pl, chunks, city, solids, quest, machine, scenes, sites, blast, cover, mode, target, npcs, t: now, .. } = g;
+    let Game { input: keys, pl, chunks, city, solids, quest, machine, scenes, sites, blast, cover, mode, target, npcs, flock, t: now, .. } = g;
     for k in s.held.drain(..) {
         keys.set(k, false);
     }
@@ -158,7 +158,10 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             s.wait = 6;
         }
         "time" => return Do::Time(f(1) as u32),
-        "hour" => (g.sky.hour, s.wait) = (f(1), 1),
+        "hour" => {
+            (g.sky.hour, s.wait) = (f(1), 3);
+            npcs.iter_mut().for_each(|n| n.fresh = true);
+        }
         "weather" => g.sky.force(crate::weather::ALL.into_iter().find(|s| format!("{s:?}") == a[1]).expect("weather")),
         "fly" => {
             s.fly = Some(f(1));
@@ -225,8 +228,11 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
                 let g = |i: usize| part.get(i).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
                 let kinds = [Kind::Draugur, Kind::Fox, Kind::Raider, Kind::Robot(Bot::GUARD), Kind::Robot(Bot::ROAD), Kind::Robot(Bot::MAIL), Kind::Robot(Bot::FISH), Kind::Ember, Kind::Haugbui, Kind::Spider, Kind::Beetle, Kind::Survivor(Who::Sigrun), Kind::Survivor(Who::Bjarki), Kind::Survivor(Who::Una), Kind::Survivor(Who::Stella), Kind::Survivor(Who::Gunnar), Kind::Survivor(Who::Ragna), Kind::Survivor(Who::Otto), Kind::Survivor(Who::Disa), Kind::Survivor(Who::Kari), Kind::Survivor(Who::Isleifur), Kind::Survivor(Who::Hekla)];
                 let yaw = (-f.x).atan2(-f.z);
-                if let Some(k) = kinds.into_iter().chain((0..20).map(|n| Kind::Survivor(Who::Settler(n)))).find(|k| (format!("{k:?}") + if let Kind::Robot(b) = k { b.name() } else { "" }).contains(part[0])) {
-                    let act = [Act::Idle, Act::Walk, Act::Run, Act::Attack, Act::Die, Act::Sleep].into_iter().find(|x| part.get(1).is_some_and(|p| format!("{x:?}") == *p)).unwrap_or(Act::Idle);
+                if part[0] == "ravens" {
+                    // TURN, SECONDS and whether it stands
+                    flock.pose(p + Vec3::Y * if g(3) > 0.0 { 0.0 } else { 0.5 }, yaw + g(1).to_radians(), g(2), g(3) > 0.0);
+                } else if let Some(k) = kinds.into_iter().chain((0..20).map(|n| Kind::Survivor(Who::Settler(n)))).find(|k| (format!("{k:?}") + if let Kind::Robot(b) = k { b.name() } else { "" }).contains(part[0])) {
+                    let act = [Act::Idle, Act::Walk, Act::Run, Act::Attack, Act::Die, Act::Sleep, Act::Sit].into_iter().find(|x| part.get(1).is_some_and(|p| format!("{x:?}") == *p)).unwrap_or(Act::Idle);
                     npcs.push(Npc::posed(k, p, yaw + g(3).to_radians(), act, g(2)));
                 } else {
                     let at = p + Vec3::Y * g(2);
@@ -259,6 +265,19 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
                 }
             }
         }
+        "meet" => {
+            // meet KIND KIND METRES: one of each, that far in front of you and six metres apart, and nobody else
+            let kinds = [Kind::Draugur, Kind::Fox, Kind::Raider, Kind::Robot(Bot::GUARD), Kind::Ember, Kind::Haugbui];
+            let (ahead, side) = (pl.look().with_y(0.0).normalize(), pl.look().cross(Vec3::Y).normalize());
+            npcs.clear();
+            for i in 0..2 {
+                let k = *kinds.iter().find(|k| format!("{k:?}").starts_with(a[1 + i])).expect("kind");
+                let p = pl.pos + ahead * f(3) + side * (i as f32 * 6.0 - 3.0);
+                let mut n = Npc::posed(k, up2(p.xz(), solids.floor(city, p.xz(), p.y + 1.0)), 0.0, Act::Idle, 0.0);
+                (n.id, n.hp) = ((1 << 53) + i as u64, k.stats().hp);
+                npcs.push(n);
+            }
+        }
         "arrived" => {
             // For those who have not come: is there a way at all, how long is it, and how many places does it take to find?
             let way = |n: &Npc| {
@@ -289,7 +308,8 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
         }
         "state" => {
             info!("TEST state t={:.1} pos {:.1} hp {:.1} rads {:.1} mode {:?} quest {:?} {:?} weapon {:?} clip {:?} xp {} {:?} target {:?} ground {:.1} bag {:?}", now, pl.pos, pl.hp, pl.rads, *mode, *quest, *machine, pl.weapon, pl.clip, pl.xp, pl.perks, target.prompt, city.ground(pl.pos.xz()), pl.bag.0);
-            for n in npcs.iter().filter(|n| n.hunts || n.kind.human() && n.pos.distance(pl.pos) < 25.0 || matches!(n.kind, Kind::Survivor(w) if pl.friend(w).is_some())) {
+            info!("TEST   lit {:.2}, bodies {} here and {} elsewhere, {} stains, {} ravens", pl.lit, npcs.iter().filter(|n| n.hp <= 0.0).count(), g.pop.bodies.len(), g.fx.stains.len(), flock.count());
+            for n in npcs.iter().filter(|n| n.id >> 53 == 1 || n.hunts || n.kind.human() && n.pos.distance(pl.pos) < 25.0 || matches!(n.kind, Kind::Survivor(w) if pl.friend(w).is_some())) {
                 info!("TEST   {} {:?} hp {:.0} at {:.1}, {:.1} m away, down {}", n.kind.name(), n.act, n.hp, n.pos, n.pos.distance(pl.pos), n.down);
             }
         }

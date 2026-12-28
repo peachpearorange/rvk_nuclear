@@ -235,10 +235,12 @@ impl Player {
     }
     /// Share of the usual distance at which you are noticed, by someone who faces you or not.
     pub fn noticed(&self, faced: bool) -> f32 {
+        // Half as far in the dark.
+        let light = 0.5 + 0.5 * self.lit;
         if !self.sneak {
-            return 1.0;
+            return light;
         }
-        0.5 * (1.0 - 0.25 * self.perk(Quiet).min(2) as f32) * if faced { 1.0 } else { 0.25 } * self.clothes().map(|w| w.seen).product::<f32>()
+        light * 0.5 * (1.0 - 0.25 * self.perk(Quiet).min(2) as f32) * if faced { 1.0 } else { 0.25 } * self.clothes().map(|w| w.seen).product::<f32>()
     }
     /// Highest thing you can climb, metres.
     pub fn climbs(&self) -> f32 {

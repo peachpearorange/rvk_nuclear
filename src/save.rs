@@ -49,6 +49,10 @@ pub struct Save {
     friends: Vec<crate::friends::Friend>,
     #[serde(default = "start")]
     hour: f32,
+    #[serde(default)]
+    bodies: Vec<crate::npc::Body>,
+    #[serde(default)]
+    stains: std::collections::VecDeque<crate::effects::Stain>,
 }
 fn start() -> f32 {
     crate::weather::START
@@ -61,8 +65,12 @@ pub fn last() -> Option<Save> {
 
 /// Remember everything that matters. False if it could not be written down.
 pub fn save(g: &mut Game) -> bool {
+    // Those near you lie where they are.
+    let mut pop = crate::npc::Population { bodies: g.pop.bodies.clone(), ..Default::default() };
+    g.npcs.iter().filter(|n| n.hp <= 0.0).for_each(|n| pop.bury(n));
     let pl = &g.pl;
     let s = Save {
+        bodies: pop.bodies, stains: g.fx.stains.clone(),
         pos: pl.pos.into(), yaw: pl.yaw, hp: pl.hp, rads: pl.rads, bag: pl.bag.clone(), weapon: pl.weapon, worn: pl.worn, wear: pl.wear.clone(), mods: pl.mods.clone(), clip: pl.clip.clone(), quest: g.quest, machine: g.machine,
         boxes: g.boxes.clone(), found: g.found.clone(), taken: g.chunks.taken.clone(), disks: pl.disks.clone(), marks: pl.marks.clone(), xp: pl.xp, perks: pl.perks.clone(), drugs: pl.drugs.clone(), hooked: pl.hooked.clone(), limbs: pl.limbs, friends: pl.friends.clone(), hour: g.sky.hour,
         dead: g.pop.dead.iter().copied().chain(g.npcs.iter().filter(|n| n.hp <= 0.0).map(|n| n.id)).collect(),
@@ -90,6 +98,10 @@ pub fn load(g: &mut Game, s: Save) {
     g.npcs.clear();
     g.pop.live.clear();
     g.pop.dead = s.dead;
+    g.pop.bodies = s.bodies;
+    g.fx = crate::effects::Effects::new();
+    g.fx.stains = s.stains;
+    g.flock = Default::default();
     if g.machine == Machine::Gone {
         let gone = g.pop.spawns.iter().filter(|s| s.kind == Kind::Survivor(Who::Isleifur)).map(|s| s.id);
         g.pop.dead.extend(gone);

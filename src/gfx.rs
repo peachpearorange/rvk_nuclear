@@ -83,13 +83,13 @@ pub struct Light {
 }
 /// Smoke, sparks, flashes, drops and bullet holes.
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, serde::Serialize, serde::Deserialize)]
 pub struct Sprite {
     pub pos: Vec3,
     pub size: f32,
-    /// Half the length of a streak, or the way a hole faces.
+    /// Half the length of a streak, or the way a hole or a stain faces.
     pub axis: Vec3,
-    /// As in `fs_sprite`: 0 smoke, 1 streak, 2 flash, 3 hole, 4 drop.
+    /// As in `fs_sprite`: 0 smoke, 1 streak, 2 flash, 3 hole, 4 drop, 6 soot, 7 blood, 8 footprint.
     pub kind: f32,
     pub color: Vec4,
 }

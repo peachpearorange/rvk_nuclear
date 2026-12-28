@@ -1,10 +1,13 @@
 //! All sound effects are synthesised at startup, so there are no audio files.
 use crate::city::Rng;
+use crate::prelude::*;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Sound {
-    Click, Shot, Rifle, Laser, Reload, Swing, Hit, Hurt, Clang, Boom, Thunder, Pick, Beep, Shout, Yap, Warp, Hiss, Radio, Theme,
+    Click, Shot, Rifle, Laser, Reload, Swing, Hit, Hurt, Clang, Boom, Thunder, Pick, Beep, Shout, Yap, Warp, Hiss, Radio, Theme, Caw,
+    /// A foot on the ground.
+    Step(Ground),
     /// One of three, so that a crowd of draugar doesn't chant.
     Growl(u8),
     /// One of `GUSTS`.
@@ -13,6 +16,11 @@ pub enum Sound {
     Wind, Rain, Music, Tower,
 }
 
+/// What is underfoot.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Ground {
+    Hard, Soft, Rubble, Wood, Snow, Water,
+}
 const RATE: f32 = 22050.0;
 /// Always playing, and how loud at first.
 const LOOPS: [(Sound, f32); 6] = [(Sound::Wind, 0.1), (Sound::Rain, 0.0), (Sound::Music, MUSIC), (Sound::Radio, 0.0), (Sound::Theme, 0.0), (Sound::Tower, 0.0)];
@@ -231,11 +239,90 @@ fn synth() -> HashMap<Sound, Vec<f32>> {
         hiss += y * 0.25;
         y * 0.16 + if n() > 0.996 { n() * 0.5 } else { 0.0 }
     }));
+    // Two notes of a raven, both from far down the throat.
+    m.insert(Sound::Caw, voice(9, 0.42, 0.3, 0.55, |x| (310.0 - 70.0 * x, [850.0 - 200.0 * x, 1450.0, 2500.0]), |x| (x * 12.0).min(1.0) * (1.0 - x).sqrt()));
+    for g in [Ground::Hard, Ground::Soft, Ground::Rubble, Ground::Wood, Ground::Snow, Ground::Water] {
+        m.insert(Sound::Step(g), step(g));
+    }
     m.insert(Sound::Tower, tower());
     m.insert(Sound::Radio, level(crate::music::radio(RATE), 0.9));
     m.insert(Sound::Theme, crate::music::theme(RATE));
     m.insert(Sound::Music, crate::music::compose(RATE));
     m
+}
+
+/// The heel comes down, then the rest of the foot.
+fn step(g: Ground) -> Vec<f32> {
+    let mut r = Rng::new(60 + g as u64);
+    // Pitch of the scrape, how narrow, its length, how much of it is separate grains, pitch and strength of the thump.
+    let (hz, narrow, len, grains, low, thump) = match g {
+        Ground::Hard => (1900.0, 1.2, 0.13, 0.0, 95.0, 0.5),
+        Ground::Soft => (900.0, 0.7, 0.2, 0.0, 70.0, 0.35),
+        Ground::Rubble => (2700.0, 1.5, 0.26, 0.9, 90.0, 0.3),
+        Ground::Wood => (700.0, 2.0, 0.17, 0.0, 135.0, 1.0),
+        Ground::Snow => (1500.0, 1.0, 0.3, 0.75, 60.0, 0.12),
+        Ground::Water => (1100.0, 0.8, 0.4, 0.4, 80.0, 0.2),
+    };
+    let mut air = band(hz, narrow);
+    let v = wav(len, |t| {
+        let x = t / len;
+        let blow = (-x * 9.0).exp() + 0.55 * (-((x - 0.45) * 9.0).powi(2)).exp();
+        let grain = if r.f() < 0.02 { r.range(-6.0, 6.0) } else { 0.0 };
+        let n = r.range(-1.0, 1.0) * (1.0 - grains) + grain * grains;
+        let beat = (t * low * std::f32::consts::TAU).sin() * (-t * 38.0).exp() * thump;
+        (air(n, 1.0) * blow + beat) * (t * 400.0).min(1.0) * ((1.0 - x) * 5.0).min(1.0)
+    });
+    level(v, 0.8)
+}
+
+// ---------------------------------------------------------------- where it comes from
+
+/// A sound with a place: which, how loud right beside it, how fast, how far it carries, and where.
+struct Far(Sound, f32, f32, f32, Vec3);
+/// How one comes to your ears: from -1 all left to 1 all right, and whether something is in between.
+#[derive(Clone, Copy, Default)]
+struct Way {
+    pan: f32,
+    dull: bool,
+}
+/// Of what is above this pitch little gets through a wall.
+const WALL: f32 = 600.0;
+pub struct Sounds {
+    out: out::Sounds,
+    far: Vec<Far>,
+}
+impl std::ops::Deref for Sounds {
+    type Target = out::Sounds;
+    fn deref(&self) -> &out::Sounds {
+        &self.out
+    }
+}
+impl std::ops::DerefMut for Sounds {
+    fn deref_mut(&mut self) -> &mut out::Sounds {
+        &mut self.out
+    }
+}
+impl Sounds {
+    pub fn new() -> Sounds {
+        Sounds { out: out::Sounds::new(), far: vec![] }
+    }
+    /// Something is heard from over there, as far as `reach` metres away.
+    pub fn from(&mut self, s: Sound, vol: f32, speed: f32, reach: f32, at: Vec3) {
+        self.far.push(Far(s, vol, speed, reach, at));
+    }
+    /// Once a frame: let the ears hear it. `clear` tells whether nothing is between them and a place.
+    pub fn hear(&mut self, ears: Vec3, right: Vec3, clear: impl Fn(Vec3) -> bool) {
+        for Far(s, vol, speed, reach, at) in std::mem::take(&mut self.far) {
+            let to = at - ears;
+            let d = to.length();
+            if d < reach {
+                // Close by it is in both ears.
+                let pan = to.dot(right) / d.max(1.5) * 0.85;
+                let dull = d > 1.0 && !clear(at);
+                self.out.start(s, vol * (1.0 - d / reach).powf(1.5) * if dull { 0.7 } else { 1.0 }, speed, false, Way { pan, dull });
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- on a computer: a small mixer
@@ -251,6 +338,9 @@ mod out {
         at: f32,
         speed: f32,
         vol: f32,
+        way: Way,
+        /// What has got through the wall so far.
+        low: f32,
         /// Which one, if it plays over and over.
         repeat: Option<Sound>,
     }
@@ -264,7 +354,7 @@ mod out {
         pub fn new() -> Sounds {
             let voices: Arc<Mutex<Vec<Voice>>> = Default::default();
             let mut s = Sounds { all: synth().into_iter().map(|(k, v)| (k, Arc::new(v))).collect(), _stream: open(voices.clone()), voices };
-            LOOPS.iter().for_each(|(l, vol)| s.start(*l, *vol, 1.0, true));
+            LOOPS.iter().for_each(|(l, vol)| _ = s.start(*l, *vol, 1.0, true, Way::default()));
             s
         }
         /// Loudness of something that plays over and over.
@@ -274,18 +364,18 @@ mod out {
         /// Start one that plays over and over, from the top. `set` makes it heard.
         pub fn begin(&mut self, s: Sound) {
             self.voices.lock().unwrap().retain(|v| v.repeat != Some(s));
-            self.start(s, 0.0, 1.0, true);
+            self.start(s, 0.0, 1.0, true, Way::default());
         }
-        fn start(&mut self, s: Sound, vol: f32, speed: f32, repeat: bool) {
+        pub(super) fn start(&mut self, s: Sound, vol: f32, speed: f32, repeat: bool, way: Way) {
             if self._stream.is_some() {
-                self.voices.lock().unwrap().push(Voice { data: self.all[&s].clone(), at: 0.0, speed, vol, repeat: repeat.then_some(s) });
+                self.voices.lock().unwrap().push(Voice { data: self.all[&s].clone(), at: 0.0, speed, vol, way, low: 0.0, repeat: repeat.then_some(s) });
             }
         }
         pub fn play(&mut self, s: Sound, vol: f32) {
-            self.start(s, vol, 1.0, false);
+            self.start(s, vol, 1.0, false, Way::default());
         }
         pub fn play_at(&mut self, s: Sound, vol: f32, speed: f32) {
-            self.start(s, vol, speed, false);
+            self.start(s, vol, speed, false, Way::default());
         }
         pub fn wake(&self) {}
     }
@@ -297,10 +387,11 @@ mod out {
             return None;
         }
         let (ch, step) = (conf.channels() as usize, RATE / conf.sample_rate().0 as f32);
+        let dull = 1.0 - (-WALL * std::f32::consts::TAU / conf.sample_rate().0 as f32).exp();
         let mix = move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
             let mut vs = voices.lock().unwrap();
             for frame in out.chunks_mut(ch) {
-                let mut sum = 0.0;
+                let mut sum = [0.0; 2];
                 vs.retain_mut(|v| {
                     let i = v.at as usize;
                     let Some(&a) = v.data.get(i) else {
@@ -308,11 +399,21 @@ mod out {
                         return v.repeat.is_some();
                     };
                     let b = v.data.get(i + 1).copied().unwrap_or(a);
-                    sum += (a + (b - a) * v.at.fract()) * v.vol;
+                    let mut x = (a + (b - a) * v.at.fract()) * v.vol;
+                    if v.way.dull {
+                        v.low += (x - v.low) * dull;
+                        x = v.low;
+                    }
+                    sum[0] += x * (1.0 - v.way.pan).min(1.0);
+                    sum[1] += x * (1.0 + v.way.pan).min(1.0);
                     v.at += step * v.speed;
                     true
                 });
-                frame.fill(sum.clamp(-1.0, 1.0));
+                if let [l, r, ..] = frame {
+                    (*l, *r) = (sum[0].clamp(-1.0, 1.0), sum[1].clamp(-1.0, 1.0));
+                } else {
+                    frame.fill(((sum[0] + sum[1]) / 2.0).clamp(-1.0, 1.0));
+                }
             }
         };
         let s = dev.build_output_stream(&conf.config(), mix, |_| {}, None).ok()?;
@@ -343,7 +444,7 @@ mod out {
                 (c, all)
             }), HashMap::new());
             for (l, vol) in LOOPS {
-                if let Some(g) = s.start(l, vol, 1.0, true) {
+                if let Some(g) = s.start(l, vol, 1.0, true, Way::default()) {
                     s.1.insert(l, g);
                 }
             }
@@ -358,11 +459,11 @@ mod out {
         /// Start one that plays over and over, from the top. `set` makes it heard.
         pub fn begin(&mut self, s: Sound) {
             self.set(s, 0.0);
-            if let Some(g) = self.start(s, 0.0, 1.0, true) {
+            if let Some(g) = self.start(s, 0.0, 1.0, true, Way::default()) {
                 self.1.insert(s, g);
             }
         }
-        fn start(&self, s: Sound, vol: f32, speed: f32, repeat: bool) -> Option<GainNode> {
+        pub(super) fn start(&self, s: Sound, vol: f32, speed: f32, repeat: bool, way: Way) -> Option<GainNode> {
             let (c, all) = self.0.as_ref()?;
             let (src, gain) = (c.create_buffer_source().ok()?, c.create_gain().ok()?);
             src.set_buffer(all.get(&s));
@@ -370,15 +471,27 @@ mod out {
             src.playback_rate().set_value(speed);
             gain.gain().set_value(vol);
             src.connect_with_audio_node(&gain).ok()?;
-            gain.connect_with_audio_node(&c.destination()).ok()?;
+            let mut last: AudioNode = gain.clone().into();
+            if way.dull {
+                // A low-pass filter unless told otherwise.
+                let wall = c.create_biquad_filter().ok()?;
+                wall.frequency().set_value(WALL);
+                last = last.connect_with_audio_node(&wall).ok()?;
+            }
+            if way.pan != 0.0 {
+                let side = c.create_stereo_panner().ok()?;
+                side.pan().set_value(way.pan);
+                last = last.connect_with_audio_node(&side).ok()?;
+            }
+            last.connect_with_audio_node(&c.destination()).ok()?;
             src.start().ok()?;
             Some(gain)
         }
         pub fn play(&mut self, s: Sound, vol: f32) {
-            self.start(s, vol, 1.0, false);
+            self.start(s, vol, 1.0, false, Way::default());
         }
         pub fn play_at(&mut self, s: Sound, vol: f32, speed: f32) {
-            self.start(s, vol, speed, false);
+            self.start(s, vol, speed, false, Way::default());
         }
         /// Browsers keep a page silent until it is clicked.
         pub fn wake(&self) {
@@ -388,4 +501,17 @@ mod out {
         }
     }
 }
-pub use out::Sounds;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_ground_sounds_different() {
+        let all = [Ground::Hard, Ground::Soft, Ground::Rubble, Ground::Wood, Ground::Snow, Ground::Water].map(step);
+        for v in &all {
+            let peak = v.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!(v.iter().all(|x| x.is_finite()) && (0.79..0.81).contains(&peak), "{peak}");
+        }
+        assert!((0..6).all(|i| (0..i).all(|j| all[i] != all[j])));
+    }
+}

@@ -16,6 +16,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub struct Land {
     around: usize,
     points: Vec<Vec3>,
+    /// The first direction and row of the ring's squares that Esja takes the place of, and how many.
+    esja: [usize; 4],
+    /// Directions and rows of its own finer points. Those out of sight are missing.
+    fine: (usize, usize),
+    slopes: Vec<Option<Vec3>>,
 }
 impl Land {
     pub fn new(city: &City) -> Land {
@@ -39,7 +44,19 @@ impl Land {
                 });
             }
         }
-        Land { around, points }
+        let at = 4 + rows * 4 + rows * around * 2;
+        let [d0, ds, r0, rs, per_d, per_r] = std::array::from_fn(|i| n(at + i * 2));
+        let fine = (ds * per_d + 1, rs * per_r + 1);
+        let slopes = (0..fine.0 * fine.1).map(|i| {
+            let (k, i, h) = (i / fine.0, i % fine.0, at + 12 + i * 2);
+            let h = i16::from_le_bytes([raw[h], raw[h + 1]]);
+            let (s, c) = ((d0 as f32 + i as f32 / per_d as f32) / around as f32 * std::f32::consts::TAU).sin_cos();
+            let (row, f) = (r0 + k / per_r, (k % per_r) as f32 / per_r as f32);
+            let d = far(row) + (far((row + 1).min(rows - 1)) - far(row)) * f;
+            (h > i16::MIN).then(|| up(Vec2::new(s, -c) * d, h as f32 / 2.0))
+        });
+        // Row 0 of the points is the edge of the map.
+        Land { around, points, esja: [d0, ds, r0 + 1, rs], fine, slopes: slopes.collect() }
     }
     fn height(&self, p: Vec2) -> f32 {
         let turn = (p.x.atan2(-p.y) / std::f32::consts::TAU).rem_euclid(1.0) * self.around as f32;
@@ -61,25 +78,35 @@ impl Land {
         last.y
     }
     pub fn mesh(&self) -> Geo {
-        let (around, rows) = (self.around, self.points.len() / self.around - 1);
-        let at = |k: usize, i: usize| self.points[k * around + i % around];
+        let (around, rows, [d0, ds, r0, rs]) = (self.around, self.points.len() / self.around, self.esja);
         let mut g = Geo::of(Mat::Land);
-        for k in 0..=rows {
-            for i in 0..around {
-                let n = (at(k, i + 1) - at(k, i + around - 1)).cross(at((k + 1).min(rows), i) - at(k.saturating_sub(1), i)).try_normalize().unwrap_or(Vec3::Y);
-                g.vert(at(k, i), n, Vec3::X, Vec2::ZERO, Vec3::ONE);
-            }
-        }
-        for k in 0..rows {
-            for i in 0..around {
-                let j = (i + 1) % around;
-                let [a, b, c, d] = [(k, i), (k, j), (k + 1, i), (k + 1, j)].map(|(k, i)| (k * around + i) as u32);
-                if [a, b, c, d].iter().any(|v| g.v[*v as usize].pos[1] > 0.0) {
-                    g.idx.extend([a, b, c, c, b, d]);
-                }
-            }
-        }
+        let ring = |k: i32, i: i32| self.points.get(usize::try_from(k).ok()? * around + i.rem_euclid(around as i32) as usize).copied();
+        slope(&mut g, (around, rows - 1), 1, ring, |k, i| !((r0..r0 + rs).contains(&k) && (d0..d0 + ds).contains(&i)));
+        let fine = |k: i32, i: i32| *self.slopes.chunks(self.fine.0).nth(usize::try_from(k).ok()?)?.get(usize::try_from(i).ok()?)?;
+        slope(&mut g, (self.fine.0 - 1, self.fine.1 - 1), 4, fine, |_, _| true);
         g
+    }
+}
+/// Squares of land between points. The u of a point is how many metres it lies below those `near` steps away: gullies hold snow.
+fn slope(g: &mut Geo, (across, rows): (usize, usize), near: i32, at: impl Fn(i32, i32) -> Option<Vec3>, has: impl Fn(usize, usize) -> bool) {
+    let mut made = HashMap::new();
+    for (k, i) in (0..rows).flat_map(|k| (0..across).map(move |i| (k, i))) {
+        let square = [(k, i), (k, i + 1), (k + 1, i), (k + 1, i + 1)].map(|(k, i)| (k as i32, i as i32));
+        let [Some(a), Some(b), Some(c), Some(d)] = square.map(|(k, i)| at(k, i)) else { continue };
+        if !has(k, i) || [a, b, c, d].iter().all(|p| p.y <= 0.0) {
+            continue;
+        }
+        let [a, b, c, d] = square.map(|(k, i)| {
+            *made.entry((k, i)).or_insert_with(|| {
+                let p = at(k, i).unwrap();
+                let or = |dk, di| at(k + dk, i + di).unwrap_or(p);
+                let n = (or(0, 1) - or(0, -1)).cross(or(1, 0) - or(-1, 0)).try_normalize().unwrap_or(Vec3::Y);
+                // Only across: further out is always further up.
+                let hollow = (or(0, near).y + or(0, -near).y) / 2.0 - p.y;
+                g.vert(p, n, Vec3::X, Vec2::new(hollow, 0.0), Vec3::ONE)
+            })
+        });
+        g.idx.extend([a, b, c, c, b, d]);
     }
 }
 
@@ -660,14 +687,14 @@ mod tests {
             assert!(dark(away) > 0 && dark(-away) == 0, "{hour}: {} {}", dark(away), dark(-away));
         }
     }
-    /// Esja stands 914 m high in the north-east, and the ring closes with the map.
+    /// Esja, 914 m high and raised by 1.6, stands in the north-east.
     #[test]
     fn esja_is_there() {
         let (city, _, _) = crate::world::make();
         let g = Land::new(&city).mesh();
-        let top = g.v.iter().map(|v| Vec3::from(v.pos)).filter(|p| p.x > 0.0 && p.z < 0.0 && p.xz().length() < 19000.0).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        let top = g.v.iter().map(|v| Vec3::from(v.pos)).filter(|p| p.x > 0.0 && p.z < 0.0 && p.xz().length() < 24000.0).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
         println!("{} triangles, highest near {top:.0}", g.triangles());
-        assert!((840.0..930.0).contains(&top.y) && g.triangles() < 140_000);
+        assert!((1370.0..1460.0).contains(&top.y) && g.triangles() < 330_000);
     }
     /// The suburbs stand on dry land outside the map.
     #[test]

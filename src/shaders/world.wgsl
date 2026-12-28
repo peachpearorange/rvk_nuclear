@@ -470,16 +470,21 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
         rough = mix(rough, 0.35, bare);
     } else if i.mat == 19u { // hills and mountains
         let q = i.world.xz;
-        // Gullies run down the slope.
+        // Far mountains are raised (tools/bake_land.py).
+        let high = i.world.y / mix(1.0, 1.6, smoothstep(6000.0, 11000.0, length(q)));
+        // Finer gullies than those of the land itself run down the slope.
         let down = normalize(n.xz + vec2(1e-4, 0.0));
         let across = dot(q, vec2(-down.y, down.x));
-        let steep = 1.0 - smoothstep(0.8, 0.95, n.y + 0.12 * (blobs(q / 210.0) - 0.5));
-        let gully = blobs(vec2(across / 130.0, dot(q, down) / 700.0)) * 0.6 + blobs(vec2(across / 45.0, dot(q, down) / 300.0) + 9.0) * 0.4;
-        let ledge = 0.65 + 0.7 * smoothstep(0.35, 0.65, blobs(vec2(i.world.y / 26.0, across / 900.0)));
-        col = mix(mix(vec3(0.085, 0.075, 0.04), vec3(0.078, 0.06, 0.044), blobs(q / 420.0)) * (0.7 + 0.6 * blobs(q / 23.0)) * (0.7 + 0.6 * blobs(q / 2.7)), vec3(0.085, 0.072, 0.066) * ledge, steep);
-        col *= mix(1.0, 0.55 + 0.9 * gully, smoothstep(0.02, 0.15, 1.0 - n.y));
-        let snow = smoothstep(620.0, 800.0, i.world.y + 260.0 * (0.5 - gully)) * (1.0 - 0.75 * steep);
-        col = mix(col, vec3(0.6, 0.63, 0.67), max(snow, F.air.white * 0.8));
+        let slope = smoothstep(0.02, 0.15, 1.0 - n.y);
+        let hollow = i.uv.x / 11.0 + slope * 1.3 * (blobs(vec2(across / 45.0, dot(q, down) / 500.0)) - 0.5);
+        let steep = 1.0 - smoothstep(0.68, 0.86, n.y);
+        let ledge = 0.65 + 0.7 * smoothstep(0.35, 0.65, blobs(vec2(high / 26.0, across / 900.0)));
+        col = mix(mix(vec3(0.085, 0.075, 0.04), vec3(0.078, 0.06, 0.044), blobs(q / 420.0)) * (0.7 + 0.6 * blobs(q / 23.0)) * (0.7 + 0.6 * blobs(q / 2.7)), vec3(0.075, 0.06, 0.056) * ledge, max(steep, 0.8 * smoothstep(250.0, 500.0, high)));
+        col *= 1.0 - 0.55 * clamp(hollow, -1.0, 1.0);
+        // Snow covers the top and reaches far down the gullies, between bare ribs of rock. When it snows they stay bare too.
+        let lies = smoothstep(-0.1, 0.2, max(hollow, -0.5) + (high - 730.0) / 170.0 - 0.5 * steep);
+        let snow = max(lies * smoothstep(400.0, 560.0, high), F.air.white * smoothstep(-0.75, -0.25, hollow + high / 1500.0 - 0.6 * steep));
+        col = mix(col, vec3(0.6, 0.63, 0.67), snow);
         return finish(light(i.world, n, n, col, 0.95, 0.0, 1.0, 1.0), i.world);
     } else if i.mat == 20u {
         // Its own derivatives: the pattern runs round and along, whatever way the limb points.

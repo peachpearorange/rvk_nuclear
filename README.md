@@ -139,7 +139,7 @@ only on the storey you are on, or where a window or doorway shows them, and shri
 ## How it is drawn
 
 - `src/distance.rs`: what makes the city look full from afar. The mountains and islands around it (`tools/bake_land.py` turns
-  a public elevation model into `assets/city/land.bin`), the real houses of the suburbs east and south of the map
+  a public elevation model into `assets/city/land.bin`, with finer points on the slopes of Esja and far mountains raised 1.6 times, since a wide view on a screen makes them look small), the real houses of the suburbs east and south of the map
   (`tools/bake_suburbs.py`, `suburbs.bin`; only a backdrop), some 40,000 trees that have grown since (birch, willow, poplar, rowan, and spruce away from the bomb) and lupin on the gravel, parked cars, and shadows
   beyond the shadow maps. Past 450 m cars and trees are only a few triangles each. The shadows follow the sun, some lines of the map every frame.
 - `src/gfx.rs` and `src/shaders/`: the renderer. Three shadow maps, fog, a few point lights, one vertex format. `src/relief.rs` works out from each texture where its hollows are, for small shadows in the surface; `crevice.wgsl` darkens corners and creases at half resolution.
@@ -167,6 +167,6 @@ Every push builds the web version and puts it on GitHub Pages (`.github/workflow
 - Map data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). `assets/city/` is derived from it and stays under ODbL. The suburbs come from it by way of [Overture Maps](https://overturemaps.org), with some footprints from Microsoft's ML Buildings (ODbL).
 - Buildings and statues were modelled by looking at street photos on Mapillary (CC BY-SA 4.0). No photos are in the game.
 - Elevation: ArcticDEM v4.1, Polar Geospatial Center, CC BY 4.0. It is a surface model: `bake_city.py` takes out houses and trees to get the ground. The lawn, wall and paths by the university (`src/campus.rs`) follow OpenStreetMap.
-- Land around the city: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen), here derived from ArcticDEM and other public sources.
+- Land around the city: [Copernicus DEM GLO-30](https://registry.opendata.aws/copernicus-dem/). Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.
 - Textures: [Poly Haven](https://polyhaven.com), CC0.
 - Font: Share Tech Mono, SIL Open Font License.

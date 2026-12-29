@@ -150,6 +150,21 @@ fn ease(t: f32) -> f32 {
 
 /// Seconds from asleep to standing.
 pub const WAKING: f32 = 0.8;
+/// Two unused components in the transposed bone palette, beside the
+/// tint. The head mesh stores the per-vertex travel at full closure.
+pub fn animate_face(palette: &mut [Mat4], act: Act, clock: f32, seed: u64, speaking: bool) {
+    let phase = (seed % 101) as f32 * 0.037;
+    let t = clock + phase;
+    let blink = (t + 0.26 * (t * 1.5).sin()).rem_euclid(3.81 + phase * 0.32);
+    let asleep = matches!(act, Act::Sleep | Act::Die);
+    palette[0].w_axis.w = if asleep { 1.0 } else {
+        ease((blink - 1.4) / 0.082) * ease((1.63 - blink) / 0.114)
+    };
+    palette[1].w_axis.w = if speaking && !asleep {
+        let syllable = 0.45 + 0.41 * (t * 23.0).sin() + 0.19 * (t * 37.0).sin();
+        syllable.clamp(0.0, 1.0) * ease(1.25 + (t * 3.7).cos() * 1.7)
+    } else { 0.0 };
+}
 /// Name of the model, and where its bones are now.
 pub fn pose(kind: Kind, act: Act, clock: f32, was: (Act, f32), speed: f32, out: &mut Vec<Mat4>) -> &'static str {
     let kind = kind.bot().map_or(kind, Kind::Robot);
@@ -519,43 +534,43 @@ fn person(m: &mut Rigged, open: &mut Rigged, look: &Look, curl: f32, gloves: Opt
 }
 /// Faces and hair of those who have a name.
 fn look(name: &str) -> Look {
-    // Mouth corners, habitual asymmetry, brow arch and freckles. These
-    // are resting shapes, not expressions driven by the conversation.
-    let (set, quirk, arch, freckles) = match name {
-        "sigrun" => (0.43, -0.43, 0.34, 0.38),
-        "bjarki" => (-0.13, 0.39, -0.68, 0.08),
-        "una" => (0.05, 0.21, 0.65, 0.96),
-        "stella" => (-0.57, -0.7, -0.32, 0.72),
-        "gunnar" => (0.79, 0.31, -0.54, 0.45),
-        "ragna" => (0.22, -0.68, 0.69, 0.12),
-        "otto" => (-0.85, 0.52, -0.74, 0.23),
-        "disa" => (0.97, -0.49, 0.48, 0.55),
-        "isleifur" => (-0.07, 0.85, 0.88, 0.37),
-        "hekla" => (0.39, -0.98, -0.65, 0.64),
-        "marteinn" => (-0.41, 0.26, 0.21, 0.15),
-        "thordis" => (-0.02, 0.85, 0.57, 0.32),
-        "lulli" => (0.82, 0.68, -0.14, 0.07),
-        "halldor" => (-0.67, -0.27, -0.69, 0.08),
-        _ => (-0.43, 0.29, -0.85, 0.28),
+    // Habitual expression and proportions at rest. The height of the
+    // mouth is independent of both the jaw length and the nose.
+    let (set, quirk, arch, freckles, philtrum, parted) = match name {
+        "sigrun" => (0.26, -0.45, 0.46, 0.54, -2.8, 0.0),
+        "bjarki" => (-0.07, 0.16, -0.89, 0.16, 2.0, 0.0),
+        "una" => (0.02, 0.08, 0.76, 1.0, -1.4, 0.92),
+        "stella" => (-0.66, -0.41, -0.51, 0.72, 3.4, 0.0),
+        "gunnar" => (0.88, 0.21, -0.59, 0.45, 1.6, 0.55),
+        "ragna" => (-0.08, -0.29, 0.91, 0.19, -2.3, 0.0),
+        "otto" => (-0.87, 0.36, -0.91, 0.23, 3.3, 0.23),
+        "disa" => (1.07, -0.36, 0.58, 0.71, -0.6, 0.43),
+        "isleifur" => (-0.18, 0.85, 0.96, 0.37, 4.1, 1.0),
+        "hekla" => (0.38, -1.08, -0.82, 0.7, -3.6, 0.04),
+        "marteinn" => (-0.5, 0.26, 0.21, 0.15, 3.8, 0.0),
+        "thordis" => (0.04, 0.55, 0.29, 0.32, 1.8, 0.64),
+        "lulli" => (0.89, 0.74, -0.14, 0.07, -0.4, 0.16),
+        "halldor" => (-0.51, -0.27, -0.69, 0.08, 2.0, 1.08),
+        _ => (-0.43, 0.29, -0.85, 0.28, 0.0, 0.0),
     };
     let f = |skin: Vec3, eye: Vec3, old: f32| Face {
-        old, set, quirk, arch, freckles, ..Face::new(PALE * skin, eye)
+        old, set, quirk, arch, freckles, philtrum, parted, ..Face::new(PALE * skin, eye)
     };
     let h = Hair::new;
     let (blue, brown, green) = (v3(0.095, 0.175, 0.235), v3(0.105, 0.057, 0.023), v3(0.085, 0.14, 0.074));
     match name {
-        "sigrun" => Look { face: Face { wide: -0.22, jaw: -0.36, chin: 0.12, cheek: 0.72, full: -0.55, long: 0.5, nose: 0.36, hump: 0.54, lips: -0.48, mouth: 0.18, apart: 0.22, slant: -0.22, big: -0.12, ..f(v3(0.99, 0.94, 0.92), blue, 0.88) }, hair: Hair { thin: 0.25, mess: 0.23, ..h(v3(0.32, 0.305, 0.28), Style::Braid, 0.32) } },
-        "bjarki" => Look { face: Face { jaw: 0.67, wide: 0.48, long: 0.24, chin: 0.36, brow: 0.67, nose: 0.63, hump: 0.75, nostril: 0.32, full: 0.19, apart: 0.34, big: -0.38, lips: -0.26, stubble: 0.53, ..f(v3(0.95, 0.9, 0.88), brown, 0.53) }, hair: Hair { thin: 0.65, beard: 0.031, lip: 0.012, mess: 0.12, ..h(v3(0.076, 0.048, 0.028), Style::Parted(0.02), 0.082) } },
-        "una" => Look { face: Face { wide: -0.17, jaw: -0.75, chin: -0.29, full: 0.36, cheek: 0.22, brow: -0.62, nose: -0.65, nostril: -0.36, hump: -0.72, lips: 0.65, mouth: -0.27, apart: 0.42, big: 0.79, long: -0.44, slant: 0.38, ears: 0.4, ..f(v3(1.0, 0.95, 0.92), v3(0.076, 0.158, 0.116), 0.04) }, hair: Hair { lift: 0.36, curl: 0.57, mess: 0.49, ..h(v3(0.255, 0.082, 0.026), Style::Parted(-0.019), 0.157) } },
-        "stella" => Look { face: Face { jaw: 0.42, chin: 0.58, cheek: 0.8, brow: 0.22, nose: 0.46, long: 0.48, full: -0.52, mouth: 0.71, lips: -0.39, big: -0.48, slant: -0.39, hump: 0.18, ..f(v3(0.95, 0.84, 0.81), v3(0.11, 0.16, 0.19), 0.7) }, hair: Hair { hat: Some(0.066), curl: 0.22, mess: 0.31, ..h(v3(0.25, 0.202, 0.135), Style::Parted(0.0), 0.167) } },
+        "sigrun" => Look { face: Face { wide: -0.35, jaw: -0.54, chin: 0.04, cheek: 0.72, full: -0.55, long: 0.32, nose: 0.36, hump: 0.54, lips: -0.48, mouth: 0.18, apart: 0.22, slant: -0.22, big: -0.12, ..f(v3(0.99, 0.94, 0.92), blue, 0.88) }, hair: Hair { thin: 0.25, mess: 0.23, ..h(v3(0.32, 0.305, 0.28), Style::Braid, 0.32) } },
+        "bjarki" => Look { face: Face { jaw: 0.67, wide: 0.63, long: -0.13, chin: 0.36, brow: 0.67, nose: 0.63, hump: 0.75, nostril: 0.32, full: 0.19, apart: 0.34, big: -0.38, lips: -0.26, stubble: 0.53, ..f(v3(0.95, 0.9, 0.88), brown, 0.53) }, hair: Hair { thin: 0.65, beard: 0.031, lip: 0.012, mess: 0.12, ..h(v3(0.076, 0.048, 0.028), Style::Parted(0.02), 0.082) } },
+        "una" => Look { face: Face { wide: -0.18, jaw: -0.58, chin: -0.35, full: 0.52, cheek: 0.22, brow: -0.62, nose: -0.65, nostril: -0.36, hump: -0.72, lips: 0.54, mouth: -0.5, apart: 0.49, big: 0.56, long: -0.45, slant: 0.38, ears: 0.4, ..f(v3(1.0, 0.95, 0.92), v3(0.076, 0.158, 0.116), 0.04) }, hair: Hair { lift: 0.36, curl: 0.57, mess: 0.49, ..h(v3(0.255, 0.082, 0.026), Style::Parted(-0.019), 0.157) } },
+        "stella" => Look { face: Face { jaw: 0.64, chin: 0.43, cheek: 0.8, brow: 0.22, nose: 0.46, long: 0.24, full: -0.63, mouth: 0.71, lips: -0.39, big: -0.48, slant: -0.39, hump: 0.18, ..f(v3(0.95, 0.84, 0.81), v3(0.11, 0.16, 0.19), 0.7) }, hair: Hair { hat: Some(0.066), curl: 0.22, mess: 0.31, ..h(v3(0.25, 0.202, 0.135), Style::Parted(0.0), 0.167) } },
         "gunnar" => Look { face: Face { jaw: 0.83, wide: 0.82, full: 0.96, nose: 0.82, nostril: 1.0, ears: 0.8, brow: 0.5, long: -0.54, slant: -0.62, big: -0.45, mouth: 0.5, ..f(v3(0.98, 0.85, 0.8), blue, 1.0) }, hair: Hair { beard: 0.08, lip: 0.022, curl: 0.4, hat: Some(0.066), ..h(v3(0.42, 0.4, 0.36), Style::Short, 0.05) } },
-        "ragna" => Look { face: Face { jaw: 0.28, chin: 0.42, cheek: 0.89, full: -0.21, lips: 0.84, nostril: 0.72, nose: -0.25, hump: -0.48, mouth: 0.6, slant: 0.53, wide: 0.45, long: -0.18, apart: 0.24, brow: -0.19, ..f(v3(0.4, 0.34, 0.3), v3(0.09, 0.05, 0.025), 0.5) }, hair: Hair { curl: 0.8, ..h(v3(0.02, 0.018, 0.018), Style::Bun, 0.1) } },
-        "otto" => Look { face: Face { long: 0.67, wide: -0.28, jaw: 0.43, full: -0.87, nose: 0.94, hump: 0.95, nostril: -0.21, ears: 1.0, chin: 0.64, brow: 0.46, slant: -0.53, big: -0.26, stubble: 0.7, ..f(v3(0.98, 0.9, 0.88), v3(0.12, 0.2, 0.26), 1.0) }, hair: Hair { beard: 0.02, lip: 0.02, mess: 0.6, ..h(v3(0.32, 0.31, 0.29), Style::Ring, 0.05) } },
-        "disa" => Look { face: Face { jaw: -0.19, chin: -0.45, wide: 0.55, long: -0.73, full: 0.8, cheek: 0.2, nose: -0.63, nostril: -0.19, hump: -0.48, lips: 0.38, mouth: 0.37, big: 0.42, apart: 0.64, brow: -0.46, ..f(v3(1.0, 0.9, 0.86), v3(0.09, 0.16, 0.24), 0.2) }, hair: Hair { mess: 0.4, ..h(v3(0.4, 0.29, 0.13), Style::Plaits, 0.28) } },
+        "ragna" => Look { face: Face { jaw: -0.16, chin: 0.27, cheek: 0.91, full: -0.21, lips: 0.84, nostril: 0.72, nose: -0.25, hump: -0.48, mouth: 0.6, slant: 0.53, wide: 0.45, long: -0.18, apart: 0.24, brow: -0.19, ..f(v3(0.4, 0.34, 0.3), v3(0.09, 0.05, 0.025), 0.5) }, hair: Hair { curl: 0.8, ..h(v3(0.02, 0.018, 0.018), Style::Bun, 0.1) } },
+        "otto" => Look { face: Face { long: 0.54, wide: -0.28, jaw: 0.43, full: -0.87, nose: 0.94, hump: 0.95, nostril: -0.21, ears: 1.0, chin: 0.64, brow: 0.46, slant: -0.53, big: -0.26, stubble: 0.7, ..f(v3(0.98, 0.9, 0.88), v3(0.12, 0.2, 0.26), 1.0) }, hair: Hair { beard: 0.02, lip: 0.02, mess: 0.6, ..h(v3(0.32, 0.31, 0.29), Style::Ring, 0.05) } },
+        "disa" => Look { face: Face { jaw: -0.19, chin: -0.45, wide: 0.43, long: -0.63, full: 0.8, cheek: 0.2, nose: -0.63, nostril: -0.19, hump: -0.48, lips: 0.38, mouth: 0.37, big: 0.42, apart: 0.64, brow: -0.46, ..f(v3(1.0, 0.9, 0.86), v3(0.09, 0.16, 0.24), 0.2) }, hair: Hair { mess: 0.4, ..h(v3(0.4, 0.29, 0.13), Style::Plaits, 0.28) } },
         "isleifur" => Look { face: Face { long: 1.0, wide: -0.6, jaw: -0.4, chin: -0.4, full: -0.8, nose: 0.8, brow: 0.3, apart: -0.5, big: 0.6, stubble: 0.4, ..f(v3(1.0, 0.9, 0.85), blue, 0.85) }, hair: Hair { mess: 0.9, curl: 0.5, thin: 0.7, ..h(v3(0.5, 0.49, 0.45), Style::Wild, 0.12) } },
-        "hekla" => Look { face: Face { wide: -0.17, jaw: 0.23, cheek: 0.78, brow: 0.22, full: -0.32, slant: 0.76, big: -0.14, apart: -0.32, nose: 0.09, hump: -0.18, nostril: 0.23, lips: 0.28, mouth: 0.38, chin: 0.25, ..f(v3(0.91, 0.82, 0.76), v3(0.092, 0.142, 0.151), 0.27) }, hair: Hair { mess: 0.29, lift: 0.45, ..h(v3(0.039, 0.025, 0.016), Style::Mohawk, 0.075) } },
+        "hekla" => Look { face: Face { wide: -0.22, long: -0.31, jaw: 0.06, cheek: 0.78, brow: 0.22, full: -0.32, slant: 0.76, big: -0.14, apart: -0.32, nose: 0.09, hump: -0.18, nostril: 0.23, lips: 0.28, mouth: 0.57, chin: -0.06, ..f(v3(0.91, 0.82, 0.76), v3(0.092, 0.142, 0.151), 0.27) }, hair: Hair { mess: 0.29, lift: 0.45, ..h(v3(0.039, 0.025, 0.016), Style::Mohawk, 0.075) } },
         "marteinn" => Look { face: Face { wide: 0.69, long: -0.43, full: 0.9, jaw: 0.24, nose: 0.42, nostril: 0.8, hump: -0.43, ears: 0.7, chin: -0.68, slant: -0.4, apart: -0.38, big: -0.39, stubble: 0.5, ..f(v3(1.0, 0.84, 0.78), v3(0.12, 0.16, 0.2), 0.9) }, hair: Hair { thin: 0.9, lip: 0.024, ..h(v3(0.42, 0.41, 0.39), Style::Back, 0.1) } },
-        "thordis" => Look { face: Face { jaw: 0.72, wide: 0.26, long: 0.12, cheek: 0.38, full: 0.25, nose: 0.16, nostril: -0.29, lips: -0.27, mouth: 0.47, chin: 0.48, brow: 0.1, big: -0.25, apart: -0.28, ..f(v3(0.98, 0.88, 0.84), blue, 0.6) }, hair: h(v3(0.2, 0.15, 0.09), Style::Bun, 0.1) },
+        "thordis" => Look { face: Face { jaw: 0.79, wide: 0.33, long: -0.39, cheek: 0.38, full: 0.25, nose: 0.16, nostril: -0.29, lips: -0.11, mouth: -0.34, chin: 0.48, brow: 0.1, big: -0.25, apart: -0.28, ..f(v3(0.98, 0.88, 0.84), blue, 0.6) }, hair: h(v3(0.2, 0.15, 0.09), Style::Bun, 0.1) },
         "lulli" => Look { face: Face { wide: 0.39, long: -0.27, full: 0.58, jaw: -0.39, chin: -0.3, nose: 0.27, lips: 0.3, mouth: 0.6, ears: 0.5, big: -0.22, slant: 0.24, brow: 0.18, ..f(v3(1.0, 0.88, 0.83), brown, 0.45) }, hair: Hair { lip: 0.014, ..h(v3(0.08, 0.06, 0.045), Style::Parted(0.02), 0.07) } },
         // The dead do not comb their hair.
         "halldor" => Look { face: Face { long: 0.5, full: -1.2, cheek: 0.6, jaw: 0.1, nose: 0.4, brow: 0.7, stubble: 0.8, ..f(v3(0.72, 0.8, 0.8), v3(0.3, 0.32, 0.32), 0.9) }, hair: Hair { mess: 0.6, ..h(v3(0.2, 0.19, 0.18), Style::Parted(0.015), 0.19) } },
@@ -2134,3 +2149,25 @@ fn beast(name: &str, detail: f32) -> Option<[Rigged; 2]> {
     })
 }
 pub const ALL: [&str; 66] = ["raven", "lulli", "thordis", "marteinn", "halldor", "sigrun", "bjarki", "una", "stella", "gunnar", "ragna", "otto", "disa", "kari", "hekla", "isleifur", "settler_0", "settler_1", "settler_2", "settler_3", "settler_4", "settler_5", "settler_6", "settler_7", "settler_8", "settler_9", "settler_10", "settler_11", "settler_12", "settler_13", "settler_14", "settler_15", "settler_16", "settler_17", "settler_18", "settler_19", "wear_0", "wear_1", "wear_2", "wear_3", "wear_4", "wear_5", "wear_6", "wear_7", "raider", "raider_b", "raider_c", "draugur", "ember", "haugbui", "bot_feet", "bot_tracks", "bot_hover", "bot_light", "bot_body", "bot_heavy", "bot_dome", "bot_lens", "bot_lamp", "bot_laser", "bot_nails", "bot_saws", "fox", "knight", "spider", "beetle"];
+
+#[cfg(test)]
+mod portrait_tests {
+    use super::*;
+
+    #[test]
+    fn expressions_use_only_palette_padding() {
+        let mut bones = [Mat4::IDENTITY; 2];
+        animate_face(&mut bones, Act::Idle, 0.0, 0, false);
+        assert_eq!((bones[0].w_axis.w, bones[1].w_axis.w), (0.0, 0.0));
+        animate_face(&mut bones, Act::Idle, 1.26, 0, false);
+        assert_eq!(bones[0].w_axis.w, 1.0);
+        animate_face(&mut bones, Act::Idle, 0.06, 0, true);
+        assert!(bones[1].w_axis.w > 0.8);
+        animate_face(&mut bones, Act::Sleep, 0.06, 0, true);
+        assert_eq!((bones[0].w_axis.w, bones[1].w_axis.w), (1.0, 0.0));
+        for mut bone in bones {
+            bone.w_axis.w = 1.0;
+            assert_eq!(bone, Mat4::IDENTITY);
+        }
+    }
+}

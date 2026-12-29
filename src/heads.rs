@@ -65,6 +65,9 @@ pub struct Face {
     /// Resting attitude of the corners of the mouth, and their asymmetry.
     pub set: f32,
     pub quirk: f32,
+    /// Extra distance under the nose in mm, and separation of relaxed lips.
+    pub philtrum: f32,
+    pub parted: f32,
     /// Shape of the brow, independently of the weight of the brow bone.
     pub arch: f32,
     /// Tendency to freckle.
@@ -77,43 +80,44 @@ impl Face {
             cheek: 0.0, full: 0.0, brow: 0.0, nose: 0.0, nostril: 0.0,
             hump: 0.0, lips: 0.0, mouth: 0.0, apart: 0.0, big: 0.0,
             slant: 0.0, ears: 0.0, old: 0.0, stubble: 0.0, set: 0.0,
-            quirk: 0.0, arch: 0.0, freckles: 0.2,
+            quirk: 0.0, philtrum: 0.0, parted: 0.0, arch: 0.0, freckles: 0.2,
         }
     }
     fn ex(&self) -> f32 {
-        31.4 + 2.35 * self.apart
+        31.1 + 1.65 * self.apart + 0.85 * self.jaw
     }
     fn ew(&self) -> f32 {
-        14.4 + self.big * 1.05 - self.old * 0.45
+        14.05 + self.big * 0.73 - self.old
     }
     fn mw(&self) -> f32 {
-        26.6 + self.mouth * 4.8 + self.wide * 1.15
+        26.2 + self.mouth * 6.2 + self.wide * 1.15
     }
     fn depth(&self, d: f32) -> f32 {
         // Most of the difference in length is below the cheekbones.
         // Leave the eye line and the equipment reference untouched.
-        d + (self.long * 0.105 - 0.026) * (d - 5.0).max(0.0)
+        d + (self.long * 0.102 - 0.046) * (d - 6.0).max(0.0)
+            + self.philtrum * sm(36.0, 59.0, d) * (1.0 - sm(68.0, 109.0, d))
             + (self.chin * 1.9 - 0.8 * self.full) * sm(68.0, 108.0, d)
     }
     fn mouth_line(&self, x: f32) -> f32 {
         let f = self;
         let a = (x.abs() / f.mw()).min(1.35);
         let side = (x / f.mw()).clamp(-1.0, 1.0);
-        let end = sm(0.17, 1.0, a);
-        let cupid = (0.69 + 0.28 * f.lips - 0.24 * f.old)
+        let end = sm(0.16 - 0.2 * f.set, 1.1, a);
+        let cupid = (0.45 + 0.24 * f.lips - 0.24 * f.old)
             * (bell(x, 4.7) - 0.68 * bell(x.abs() - 8.0, 5.6));
-        let attitude = (0.12 - 4.75 * f.set + 0.48 * f.old) * end
-            + 2.12 * f.quirk * side * (0.3 + 0.7 * end);
-        let turn = -0.74 * f.set * bell(a - 0.91, 0.15);
-        62.0 + cupid + attitude.clamp(-5.5, 5.5) + turn
+        let attitude = (-4.25 * f.set + 0.31 * f.old) * end
+            + 2.38 * f.quirk * side * (0.72 + 0.28 * end);
+        let turn = -0.86 * f.set * bell(a - 0.97, 0.14);
+        62.0 + cupid + attitude.clamp(-7.5, 7.5) + turn
     }
     fn brow_line(&self, x: f32, s: f32) -> f32 {
         let t = sat((x - self.ex() + 19.0) / 40.0);
-        let arch = (PI * t.powf(1.25)).sin();
-        -13.7 - (4.4 + 3.0 * self.arch) * arch
+        let arch = (PI * t.powf(1.3 + 0.39 * self.arch)).sin();
+        -12.7 - (3.65 + 2.7 * self.arch) * arch
             + self.brow * 2.1 + self.old * 1.3
-            - self.slant * 2.4 * t
-            + 1.2 * self.quirk * s * (1.0 - 0.5 * t)
+            - (self.slant * 3.6 - 2.25 * self.brow) * t
+            + 2.05 * self.quirk * s * (0.68 + 0.32 * arch)
             + 2.5 * sm(0.75, 1.0, t)
     }
     /// The clay version is still needed for Ember's ash and damaged skin.
@@ -196,7 +200,8 @@ impl Hair {
         let mut y = -55.0;
         for w in controls.windows(2) {
             if a <= w[1].0 {
-                y = mix(w[0].1, w[1].1, sm(w[0].0, w[1].0, a));
+                let t = (a - w[0].0) / (w[1].0 - w[0].0);
+                y = mix(w[0].1, w[1].1, mix(t, sm(0.0, 1.0, t), 0.22));
                 break;
             }
         }
@@ -214,12 +219,13 @@ impl Hair {
         line + 1.15 * (angle * 13.0 + 0.7).sin()
             + 0.65 * (angle * 28.0).sin()
     }
-    fn cover(&self, angle: f32, p: Vec3) -> f32 {
+    fn cover(&self, angle: f32, p: Vec3, living: bool) -> f32 {
         if self.style == Style::Bald {
             return 0.0;
         }
         let y = p.y;
-        let mut k = sm(-2.8, 3.5, y - self.hairline(angle));
+        let (low, high) = if living { (-7.0, 6.0) } else { (-5.5, 6.5) };
+        let mut k = sm(low, high, y - self.hairline(angle));
         match self.style {
             Style::Ring => {
                 k *= 1.0 - sm(38.0, 48.0, y + 13.0 * angle.cos());
@@ -320,6 +326,8 @@ pub fn dealt(n: u64, woman: bool) -> Look {
             _ => {}
         }
     }
+    face.philtrum = r.range(-3.8, 4.5);
+    face.parted = r.f().powi(3);
     Look { face, hair }
 }
 
@@ -401,14 +409,14 @@ impl Face {
         // the jaw and the width of the chin vary quite independently.
         // Scaling the last rows rather than adding an offset leaves
         // a rounded end even on a broad, square jaw.
-        let breadth = 1.0 + self.wide * (0.052 + 0.045 * face_width)
-            + jaw * (0.035 + 0.113 * self.jaw)
-            + heel * (0.13 + 0.105 * self.jaw + 0.058 * self.chin);
+        let breadth = 1.0 + self.wide * (0.048 + 0.058 * face_width)
+            + jaw * (0.013 + 0.096 * self.jaw)
+            + heel * (0.094 + 0.077 * self.jaw + 0.076 * self.chin);
         let mut w = width * breadth;
         w += end * ((1.25 + self.cheek * 3.25) * cheek
-            + self.full * 4.4 * flesh
+            + self.full * 3.7 * flesh
             + (0.45 + self.old * 1.65) * bell(d - 72.0, 14.0));
-        let chin = self.chin * 5.1 * bell(d - 95.0, 17.0);
+        let chin = (self.chin * 4.9 - 1.9) * bell(d - 95.0, 17.0);
         front += chin * end + self.full * 1.55 * flesh
             + self.brow * 1.9 * bell(d + 15.0, 14.0);
         let flat = 0.19 + 0.052 * self.wide
@@ -427,7 +435,7 @@ impl Face {
         let mut p = v3(r.w * sn, -self.depth(d), z);
         let low = sm(61.0, 105.0, d);
         p.y -= self.chin * 0.85 * low;
-        p.x += self.quirk * 1.45 * low;
+        p.x += (0.85 + self.quirk * 1.65) * low;
         p
     }
     fn angle(&self, x: f32, d: f32) -> f32 {
@@ -478,7 +486,26 @@ fn sheet(
                 grid[index(i, (j + 1).min(rows - 1))].p,
             );
             let n = unit(v.cross(u), Vec3::Z) * if flip { -1.0 } else { 1.0 };
-            m.geo.vert(EYES + q.p * 0.001, n, unit(u, Vec3::X), q.uv, q.c);
+            // Estimate the blocked sky from the actual displaced surface.
+            // Search along the two grid axes at increasing radii. A high
+            // horizon above a point blocks more light than one below it.
+            let mut blocked = 0.0;
+            if cols > 100 && q.p.z > 32.0 {
+                for (di, dj, weight) in [(1, 0, 0.22), (-1, 0, 0.22), (0, 1, 0.14), (0, -1, 0.42)] {
+                    let mut horizon = 0.0_f32;
+                    for step in [2, 5, 11, 19] {
+                        let x = (i as i32 + di * step).rem_euclid(cols as i32) as usize;
+                        let y = (j as i32 + dj * step).clamp(0, rows as i32 - 1) as usize;
+                        let ray = grid[index(x, y)].p - q.p;
+                        let dist2 = ray.length_squared();
+                        let slope = n.dot(ray) / (dist2 + 1.0).sqrt();
+                        horizon = horizon.max(slope * (1.0 - sat(dist2 / 1600.0)));
+                    }
+                    blocked += weight * horizon;
+                }
+            }
+            let pigment = q.c * (Vec3::ONE - v3(0.78, 0.87, 0.92) * blocked);
+            m.geo.vert(EYES + q.p * 0.001, n, unit(u, Vec3::X), q.uv, pigment);
         }
     }
     for j in 0..rows - 1 {
@@ -525,22 +552,22 @@ impl<'a> Portrait<'a> {
     fn opening(&self, t: f32, s: f32, lower: bool) -> f32 {
         let f = self.f;
         let t = t.clamp(-1.0, 1.0);
-        let arc = (1.0 - t * t).max(0.0).powf(0.69);
-        let corner = 1.55 - (0.93 + 1.8 * f.slant) * t
+        let arc = (1.0 - t * t).max(0.0).powf(0.74 - 0.16 * f.big + 0.13 * f.brow);
+        let corner = 1.25 - (0.81 + 2.6 * f.slant) * t
             + 0.35 * f.quirk * s * (1.0 - t);
         if lower {
-            corner + (4.45 + 0.68 * f.big - 0.4 * f.old)
+            corner + (3.38 + 0.46 * f.big - 0.28 * f.old - 0.79 * f.set.max(0.0))
                 * arc * (1.0 + 0.18 * t)
         } else {
-            corner - (5.12 + 1.05 * f.big - 1.1 * f.old - 0.28 * f.brow)
-                * arc * (1.0 - 0.22 * t)
+            corner - (4.48 + 0.63 * f.big - 0.86 * f.old - 0.35 * f.brow + (0.21 + 0.38 * f.quirk) * s)
+                * arc * (1.0 - (0.21 - 0.2 * f.arch) * t)
         }
     }
     fn cornea(&self, t: f32, d: f32) -> f32 {
         let f = self.f;
         let y = d - 0.55;
-        85.0 + 0.45 * f.big - 0.65 * f.brow
-            - t * t * (8.85 + 3.7 * t)
+        78.1 + 0.45 * f.big - 0.65 * f.brow
+            - t * t * (7.7 + 3.4 * t)
             - 0.032 * y * y
             + 0.52 * oval(t, y, 0.43, 5.6)
     }
@@ -551,14 +578,19 @@ impl<'a> Portrait<'a> {
         let u = x / f.mw();
         let top = 52.0 - 11.0 * sm(0.38, 1.06, a) - 25.0 * sm(1.0, 1.38, a);
         let edge = sm(top - 4.5, top + 5.5, d) * (1.0 - sm(1.29, 1.56, a));
-        let clear = (1.0 - sm(0.84, 1.19, u))
-            * (1.0 - sm(6.5, 13.8, (d - 62.0).abs()));
-        let side = sm(0.74, 1.15, u);
-        let chin = sm(69.0 + 5.8 * bell(x - 12.0, 7.0), 79.5, d);
-        let beard = edge * (1.0 - clear) * side.max(chin);
-        let lip = sm(42.8 + 2.4 * bell(x, 5.0), 49.0, d)
-            * (1.0 - sm(53.0 + 2.7 * u, 57.2 + 2.2 * u, d))
-            * (1.0 - sm(0.82, 1.13, u));
+        // d is measured BEFORE the lip rows are bent around the smile.
+        // Leave an almond-shaped opening, with two lighter hollows either
+        // side of the tuft immediately below the lower lip.
+        let y = d - 62.0;
+        let radius_sq = u * u + (y / 9.2).powi(2);
+        let surround = sm(0.72, 1.38, radius_sq);
+        let hollow = oval(u - 0.52, y - 9.0, 0.28, 4.9);
+        let chin = sm(64.0, 69.5, d);
+        let beard = edge * surround * (1.0 - 0.75 * hollow)
+            * chin.max(sm(0.69, 1.08, u));
+        let lip = sm(42.8 + 2.4 * bell(x, 5.0) + 6.0 * u * u, 50.0 + 6.0 * u * u, d)
+            * (1.0 - sm(54.0 + 5.2 * u * u, 57.8 + 5.2 * u * u, d))
+            * (1.0 - sm(0.86, 1.16, u));
         (beard, lip)
     }
 
@@ -587,8 +619,8 @@ impl<'a> Portrait<'a> {
             let malar = oval(x - 42.0, d - 23.0 - 1.8 * s * f.quirk, 21.0, 14.5);
             let cheek = oval(x - 36.0, d - 39.0, 22.0, 21.0);
             let hollow = oval(x - 50.0, d - 47.0, 14.0, 17.0);
-            z += (3.7 + f.cheek * 3.1) * malar
-                + (1.7 + f.full * 4.0) * cheek
+            z += (2.6 + f.cheek * 2.2) * malar
+                + (0.8 + f.full * 2.65) * cheek
                 - (1.45 - 2.6 * f.full + 1.65 * age) * hollow;
             z += (1.3 + 2.4 * f.jaw) * oval(x - 50.0, d - 66.0, 15.0, 19.0);
             z += 1.5 * age * oval(x - 38.0, d - 73.0, 12.0, 13.0);
@@ -601,22 +633,22 @@ impl<'a> Portrait<'a> {
             let brow_y = f.brow_line(x, s);
             let orbit = oval(dx, d - 0.5, 19.0, 12.5);
             let ridge = oval(x - 29.0, d - brow_y - 1.5, 23.5, 8.0);
-            z -= (3.1 + 1.4 * f.brow + 0.65 * age) * orbit;
+            z -= (4.7 + 1.4 * f.brow + 0.65 * age) * orbit;
             z += (3.6 + 1.85 * f.brow) * ridge;
             z += (1.9 + f.brow) * oval(x, d + 13.0, 11.0, 12.0);
-            shade -= 0.19 * orbit + 0.09 * oval(dx, d + 6.0, 18.0, 7.0);
-            let eye_bag = oval(dx - 0.5, d - 12.0, 15.5, 5.0);
+            shade -= 0.26 * orbit + (0.17 + 0.1 * f.brow) * oval(dx, d + 6.0, 20.0, 8.0);
+            let eye_bag = oval(dx - 0.5, d - 12.0, 15.5, 5.6);
             let trough_y = 12.2 + 3.1 * bell(dx - 2.0, 10.0) - 0.17 * dx;
             let trough = oval(dx, d - trough_y, 16.5, 1.6 + age * 0.65);
             z += (0.65 + 1.65 * age) * eye_bag;
             z -= (0.3 + 0.95 * age) * trough;
             shade -= (0.08 + 0.12 * age) * eye_bag + (0.065 + 0.13 * age) * trough;
-            c *= Vec3::ONE - v3(0.04, 0.105, 0.075) * eye_bag;
+            c *= Vec3::ONE - v3(0.07, 0.17, 0.11) * eye_bag;
 
             // Bridge, tip and wings. The tip has a distinct lower return,
             // and the nostrils are dents on that returning surface.
             let nose_d = d - (2.7 * f.nose + 0.65 * age) * bell(d - 34.0, 20.0);
-            let drift = 1.35 * f.quirk * bell(nose_d - 25.0, 19.0);
+            let drift = (0.51 + 1.35 * f.quirk) * bell(nose_d - 25.0, 19.0);
             let nx = (p.x - drift).abs();
             let width = 1.0 + 0.14 * f.nostril;
             // One continuous dorsal profile, not a second nose stacked
@@ -626,15 +658,15 @@ impl<'a> Portrait<'a> {
             let rise = sm(-20.0, tip_level + 2.5, nose_d);
             let turn = sat((nose_d - tip_level - 0.5) / 9.4);
             let underside = 1.0 - sm(0.0, 1.0, 0.56 * turn + 0.44 * turn * turn);
-            let projection = 18.5 + 3.75 * f.nose + 0.5 * f.hump;
+            let projection = 20.1 + 4.2 * f.nose + 0.5 * f.hump;
             let dorsal = projection * rise
                 + 1.35 * bell(nose_d + 3.0, 9.0)
                 + 2.65 * f.hump * bell(nose_d - 12.0, 10.2)
                 + (1.55 + 0.65 * f.nostril) * bell(nose_d - tip_level, 6.8);
             let cartilage = sm(12.0, 31.5, nose_d) * (1.0 - sm(35.8, 42.0, nose_d));
-            let ridge_w = 7.25 + 3.45 * cartilage + 0.84 * f.nostril;
-            let section = 0.63 * bell(nx, ridge_w)
-                + 0.37 * bell(nx, ridge_w * 1.72);
+            let ridge_w = 7.95 + 3.9 * cartilage + 1.53 * f.nostril;
+            let section = 0.75 * bell(nx, ridge_w)
+                + 0.25 * bell(nx, ridge_w * 1.72);
             let nose_z = dorsal * underside * section;
             z += nose_z;
             // Fleshy wings share some of the bridge volume. Only their
@@ -648,13 +680,15 @@ impl<'a> Portrait<'a> {
             // widest section, with a warm rim and an occluded interior.
             z += 1.65 * oval(nx, nose_d - 40.3, 3.65, 3.6);
             let hole_y = 39.0 + 0.32 * f.hump - 0.21 * (nx - 7.6 * width);
-            let hole = oval(nx - 7.6 * width, nose_d - hole_y, 3.04 * width, 1.52);
+            let hole = oval(nx - 7.6 * width, nose_d - hole_y, 3.54 * width, 1.84);
             let under = oval(nx, nose_d - 40.9, 14.0, 3.6);
             z -= 2.25 * hole;
             p.y -= face * (1.05 * bell(nx, 4.1) - 1.05 * wing)
                 * bell(nose_d - 39.0, 6.0);
-            shade *= 1.0 - 0.24 * alar;
-            shade *= 1.0 - 0.24 * under;
+            shade *= 1.0 - 0.28 * alar;
+            shade *= 1.0 - 0.28 * under;
+            shade *= 1.0 - 0.16 * oval(nx - 10.0, nose_d - 17.0, 5.4, 16.0);
+            shade *= 1.0 - 0.13 * oval(nx, nose_d - 44.0, 16.0, 6.5);
             shade *= 1.0 - 0.94 * sm(0.075, 0.72, hole);
             c *= Vec3::ONE - v3(0.06, 0.21, 0.19) * hole;
 
@@ -678,30 +712,33 @@ impl<'a> Portrait<'a> {
             // peaks, wet line, and sulcus. Compress those rows as the lips
             // run out at the corners, rather than drawing a straight slit.
             let u = x / f.mw();
-            let centre = 1.0 - sm(0.55, 1.06, u);
+            let centre = 1.0 - sm(0.23, 1.06, u);
             let lip_area = 1.0 - sm(0.78, 1.055, u);
             let lip_d = d - 62.0;
-            let fullness = (1.0 + 0.34 * f.lips - 0.24 * age).clamp(0.52, 1.45);
-            let cupid = 1.0 + 0.22 * bell(x - 5.9, 3.5) - 0.14 * bell(x, 2.7);
-            let yscale = mix(1.0, fullness * (0.45 + 0.55 * centre)
+            let fullness = (1.0 + 0.42 * f.lips - 0.18 * age).clamp(0.52, 1.45);
+            let cupid = 1.0 + 0.14 * bell(x - 5.9, 3.5) - 0.14 * bell(x, 2.7);
+            let yscale = mix(1.0, fullness * (0.39 + 0.61 * centre)
                 * if lip_d < 0.0 { cupid } else { 1.0 }, lip_area);
             // Spread large corner movements over enough rows to avoid
             // folding the surrounding skin back over the lip.
-            let follow = (1.0 - sm(6.25, 21.25, lip_d.abs()))
+            let follow = (1.0 - sm(6.25, 24.5, lip_d.abs()))
                 * (1.0 - sm(1.01, 1.53, u));
-            let lip_shift = lip_d.clamp(-6.25, 6.25) * (yscale - 1.0);
+            // Let the centre part while the commissures stay closed.
+            let gap = 0.08 * f.parted * (1.0 - sm(0.08, 0.85, u));
+            let lip_shift = lip_d.clamp(-6.25, 6.25) * (yscale - 1.0)
+                + 1.08 * gap * (lip_d / 0.72).clamp(-1.0, 1.0);
             p.y -= face * follow * (f.mouth_line(p.x) - 62.0 + lip_shift);
             let top = bell(lip_d + 2.8, 2.55);
             let bottom = bell(lip_d - 3.7, 3.42);
-            let slit = bell(lip_d, 0.87);
+            let slit = bell(lip_d, 1.07);
             let rim = bell(lip_d + 5.8, 1.05);
             let vermilion = (sm(-6.1, -4.75, lip_d) * (1.0 - sm(5.2, 7.4, lip_d)))
                 * lip_area;
             let upper = 1.0 - sm(-0.7, 0.8, lip_d);
-            let lip_z = (2.85 * top + 3.45 * bottom + 0.46 * rim) * fullness;
+            let lip_z = (3.55 * top + 3.85 * bottom + 0.46 * rim) * fullness;
             z += lip_z * lip_area * (0.57 + 0.43 * centre);
             z += 0.95 * oval(x, lip_d, 18.0, 8.0);
-            z -= 0.85 * slit * (1.0 - sm(0.9, 1.08, u));
+            z -= (0.12 + gap) * slit * (1.0 - sm(0.9, 1.08, u));
             let corner = oval(x - f.mw(), lip_d + 0.25, 2.8, 2.0);
             z -= 1.42 * corner;
             shade *= 1.0 - 0.5 * corner;
@@ -713,8 +750,8 @@ impl<'a> Portrait<'a> {
             let lip_tint = v3(0.93, 0.53, 0.52).lerp(v3(0.81, 0.43, 0.42), upper);
             c *= Vec3::ONE.lerp(lip_tint, vermilion * (1.0 - 0.19 * age));
             shade *= 1.0 - 0.14 * upper * vermilion;
-            let seam = (1.0 - sm(0.32, 1.2, lip_d.abs())) * (1.0 - sm(0.88, 1.085, u));
-            c = c.lerp(f.skin * v3(0.115, 0.039, 0.035), seam);
+            let seam = (1.0 - sm(0.03, 0.68, lip_d.abs())) * (1.0 - sm(0.88, 1.085, u));
+            c = c.lerp(f.skin * v3(0.26, 0.092, 0.081), seam);
             let sulcus = oval(x, d - 72.8, 18.0, 3.6);
             z -= (1.3 + 0.75 * f.chin) * sulcus;
             z += (1.3 + 0.85 * f.chin) * oval(x - 7.0, d - 92.0, 14.0, 11.0);
@@ -741,15 +778,15 @@ impl<'a> Portrait<'a> {
                 let pull = (1.0 - sm(0.0, reach, q)) * eye_band;
                 p.y -= (eyelid - 1.0) * pull;
                 let roll = if lower {
-                    1.25 * bell(q - 1.6, 1.7) - 0.45 * bell(q - 4.7, 1.25)
+                    0.75 * bell(q - 1.6, 2.4) - 0.13 * bell(q - 4.7, 1.25)
                 } else {
-                    1.85 * bell(q - 2.25, 2.35) - 1.35 * bell(q - 6.1, 1.35)
+                    1.44 * bell(q - 2.25, 3.25) - 0.53 * bell(q - 6.1, 1.35)
                 };
                 let zd = self.cornea(t1, eyelid);
                 // Both lid edges and the lens share their end position.
                 // The thickness rolls forward only outside the aperture.
                 let target = zd + roll * sm(0.0, 1.2, q)
-                    - if lower { 0.24 * q } else { 0.14 * q };
+                    - if lower { 0.115 * q } else { 0.14 * q };
                 let fit = (1.0 - sm(1.7, if lower { 12.5 } else { 13.5 }, q)) * eye_band;
                 p.z = mix(p.z, target, fit);
                 let taper = 1.0 - sm(0.77, 1.1, at);
@@ -760,11 +797,11 @@ impl<'a> Portrait<'a> {
                 };
                 shade *= 1.0 - crease * taper;
                 let edge_color = if lower {
-                    f.skin * v3(0.71, 0.39, 0.35)
+                    f.skin * v3(0.67, 0.34, 0.29)
                 } else {
                     v3(0.023, 0.013, 0.01).lerp(h.col * 0.2, 0.28)
                 };
-                let edge_width = if lower { 0.78 } else { 1.26 + 0.24 * f.big };
+                let edge_width = if lower { 1.28 } else { 1.85 + 0.31 * f.big };
                 let lining = (1.0 - sm(0.13, edge_width, q)) * (1.0 - sm(0.9, 1.04, at));
                 c = c.lerp(edge_color, lining * if lower { 0.84 } else { 0.98 });
                 let duct = oval(t + 0.92, q, 0.145, 2.25);
@@ -776,13 +813,13 @@ impl<'a> Portrait<'a> {
             let brow_shape = sm(-0.04, 0.12, bt) * (1.0 - sm(0.72, 1.05, bt));
             let thickness = (2.65 + 0.65 * f.brow - 0.5 * age) * (1.12 - 0.5 * sat(bt));
             let brow_mask = bell(d - brow_y, thickness.max(1.0)) * brow_shape;
-            c = c.lerp(self.brow_color() * 0.84, 0.78 * brow_mask);
+            c = c.lerp(self.brow_color() * 0.84, 0.68 * brow_mask);
 
             // Colour zones, not just a uniform noise over pale clay.
-            let red = 0.8 * malar + 0.46 * cheek
+            let red = 0.35 * malar + 0.24 * cheek
                 + 0.87 * oval(nx, nose_d - 32.0, 16.0, 14.0)
                 + 0.24 * oval(x, d - 90.0, 23.0, 12.0);
-            c *= Vec3::ONE + v3(0.075, -0.14, -0.155) * red * face;
+            c *= Vec3::ONE + v3(0.085, -0.175, -0.194) * red * face;
             c *= Vec3::ONE + v3(-0.04, -0.025, 0.025)
                 * oval(dx, d - 4.0, 20.0, 12.0);
             shade -= 0.07 * sm(48.0, 69.0, x) * sm(-25.0, 25.0, d);
@@ -802,7 +839,10 @@ impl<'a> Portrait<'a> {
                 c *= 1.0 - 0.15 * cast;
             }
         }
-        let hair = h.cover(a, p);
+        // Feather the pigment slightly below the swept roots. Keep the
+        // long locks anchored above that transition.
+        let swept = matches!(h.style, Style::Parted(_)) || h.tied() || h.style == Style::Back;
+        let hair = h.cover(a, p + Vec3::Y * if swept { 6.0 } else { 0.0 }, true);
         let shaved = if h.style == Style::Mohawk {
             sm(-4.0, 4.0, p.y - h.hairline(a)) * 0.31
         } else {
@@ -810,7 +850,7 @@ impl<'a> Portrait<'a> {
         };
         let variation = noise3(p * 0.036 + v3(self.seed, 0.0, 3.0));
         c *= 0.94 + 0.12 * variation;
-        c = c.lerp(h.col * (0.48 + 0.23 * variation), (hair * 0.97).max(shaved));
+        c = c.lerp(h.col * (0.52 + 0.24 * variation), (hair * 0.99).max(shaved));
         let uv = self.skin_uv(whiskers);
         skin_point(p, c, uv)
     }
@@ -838,8 +878,8 @@ impl<'a> Portrait<'a> {
             let t = i as f32 / n as f32;
             add(a(f.ex() - f.ew() + 2.0 * f.ew() * t), 1);
         }
-        add(PI * 0.5, if far { 7 } else { 17 });
-        add(PI, if far { 10 } else { 23 });
+        add(PI * 0.5, if far { 7 } else { 15 });
+        add(PI, if far { 10 } else { 11 });
         let mut full: Vec<f32> = half[1..].iter().rev().map(|a| -*a).collect();
         full.extend_from_slice(&half[..half.len() - 1]);
         full
@@ -867,7 +907,7 @@ impl<'a> Portrait<'a> {
                 28.5, 30.0, 31.5, 33.0, 34.3, 35.5, 36.5, 37.3, 38.0,
                 38.7, 39.4, 40.2, 41.1, 42.2, 43.5, 45.0, 46.5, 48.0,
                 49.5, 51.0, 52.5, 54.0, 55.0, 55.8, 56.6, 57.4, 58.3,
-                59.2, 60.0, 60.8, 61.3, 61.72, 62.0, 62.3, 62.75, 63.3,
+                59.2, 60.0, 60.8, 61.3, 61.72, 61.81, 61.89, 61.92, 62.0, 62.3, 62.75, 63.3,
                 64.1, 65.0, 66.0, 67.0, 68.0, 69.0, 70.3, 71.8, 73.5,
                 75.5, 78.0, 81.0, 84.0, 87.0, 90.0, 93.0, 96.0, 99.0,
                 101.5, 104.0, 106.0, 107.8, 109.3, 110.3, 111.0]
@@ -892,6 +932,34 @@ impl<'a> Portrait<'a> {
             m.geo.v[last_top + i].nor = snorm(n);
             m.geo.v[first_bottom + i].nor = snorm(n);
         }
+        // The spare signed bytes in the normal and tangent carry the lid
+        // travel and jaw weight. Both skins meet at the same point on the
+        // cornea, even when the two eyes have different apertures.
+        for (j, &d) in top.iter().chain(bottom).enumerate() {
+            for (i, &a) in angles.iter().enumerate() {
+                if a.abs() > 1.55 { continue; }
+                let v = &mut m.geo.v[start + j * angles.len() + i];
+                let x = v.pos[0].abs() * 1000.0;
+                if (d - 1.0).abs() < 16.0 {
+                    let t = (self.eye_width * a.sin().abs() - self.f.ex()) / self.f.ew();
+                    if t.abs() < 1.0 {
+                        let s = a.signum();
+                        let height = self.opening(t, s, true) - self.opening(t, s, false);
+                        let travel = if j < top.len() { -0.76 } else { 0.24 };
+                        let falloff = 1.0 - sm(0.0, 15.0, (d - 1.0).abs());
+                        v.nor[3] = (height * travel * falloff * 10.0).round() as i8;
+                    }
+                } else if d > 57.0 {
+                    let lip = sm(61.72, 62.3, d) * (1.0 - sm(0.36, 1.03, x / self.f.mw()));
+                    v.tan[1] = (127.0 * bell(d - 62.0, 0.36) * (1.0 - sm(0.7, 1.0, x / self.f.mw()))) as i8;
+                    // A short strip just below the upper lip catches light on the incisors.
+                    let tooth = bell(d - 61.85, 0.058) * (1.0 - sm(10.0, 19.0, x));
+                    v.tan[2] = (127.0 * tooth) as i8;
+                    let jaw = mix(lip, 0.76 - 0.28 * a.abs(), sm(65.0, 90.0, d));
+                    v.tan[3] = (127.0 * jaw) as i8;
+                }
+            }
+        }
         for s in [-1.0, 1.0] {
             self.lens(m, s, far);
         }
@@ -914,11 +982,13 @@ impl<'a> Portrait<'a> {
                 // A spherical lighting normal, independent of the topology
                 // of the aperture. UV is the iris plane in eye radii.
                 let u = s * (t * f.ew() / 12.65 + 0.027);
-                let w = (0.55 - d) / 12.65;
+                let w = (0.03 - d) / 12.65;
                 let n = unit(v3(u, w, (1.0 - (u * u + w * w) * 0.7).max(0.12).sqrt()), Vec3::Z);
-                let visibility = (0.48 + 0.52 * sm(0.0, 0.44, v))
+                let visibility = (0.19 + 0.81 * sm(0.0, 0.74, v))
                     * (1.0 - 0.18 * sm(0.83, 1.0, v));
                 m.geo.vert(EYES + p * 0.001, n, Vec3::X * visibility, Vec2::new(u, w), f.eye);
+                let shut = mix(self.opening(t, s, false), self.opening(t, s, true), 0.76);
+                m.geo.v.last_mut().unwrap().nor[3] = ((d - shut) * 10.0).round() as i8;
             }
         }
         let w = across as u32 + 1;
@@ -956,10 +1026,10 @@ impl<'a> Portrait<'a> {
             let a = TAU * i as f32 / n as f32;
             let strength = 1.0 + f.jaw * 0.065 + f.full * 0.035;
             let (sn, cs) = a.sin_cos();
-            let tendon = 1.9 * bell(sn.abs() - (0.9 - (d - 65.0) * 0.005), 0.14)
+            let tendon = 4.7 * bell(sn.abs() - (0.9 - (d - 65.0) * 0.005), 0.14)
                 * cs.max(0.0) * bell(d - 115.0, 55.0);
             let p = v3(sn * width * strength, -d, z + cs * radius * strength + tendon);
-            let shadow = 0.71 + 0.24 * sm(76.0, 153.0, d);
+            let shadow = 0.36 + 0.54 * sm(76.0, 153.0, d);
             skin_point(p, f.skin * shadow, self.skin_uv(0.0))
         });
     }
@@ -968,10 +1038,10 @@ impl<'a> Portrait<'a> {
         let f = self.f;
         let n = if far { 14 } else { 34 };
         let e = 1.0 + 0.14 * f.ears;
-        // Plaits are drawn over the ears. Their weight presses the pinna
+        // Hair drawn over the ears presses the pinna
         // against the head, especially the soft lower part.
-        let tucked = self.h.style == Style::Plaits;
-        let base_x = f.section(5.0).w - if tucked { 4.7 } else { 1.3 };
+        let tucked = self.h.style == Style::Plaits || matches!(self.h.style, Style::Parted(_));
+        let base_x = f.section(5.0).w + if tucked { -4.7 } else { 1.9 };
         let origin = v3(s * base_x, -6.0, -7.5);
         let u = unit(v3(s * (0.44 + 0.075 * f.ears), 0.0, -0.91), Vec3::NEG_Z);
         let normal = unit(v3(s * 0.91, 0.0, 0.44 + 0.075 * f.ears), Vec3::X);
@@ -998,6 +1068,8 @@ impl<'a> Portrait<'a> {
             let tragus = 4.7 * oval(x * r + 0.55, y * r + 0.12, 0.22, 0.3);
             let fold = 2.1 * oval(x * r - 0.1, y * r - 0.43, 0.16, 0.34);
             let out = mix(out + tragus + fold, 4.8 + 1.4 * r, 0.68 * lobe * sm(0.0, 0.7, r));
+            // Keep the bowl outside the skull, even with a wide cheekbone.
+            let out = out + (1.0 - sm(0.36, 0.8, r)) * (2.2 + 1.8 * f.cheek.max(0.0));
             let mut p = origin + u * xx + Vec3::Y * yy + normal * out;
             if tucked {
                 p.x -= s * (1.4 + 2.9 * lobe);
@@ -1040,11 +1112,13 @@ pub fn head(m: &mut Rigged, open: &mut Rigged, look: &Look) {
     portrait.scalp(open, &mut rng, far);
     portrait.brows(open, &mut rng, far);
     portrait.beard(open, &mut rng, far);
+    if !far { portrait.lashes(open, &mut rng); }
 }
 
 // --------------------------------------------------------------------------- hair
 
-/// A card with a strand count in u. The width is tapered in geometry as
+/// A negative count preserves the old hair material for the dead.
+/// The width is tapered in geometry as
 /// well as at individual strand ends in the shader.
 fn strip(m: &mut Rigged, line: &[(Vec3, Vec3)], wide: f32, count: f32, col: Vec3, r: &mut Rng) {
     ribbon(m, line, wide, count, col, r, true);
@@ -1078,8 +1152,8 @@ fn ribbon(m: &mut Rigged, line: &[(Vec3, Vec3)], wide: f32, count: f32, col: Vec
             let n = unit(up + side * (if portrait { 0.095 } else { 0.22 } * s), up);
             let (uv, lightness) = if portrait {
                 // Keep both coordinates well inside their two-unit band.
-                (Vec2::new(-(2.0 * id + 1.5 + u), count.round() * 2.0 + 0.5 + t),
-                    0.91 + 0.11 * sm(0.0, 0.55, t))
+                (Vec2::new(-(2.0 * id + 1.5 + u), (count.abs().round() * 2.0 + 0.5 + t) * count.signum()),
+                    if count < 0.0 { 0.91 + 0.11 * sm(0.0, 0.55, t) } else { 0.975 + 0.035 * sm(0.0, 0.55, t) })
             } else {
                 (Vec2::new(id * 32.0 + count * u, t), 0.75 + 0.3 * sm(0.0, 0.7, t))
             };
@@ -1094,6 +1168,30 @@ fn ribbon(m: &mut Rigged, line: &[(Vec3, Vec3)], wide: f32, count: f32, col: Vec
 }
 
 impl Portrait<'_> {
+    // Small fans rooted on the mobile upper rim. Use the same displacement
+    // as the lid, so the fringe follows a blink without another bone.
+    fn lashes(&self, m: &mut Rigged, rng: &mut Rng) {
+        let f = self.f;
+        for side in [-1.0, 1.0] {
+            for j in 0..24 {
+                let t = -0.79 + (j as f32 + rng.f()) * 0.073;
+                let d = self.opening(t, side, false);
+                let height = self.opening(t, side, true) - d;
+                let p = v3(side * (f.ex() + f.ew() * t), -d + 0.45, self.cornea(t, d) + 0.13);
+                let len = rng.range(3.1, 6.7) * (0.86 + 0.27 * t);
+                let line = [0.0, 0.45, 1.0].map(|u| {
+                    let offset = v3(side * (0.28 + t * 0.43), 0.58 * u - 0.12, 0.91);
+                    ((p + offset * (len * u)) * 0.001, Vec3::Y)
+                });
+                let start = m.geo.v.len();
+                strip(m, &line, 0.00092, 2.0, self.brow_color() * 0.45, rng);
+                for v in &mut m.geo.v[start..] {
+                    v.nor[3] = (-7.6 * height).round() as i8;
+                }
+            }
+        }
+    }
+
     fn brows(&self, m: &mut Rigged, r: &mut Rng, far: bool) {
         let f = self.f;
         for s in [-1.0, 1.0] {
@@ -1103,10 +1201,11 @@ impl Portrait<'_> {
                 let t = (i as f32 + 0.5) / n as f32;
                 let x = f.ex() - 18.1 + 37.4 * t;
                 let y = f.brow_line(x, s);
-                let spread = (1.0 + 0.21 * f.brow) * (1.0 - 0.48 * t);
-                let jitter = r.range(-1.85, 1.35) * spread;
+                let spread = (1.17 + 0.21 * f.brow) * (1.0 - 0.48 * t)
+                    * (0.68 + 0.32 * sm(0.0, 0.12, t));
+                let jitter = r.range(-1.42, 1.24) * spread;
                 let run = r.range(4.8, 8.1) * (0.65 + 0.55 * t);
-                let rise = r.range(2.0, 4.1) * (1.0 - 1.1 * t);
+                let rise = r.range(1.6, 3.5) * (1.0 - 1.1 * t);
                 let mut line = Vec::with_capacity(4);
                 for j in 0..4 {
                     let k = j as f32 / 3.0;
@@ -1117,8 +1216,8 @@ impl Portrait<'_> {
                     let out = 0.00035 + k * 0.0011 + 0.0006 * (k * PI).sin();
                     line.push((p + up * out, up));
                 }
-                strip(m, &line, (if far { 0.0058 } else { 0.0039 }) * spread,
-                    6.0, color * r.range(0.72, 1.28), r);
+                strip(m, &line, (if far { 0.0052 } else { 0.00245 }) * spread,
+                    3.0, color * r.range(0.72, 1.28), r);
             }
         }
     }
@@ -1138,19 +1237,16 @@ impl Portrait<'_> {
                     if mask < 0.1 || !r.chance(mask) {
                         continue;
                     }
-                    // No beard cards on the vermilion. A whisker starting
-                    // just beside the lips must not inherit the sharply
-                    // changing normal of a lip fold.
-                    if x < f.mw() + 1.2 && d > 50.0 && d < 70.5 {
+                    if d < 69.0 && x < f.mw() * (1.02 - 0.25 * sm(62.0, 69.0, d)) {
                         continue;
                     }
                     let (root, skin_n) = self.root(a, d);
                     let comb_n = unit(v3(a.sin(), -0.38 * sm(86.0, 107.0, d), a.cos()), Vec3::Z);
                     let normal = unit(comb_n.lerp(skin_n, 0.27), comb_n);
                     let chin = sm(40.0, 99.0, d) * (1.0 - 0.36 * sm(0.6, 1.48, a.abs()));
-                    let len = (h.beard * (0.33 + 0.7 * chin) + 0.0035) * r.range(0.77, 1.16);
+                    let len = (h.beard * (0.28 + 0.76 * chin) + 0.0035) * r.range(0.77, 1.16);
                     let n = if far { 3 } else if len < 0.024 { 4 } else { 7 };
-                    let bend = r.range(-0.2, 0.2);
+                    let bend = r.range(-0.34, 0.34);
                     let phase = r.range(0.0, TAU);
                     let mut line = Vec::with_capacity(n + 1);
                     let out = (0.0015 + 0.14 * len) * r.range(0.6, 1.3);
@@ -1170,9 +1266,25 @@ impl Portrait<'_> {
                     }
                     // A lock is not a single grey hair. Keep its average
                     // close to its neighbours; the shader resolves fibres.
-                    let col = h.col * r.range(0.76, 0.93);
-                    strip(m, &line, if far { 0.021 } else { 0.0108 }, 9.0, col, r);
+                    let col = h.col * r.range(0.64, 0.98);
+                    strip(m, &line, if far { 0.021 } else { 0.0103 }, 8.0, col, r);
                 }
+            }
+            // Short, close-growing whiskers bridge the sulcus into the
+            // longer chin hair. Follow the lip surface even on a crooked smile.
+            let tufts = if far { 12 } else { 40 };
+            for i in 0..tufts {
+                let u = 2.0 * ((i as f32 + r.f()) / tufts as f32) - 1.0;
+                let x = f.mw() * u;
+                let d = 69.5 - 6.1 * u.powi(4) + 2.3 * bell(u.abs() - 0.5, 0.23) + r.range(-0.9, 1.0);
+                let start = self.sample(f.angle(x, d), d, true).p;
+                let up = unit(v3(u * 0.48, -0.12, 1.0), Vec3::Z);
+                let run = v3(u * 0.31 + r.range(-0.16, 0.16), -1.0, 0.04)
+                    * r.range(10.0, 17.0);
+                let line = [0.0, 0.3, 0.62, 1.0].map(|q| {
+                    ((start + run * q + up * (0.2 + 4.0 * sm(0.0, 0.7, q))) * 0.001, up)
+                });
+                strip(m, &line, if far { 0.01 } else { 0.0049 }, 5.0, h.col * r.range(0.55, 0.96), r);
             }
         }
 
@@ -1180,7 +1292,7 @@ impl Portrait<'_> {
             // Sweep a moustache over the lip instead of following each
             // fold of skin with the hair. Its centre is trimmed above
             // the mouth; the longer ends can turn past the corners.
-            let rows = if far { 2 } else { 4 };
+            let rows = if far { 2 } else { 3 };
             let n = if far { 8 } else { 20 };
             let length = h.lip * 1000.0;
             for s in [-1.0, 1.0] {
@@ -1191,13 +1303,13 @@ impl Portrait<'_> {
                         let row = (j as f32 + r.range(0.1, 0.85)) / rows as f32;
                         let d = 46.3 + 2.7 * t + 5.1 * row;
                         let len = length * r.range(0.91, 1.06);
-                        let run = len * (0.32 + 0.46 * t);
+                        let run = len * (0.22 + 0.36 * t);
                         let end_x = x + run;
                         let end_u = end_x / f.mw();
-                        let corner = sm(0.72, 1.16, end_u);
-                        let trim = 57.2 + 1.1 * row + 0.6 * t
-                            + corner * (3.8 + 0.28 * len);
-                        let end_d = (d + len * (0.87 - 0.17 * t)).min(trim);
+                        let corner = sm(0.61, 1.09, end_u);
+                        let trim = 59.3 + 1.6 * row + 0.6 * t
+                            + corner * (5.6 + 0.29 * len);
+                        let end_d = (d + len * (1.04 + 0.21 * t)).min(trim);
                         let start = self.sample(f.angle(s * x, d), d, true).p;
                         let end = self.sample(f.angle(s * end_x, end_d), end_d, true).p;
                         let up0 = unit(v3(s * x * 0.017, -0.06, 1.0), Vec3::Z);
@@ -1215,7 +1327,7 @@ impl Portrait<'_> {
                             line.push((p * 0.001, up));
                         }
                         strip(m, &line, if far { 0.0085 } else { 0.0046 }, 7.0,
-                            h.col * r.range(0.74, 0.91), r);
+                            h.col * r.range(0.64, 0.93), r);
                     }
                 }
             }
@@ -1252,15 +1364,20 @@ impl Portrait<'_> {
         if h.style == Style::Bald {
             return;
         }
-        let n = if far { 195 } else { 760 };
-        let wide = if far { 0.025 } else { 0.0132 };
+        // Only a narrow strip of the sphere contributes to the mohawk.
+        let n = match h.style {
+            Style::Mohawk => if far { 490 } else { 1760 },
+            Style::Parted(_) if h.long > 0.21 && !far => 520,
+            _ => if far { 195 } else { 696 },
+        };
+        let wide = if far { 0.025 } else if h.style == Style::Mohawk { 0.009 } else { 0.0119 };
         for i in 0..n {
             let y = 1.0 - 1.82 * (i as f32 + 0.5) / n as f32;
             let a = i as f32 * 2.399963 + self.seed;
             let rad = (1.0 - y * y).sqrt();
             let root_dir = v3(rad * a.sin(), y, rad * a.cos());
             let (root, normal, angle) = self.scalp_position(root_dir);
-            let mask = h.cover(angle, root * 1000.0);
+            let mask = h.cover(angle, root * 1000.0, true);
             if mask < 0.12 || !r.chance(mask)
                 || h.hat.is_some_and(|height| root.y > height - 0.001)
             {
@@ -1270,6 +1387,12 @@ impl Portrait<'_> {
             let phase = r.range(0.0, TAU);
             let jitter = v3(r.range(-1.0, 1.0), r.range(-0.45, 0.45), r.range(-1.0, 1.0));
             let mut line = Vec::with_capacity(17);
+            // Upright locks expose their narrow roots in silhouette.
+            // Start their taper under the skin so they are already full
+            // width where they emerge from the shaved scalp.
+            if h.style == Style::Mohawk {
+                line.push((root - normal * 0.004, normal));
+            }
             line.push((root - normal * 0.0006, normal));
             let depth = r.range(0.0036, 0.0075);
             let curl = h.curl * r.range(0.0015, 0.006);
@@ -1299,16 +1422,10 @@ impl Portrait<'_> {
                         * sm(0.0, 0.2, q);
                     let mut p = p + up * lift + side * (0.002 * h.mess * (phase + q * 7.0).sin());
                     p = p.lerp(tie + offset, sm(0.75, 1.0, q));
-                    if h.style == Style::Plaits {
-                        // A broad envelope over the pinna, rather than
-                        // individual strips intersecting its outer rim.
-                        let ear_y = (p.y + 0.006) / 0.043;
-                        let ear_z = (p.z + 0.008) / 0.035;
-                        let ear = (1.0 - ear_y * ear_y - ear_z * ear_z).max(0.0);
-                        let skull = self.f.section(6.0).w * 0.001;
-                        let outside = skull + 0.005 + 0.009 * ear.sqrt();
-                        let mask = sm(0.0, 0.22, ear) * sm(0.036, 0.063, p.x.abs());
-                        p.x = sign * mix(p.x.abs(), p.x.abs().max(outside), mask);
+                    if h.style != Style::Plaits {
+                        self.over_ear(&mut p);
+                    } else {
+                        self.cover_ear(&mut p);
                     }
                     if let Some(height) = hat {
                         p.y = p.y.min(height - 0.001);
@@ -1411,6 +1528,11 @@ impl Portrait<'_> {
                     let side = unit(Vec3::Y.cross(up), Vec3::X);
                     p += up * ((volume + ripple * 0.65) * over)
                         + side * ((ripple + wave * q * 0.018) * over);
+                    match h.style {
+                        Style::Parted(_) => self.cover_ear(&mut p),
+                        Style::Back => self.over_ear(&mut p),
+                        _ => {}
+                    }
                     if let Some(height) = hat {
                         p.y = p.y.min(height - 0.0015);
                     }
@@ -1419,8 +1541,11 @@ impl Portrait<'_> {
             }
             // Colour belongs to the whole groom. Individual cards should
             // not be identifiable by a rectangle of a different colour.
-            let col = h.col * r.range(0.93, 1.065) * (0.91 + depth * 11.0);
-            strip(m, &line, wide * r.range(0.9, 1.1), 12.0, col, r);
+            let col = h.col * r.range(0.96, 1.04) * (0.91 + depth * 4.0);
+            strip(m, &line, wide * r.range(0.9, 1.1), 9.0, col, r);
+        }
+        if h.hat.is_none() && (h.tied() || matches!(h.style, Style::Back | Style::Parted(_))) {
+            self.hairline(m, r, far);
         }
         if let (Some(height), Style::Parted(part)) = (h.hat, h.style) {
             self.fringe(m, r, far, height, part);
@@ -1430,6 +1555,70 @@ impl Portrait<'_> {
         }
         if h.tied() {
             self.tied_hair(m, r, far);
+        }
+    }
+
+    /// A broad envelope over the pinna keeps loose locks from
+    /// intersecting its outer rim.
+    fn cover_ear(&self, p: &mut Vec3) {
+        let ear_y = (p.y + 0.006) / 0.043;
+        let ear_z = (p.z + 0.008) / 0.035;
+        let ear = (1.0 - ear_y * ear_y - ear_z * ear_z).max(0.0);
+        let outside = self.eye_width * 0.001 + 0.005 + 0.009 * ear.sqrt();
+        let mask = sm(0.0, 0.22, ear) * sm(0.036, 0.063, p.x.abs());
+        p.x = p.x.signum() * mix(p.x.abs(), p.x.abs().max(outside), mask);
+    }
+
+    /// Lift swept locks over the upper rim of the ear. The ends of
+    /// the sideburns can stay low in front of it.
+    fn over_ear(&self, p: &mut Vec3) {
+        let ear = bell(p.z + 0.009, 0.022) * sm(0.042, 0.066, p.x.abs());
+        let y = 0.032 + 0.005 * self.f.ears;
+        p.y += (y - p.y).max(0.0) * sm(0.06, 0.74, ear);
+    }
+
+    /// Fine hairs at the leading edge. Sample more densely on the
+    /// steep arc at the temple. Sweep back into the longer locks.
+    fn hairline(&self, m: &mut Rigged, r: &mut Rng, far: bool) {
+        let h = self.h;
+        let n = if far { 28 } else { 98 };
+        for s in [-1.0, 1.0] {
+            for i in 0..n {
+                let t = (i as f32 + r.f()) / n as f32;
+                let a = s * (1.8 * t - 0.5 * t * t);
+                let y = h.hairline(a) + r.range(-3.1, 3.3);
+                let length = r.range(17.0, 39.0);
+                let temple = sm(0.45, 1.2, a.abs());
+                let sweep = match h.style {
+                    Style::Parted(part) => (a - part * 11.0).signum() * 0.81,
+                    Style::Plaits => s * (0.71 + 0.22 * temple),
+                    _ => s * (0.26 + 0.46 * temple),
+                } + r.range(-0.23, 0.23);
+                let rise = match h.style {
+                    Style::Plaits => 0.07 - 0.41 * temple,
+                    Style::Parted(_) => 0.42 - 0.64 * temple,
+                    _ => 0.91 - 0.26 * temple - 0.29 * sweep.abs(),
+                };
+                let lift = r.range(1.7, 4.7);
+                let wisp = r.chance(0.43);
+                let line = [0.0, 0.19, 0.45, 0.72, 1.0].map(|q| {
+                    let angle = a + q * length * sweep / 77.0;
+                    let bow = 2.5 * (q * PI).sin() * sweep;
+                    let d = -(y + q * length * rise + bow).min(121.0);
+                    let up = unit(v3(angle.sin() * 1.15, (-d - 39.0) / 78.0, angle.cos()), Vec3::Y);
+                    let p = self.f.base(angle, d) + up * (-0.19 + lift * sm(0.0, 0.68, q));
+                    let mut p = p * 0.001;
+                    if matches!(h.style, Style::Parted(_) | Style::Plaits) {
+                        self.cover_ear(&mut p);
+                    } else {
+                        self.over_ear(&mut p);
+                    }
+                    (p, up)
+                });
+                let width = if far { 0.011 } else if wisp { 0.0017 } else { 0.0043 };
+                strip(m, &line, width, if wisp { 2.0 } else { 4.0 },
+                    h.col * r.range(0.83, 1.11), r);
+            }
         }
     }
 
@@ -1471,14 +1660,14 @@ impl Portrait<'_> {
             let tie = self.tie(s).unwrap_or(Vec3::ZERO);
             for i in 0..n {
                 let t = (i as f32 + r.range(0.12, 0.88)) / n as f32;
-                let start_angle = s * (0.93 + 0.53 * t);
-                let start_height = 0.041 + 0.019 * t;
+                let start_angle = s * (0.77 + 0.65 * t);
+                let start_height = 0.055 + 0.018 * t;
                 let start = self.f.base(start_angle, -start_height * 1000.0) * 0.001;
                 let low = -0.033 + 0.024 * t;
                 let outer = width + r.range(0.010, 0.014);
                 let controls = [
                     start,
-                    v3(s * (width + 0.003), 0.026 + 0.015 * t, 0.027 - 0.023 * t),
+                    v3(s * (width + 0.003), 0.034 + 0.013 * t, 0.037 - 0.031 * t),
                     v3(s * outer, 0.005 + 0.013 * t, 0.014 - 0.027 * t),
                     v3(s * (outer + 0.001), low * 0.52, -0.002 - 0.022 * t),
                     v3(s * (width + 0.01), low, -0.018 - 0.016 * t),
@@ -1653,7 +1842,7 @@ pub fn patchy(m: &mut Rigged, clay: &Clay, h: &Hair) {
         let d = v3(a.cos() * rad, y, a.sin() * rad);
         let root = clay.drop(v3(0.0, 0.035, -0.012) + d * 0.3, -d);
         let angle = root.x.atan2(root.z + 0.012);
-        if h.cover(angle, root * 1000.0) < 0.5 || noise3(root * 38.0) < 0.47 {
+        if h.cover(angle, root * 1000.0, false) < 0.5 || noise3(root * 38.0) < 0.47 {
             continue;
         }
         let up = clay.slope(root);
@@ -1674,7 +1863,7 @@ pub fn patchy(m: &mut Rigged, clay: &Clay, h: &Hair) {
             }
             line.push((p, normal));
         }
-        strip(m, &line, if far { 0.018 } else { 0.01 }, 8.0, h.col * r.range(0.65, 1.2), r);
+        strip(m, &line, if far { 0.018 } else { 0.01 }, -8.0, h.col * r.range(0.65, 1.2), r);
     }
 }
 

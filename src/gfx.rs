@@ -124,7 +124,8 @@ impl Scene {
         self.items.push(Item { model, first: self.mats.len() as u32, bones: bones.len() as u32, centre: at, radius: reach, ghost: false });
         self.mats.extend(bones.iter().map(|m| {
             let mut t = m.transpose();
-            t.w_axis = tint.extend(1.0);
+            // The fourth component is available for expression weights.
+            t.w_axis = tint.extend(0.0);
             t
         }));
     }

@@ -1022,6 +1022,11 @@ pub fn show(g: &Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, bool) -
         let mid = n.pos + Vec3::Y * h / 2.0;
         let name = if n.kind == Kind::Raider { ["raider", "raider_b", "raider_c"][(n.id ^ n.id >> 7) as usize % 3] } else { name };
         s.add(model(name, far), mid, h, &bones, Vec3::ONE);
+        if let Kind::Survivor(who) = n.kind && !far {
+            let speaking = n.said > 0.0 || matches!(g.mode, Mode::Talk(w, _) if w == who);
+            let first = s.mats.len() - bones.len();
+            creatures::animate_face(&mut s.mats[first..], n.act, n.clock, n.id, speaking);
+        }
         // Settlers dress from the same few chests, in cloth more or less washed out.
         if let Kind::Survivor(Who::Settler(k)) = n.kind {
             let k = k as usize;

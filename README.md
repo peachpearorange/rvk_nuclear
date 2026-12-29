@@ -145,7 +145,7 @@ only on the storey you are on, or where a window or doorway shows them, and shri
 - `src/gfx.rs` and `src/shaders/`: the renderer. Three shadow maps, fog, a few point lights, one vertex format. `src/relief.rs` works out from each texture where its hollows are, for small shadows in the surface; `crevice.wgsl` darkens corners and creases at half resolution.
 - `src/creatures.rs`: people and creatures. Bodies are blobs of clay melted together and meshed (`src/sculpt.rs`), then moved by
   two-bone limbs and stepping cycles written in code.
-- `src/heads.rs`: a head is one mesh with its own loops of points round eyes, nose and lips, shaped by some twenty sliders (jaw, brow, nose, lips, age and so on). Those with names have theirs written down; settlers are dealt theirs from their number. Hair, brows and beards are strips of strands that the shader cuts out, grown from the scalp and combed.
+- `src/heads.rs`: a head is one mesh with its own loops of points round eyes, nose and lips, shaped by some twenty sliders (jaw, brow, nose, lips, age and so on). Those with names have theirs written down; settlers are dealt theirs from their number. Hair, brows and beards are strips of strands that the shader cuts out, grown from the scalp and combed. People blink, and their mouths move while they talk.
 - `src/clothes.rs`: what people wear, and the same pieces as things to find.
 - `src/weather.rs`: overcast, clear, fog, rain, snow and radiation storms, one drifting into the next, and the time of day.
 - `src/effects.rs`: muzzle flashes, sparks and grenades, the marks that stay (bullet holes, soot, blood, footprints in snow; the newest 500 are saved with the game, all but the footprints), small fires, and small things knocked about.

@@ -56,7 +56,7 @@ pub const START: f32 = 14.654;
 /// How long you sleep.
 pub const SLEEP: f32 = 8.0;
 /// Seconds an hour takes: a day is 48 minutes, as in Fallout 3.
-const HOUR: f32 = 120.0;
+pub const HOUR: f32 = 120.0;
 /// The way to the sun: up in the east at six, highest in the south at noon, down in the west at eighteen.
 /// It moves once a minute, so shadows stand still in between.
 pub fn sun(hour: f32) -> Vec3 {

@@ -1477,8 +1477,9 @@ pub fn choose(act: Act, who: Who, q: &mut Quest, m: &mut Machine, rig: &mut Rig,
             }
         }
         Heal => {
-            pl.hp = pl.max_hp();
             pl.limbs = [0.0; 3];
+            (pl.needs.wound, pl.needs.infected) = (None, false);
+            pl.hp = pl.max_hp();
             log.say("Búið er um sárin.");
         }
         Trade => return Mode::Trade(who),

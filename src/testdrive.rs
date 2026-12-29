@@ -2,7 +2,7 @@
 //!   RVK_TEST="go 0 0 90 -5; shot out/a; key KeyE; wait 5; state"
 //! go X Z YAW PITCH (degrees) | at PLACE YAW PITCH [back metres] | scene KIND METRES [ANGLE] | fly Y | key/hold/release NAME | click
 //! | front KIND N METRES UP [ANGLE] (the Nth settlement of a kind and folk, from in front and above)
-//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | gallery METRES MODEL... | shot PATH | time FRAMES | home/shop/office/food/bar/hotel N IN [YAW] [STOREY] | thing MODEL METRES N [ANGLE] | hurt HP DX DZ (from there) | learn | hour H XP | perk NAME LEVEL | slay KIND | talk WHO | meet KIND KIND METRES | break LIMB | state. The game exits at the end.
+//! | face KIND [metres: go there first] | look item|box|bench|note|ITEM | wait FRAMES | gallery METRES MODEL... | shot PATH | time FRAMES | home/shop/office/food/bar/hotel N IN [YAW] [STOREY] | thing MODEL METRES N [ANGLE] | hurt HP DX DZ (from there) | learn | hour H XP | perk NAME LEVEL | slay KIND | talk WHO | meet KIND KIND METRES | break LIMB | needs HOURS (without anything) | cut (an open wound) | state. The game exits at the end.
 use crate::player::*;
 use crate::Game;
 use crate::npc::*;
@@ -295,6 +295,8 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             }
         }
         "talk" => *mode = npcs.iter().find_map(|n| if let Kind::Survivor(w) = n.kind && format!("{w:?}") == a[1] { Some(Mode::Talk(w, pl.greeting(w))) } else { None }).expect("person"),
+        "needs" => pl.needs.pass(f(1), &mut g.log),
+        "cut" => pl.needs.wound = Some(0.0),
         "break" => pl.limbs[f(1) as usize] = crate::body::LIMB,
         "learn" => pl.learn(f(1) as u32, &mut g.log),
         "hurt" => {

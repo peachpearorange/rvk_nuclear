@@ -614,6 +614,15 @@ fn object(name: &str, m: &mut Rigged, open: &mut Rigged) {
                 m.slab(Cloth, v3(0.004 * i as f32, 0.009 + i as f32 * 0.016, 0.0), v3(0.075 - 0.004 * i as f32, 0.009, 0.055), 0.007, ry(0.12 * i as f32 - 0.2), [v3(0.3, 0.27, 0.2), v3(0.14, 0.18, 0.2)][i % 2]);
             }
         }
+        "water_bottle" => {
+            m.lathe(Plastic, Vec3::ZERO, Y, &[[0.0, 0.0], [0.03, 0.0], [0.033, 0.006], [0.033, 0.14], [0.014, 0.18], [0.014, 0.195]], 18, v3(0.16, 0.3, 0.38));
+            m.lathe(Paint, v3(0.0, 0.06, 0.0), Y, &[[0.0334, 0.0], [0.0334, 0.05]], 18, v3(0.45, 0.45, 0.42));
+            m.cyl(Plastic, [0.0, 0.2, 0.0], Y, 0.016, 0.018, v3(0.05, 0.14, 0.4));
+        }
+        "bandage" => {
+            m.cyl(Cloth, [0.0, 0.028, 0.0], X, 0.028, 0.07, v3(0.5, 0.48, 0.42));
+            m.b(Cloth, [0.0, 0.003, 0.04], [0.035, 0.002, 0.04], 0.001, v3(0.5, 0.48, 0.42));
+        }
         "oil_bottle" => {
             m.b(Plastic, [0.0, 0.06, 0.0], [0.045, 0.06, 0.024], 0.012, v3(0.06, 0.12, 0.07));
             m.cyl(Plastic, [0.018, 0.118, 0.0], Y, 0.014, 0.028, v3(0.45, 0.07, 0.04));
@@ -1707,7 +1716,7 @@ mod tests {
     fn creatures_face_outwards() {
         creatures::ALL.into_iter().for_each(check);
     }
-    const OBJECTS: [&str; 142] = ["lopapeysa", "parka", "leather_jacket", "fatigues", "rad_suit", "beanie", "hard_hat", "helmet", "gas_mask", "tyre_armour", "sign_armour", "vest", "sneakers", "work_boots", "backpack", "knife", "bat", "machete", "axe", "spear", "sledge", "smg", "shotgun", "shells", "fit_silencer", "fit_barrel", "fit_magazine", "fit_sight", "fit_nails", "fit_grip", "fit_weight", "door", "front_door_red", "flask", "bleach", "pills_white", "pills_brown", "syringe_blue", "syringe_red", "inhaler", "coins", "record", "ticket", "turntable", "horn", "terminal", "floppy", "old_radio", "handheld", "atom_clock", "radio_tube", "magnet_coil", "time_arch", "time_hoop", "steel_bits", "wood_bits", "plastic_bits", "glass_bits", "copper_coil", "chips", "glue", "rags", "oil_bottle", "screws", "armour_plate", "mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "robot_bench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
+    const OBJECTS: [&str; 144] = ["water_bottle", "bandage", "lopapeysa", "parka", "leather_jacket", "fatigues", "rad_suit", "beanie", "hard_hat", "helmet", "gas_mask", "tyre_armour", "sign_armour", "vest", "sneakers", "work_boots", "backpack", "knife", "bat", "machete", "axe", "spear", "sledge", "smg", "shotgun", "shells", "fit_silencer", "fit_barrel", "fit_magazine", "fit_sight", "fit_nails", "fit_grip", "fit_weight", "door", "front_door_red", "flask", "bleach", "pills_white", "pills_brown", "syringe_blue", "syringe_red", "inhaler", "coins", "record", "ticket", "turntable", "horn", "terminal", "floppy", "old_radio", "handheld", "atom_clock", "radio_tube", "magnet_coil", "time_arch", "time_hoop", "steel_bits", "wood_bits", "plastic_bits", "glass_bits", "copper_coil", "chips", "glue", "rags", "oil_bottle", "screws", "armour_plate", "mattress", "grenade", "pistol", "rifle", "crowbar", "wrench", "can", "alarm_clock", "boombox", "plastic_jug", "circuit_board", "pump_controller", "laptop", "camera", "bulb", "cassette_player", "tape", "radflush", "drill", "jerrycan", "spray_can", "spray_paint", "brass_pot", "gamepad", "thermos", "microwave", "propane_tank", "rubber_duck", "rations", "fish_can", "med_kit", "ammo_box", "clipboard", "armchair", "sofa", "table", "shelf", "bookshelf", "cabinet", "stove", "television", "bin", "desk", "chair", "plastic_chair", "tool_chest", "workbench", "robot_bench", "bed", "wheelchair", "barrel", "rad_barrel", "barrel_stove", "crate", "military_crate", "cardboard_box", "cement_bag", "compost_bag", "trash_bag", "plastic_crate", "plastic_jerrycan", "tyre", "wheel_rim", "bucket", "lantern", "spade", "suitcase", "hand_truck", "generator", "utility_box", "planter", "fire_pit", "lifebuoy", "buoy", "gnome", "horse_head", "covered_car"];
     #[test]
     fn objects_face_outwards() {
         OBJECTS.into_iter().chain(crate::homeware::ALL).chain(crate::workware::ALL).for_each(check);

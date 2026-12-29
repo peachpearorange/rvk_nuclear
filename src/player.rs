@@ -59,6 +59,7 @@ pub struct Player {
     pub hooked: BTreeSet<Item>,
     /// Damage to each limb.
     pub limbs: [f32; 3],
+    pub needs: crate::body::Needs,
     pub weapon: Item,
     /// Has the armour on.
     pub worn: bool,
@@ -120,12 +121,12 @@ impl Player {
         let s = ((BLINK - self.blink) / 0.3).min(self.blink / OPENING).max(1.0 - self.dead / 0.4 - if self.dead == 0.0 { 1.0 } else { 0.0 }).clamp(0.0, 1.0);
         s * s * (3.0 - 2.0 * s)
     }
-    /// Maximum health without any radiation.
+    /// Maximum health without radiation, hunger or infection.
     pub fn whole(&self) -> f32 {
         100.0 + 20.0 * self.perk(Perk::Life) as f32 + if self.on(Item::Steroids) { 50.0 } else { 0.0 }
     }
     pub fn max_hp(&self) -> f32 {
-        self.whole() * (1.0 - self.rads / 1000.0)
+        self.whole() * (1.0 - self.rads / 1000.0) * self.needs.vigour()
     }
     pub fn eye(&self) -> Vec3 {
         self.pos + Vec3::Y * (EYE * self.tall() + self.bob() + self.knees.x + self.step)
@@ -157,7 +158,7 @@ impl Player {
         bag.add(i, n);
     }
         Player {
-            pos, vy: 0.0, grounded: true, sneak: false, burst: false, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(), xp: 0, perks: default(), drugs: default(), friends: vec![], trail: vec![], plan: crate::robots::Bot::PLAIN, hooked: default(), limbs: [0.0; 3],
+            pos, vy: 0.0, grounded: true, sneak: false, burst: false, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(), xp: 0, perks: default(), drugs: default(), friends: vec![], trail: vec![], plan: crate::robots::Bot::PLAIN, hooked: default(), limbs: [0.0; 3], needs: default(),
             weapon: Item::Pistol, worn: false, wear: default(), mods: default(), clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, lit: 1.0, trod: None, left: false, hush: 5.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
         }
     }
@@ -207,6 +208,8 @@ pub struct Target {
 }
 #[derive(Clone)]
 pub enum Hovered {
+    /// Water you can drink.
+    Lake,
     Prop(Prop),
     Corpse(Kind),
     /// A body you could also eat.
@@ -334,7 +337,7 @@ pub fn walk(g: &mut Game) {
     let dir = dir.normalize_or_zero();
     let rise = if pl.grounded { ((solids.floor(city, pl.pos.xz() + dir * 0.5, pl.pos.y + 0.6) - pl.pos.y) / 0.5).clamp(0.0, 1.0) } else { 0.0 };
     let speed = speed / (1.0 + 1.3 * rise);
-    pl.ap = (pl.ap + if run { -11.0 * pl.high(Item::Steam, 1.0, 2.0) / (1.0 + 0.5 * pl.perk(Perk::Stamina) as f32) } else { 14.0 * pl.high(Item::Cocaine, 2.0, 0.5) } * dt).clamp(0.0, 100.0);
+    pl.ap = (pl.ap + if run { -11.0 * pl.high(Item::Steam, 1.0, 2.0) / (1.0 + 0.5 * pl.perk(Perk::Stamina) as f32) } else { 14.0 * pl.high(Item::Cocaine, 2.0, 0.5) * if pl.needs.thirsty() { 0.5 } else { 1.0 } } * dt).clamp(0.0, 100.0);
     let was = pl.pos.y;
     let due = if pl.grounded { was } else { was + (pl.vy - 14.0 * dt) * dt };
     let mut p = slide(city, solids, pl.pos, dir * speed * dt, RADIUS, HEIGHT);
@@ -398,6 +401,8 @@ pub fn walk(g: &mut Game) {
 
 /// Rads a second from wading.
 const WATER: f32 = 4.0;
+/// Rads from drinking out of a lake.
+const LAKE: f32 = 25.0;
 /// Radiation at a point, including shelter from being indoors.
 pub fn rads_at(pos: Vec3, city: &City, blast: &Blast, solids: &Solids) -> f32 {
     let mut r = blast.rads(pos.xz());
@@ -477,6 +482,7 @@ pub fn health(g: &mut Game) {
             pl.blink = OPENING;
             pl.pos = pl.safe;
             pl.rads = pl.rads.min(300.0);
+            pl.needs = default();
             pl.hp = pl.max_hp() * 0.6;
             pl.limbs = [0.0; 3];
             log.say("Þú rankar við þér á kunnuglegum stað.");
@@ -492,6 +498,9 @@ pub fn health(g: &mut Game) {
     }
     if mode.live() {
         pl.sober(dt);
+        if *mode != Mode::Intro {
+            pl.needs.pass(dt / crate::weather::HOUR, log);
+        }
     }
     pl.hp = pl.hp.min(pl.max_hp());
     if pl.hp <= 0.0 {
@@ -576,6 +585,14 @@ pub fn target(g: &mut Game) {
             target.what = Some(Hovered::Robot(n.id));
         }
     }
+    // Fresh water within reach, not the sea.
+    if target.what.is_none() && let Some(w) = city.lake(o.xz() + d.xz()).and(city.water(o.xz() + d.xz())) {
+        let t = (w - o.y) / d.y;
+        if t > 0.0 && t < 3.0 && city.water((o + d * t).xz()) == Some(w) && solids.ray(city, o, d, t - 0.05).is_none() {
+            target.prompt = format!("E) DREKKA\nVatn  +{LAKE:.0} RAD");
+            target.what = Some(Hovered::Lake);
+        }
+    }
 }
 fn container_name(m: &str) -> &'static str {
     match m {
@@ -604,6 +621,7 @@ pub fn feast(g: &mut Game, id: u64) {
         g.search = Some(id);
     } else {
         g.eaten.insert(id);
+        g.pl.needs.food = 0.0;
         g.pl.hp = (g.pl.hp + 25.0).min(g.pl.max_hp());
         g.snd.play(Sound::Hit, 0.4);
     }
@@ -616,6 +634,8 @@ pub fn interact(g: &mut Game) {
             g.pl.rads = 0.0;
         }
         g.pl.limbs = [0.0; 3];
+        g.pl.needs.pass(crate::weather::SLEEP, &mut g.log);
+        g.pl.needs.sleep = 0.0;
         crate::trade::SHOPS.iter().for_each(|s| _ = g.boxes.remove(&crate::trade::till(s.0)));
         g.sky.hour = (g.sky.hour + crate::weather::SLEEP) % 24.0;
         g.npcs.iter_mut().for_each(|n| n.fresh = true);
@@ -705,6 +725,11 @@ pub fn interact(g: &mut Game) {
             _ => {}
         },
         Some(Hovered::Person(w)) => *mode = Mode::Talk(*w, pl.greeting(*w)),
+        Some(Hovered::Lake) => {
+            pl.needs.drink = 0.0;
+            pl.rads = (pl.rads + LAKE).min(1000.0);
+            snd.play(Sound::Pick, 0.4);
+        }
         Some(Hovered::Meal(id)) => *mode = Mode::Corpse(*id),
         Some(Hovered::Robot(id)) => {
             if let Some(n) = npcs.iter_mut().find(|n| n.id == *id) {
@@ -822,7 +847,7 @@ pub fn fight(g: &mut Game) {
     let (mut struck, mut slyness) = (vec![], 1.0);
     for k in 0..w.shots {
         let t = now + k as f32 * 7.31;
-        let spread = w.spread * if pl.lame(Limb::Arm) { 3.0 } else { 1.0 } * if keys.button[1] { 0.35 } else { 1.0 };
+        let spread = w.spread * if pl.lame(Limb::Arm) { 3.0 } else { 1.0 } * if pl.needs.tired() { 2.0 } else { 1.0 } * if keys.button[1] { 0.35 } else { 1.0 };
         let d = (pl.look() + Vec3::new(fastrand(t) - 0.5, fastrand(t + 1.3) - 0.5, fastrand(t + 2.7) - 0.5) * 2.0 * spread).normalize();
         let mut reach = solids.ray(city, o, d, w.range).unwrap_or(w.range);
         let mut hit = None;

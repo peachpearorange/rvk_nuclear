@@ -8,9 +8,9 @@ use Item::*;
 /// What each of them sells, and the money they have.
 pub const SHOPS: [(Who, &[(Item, u32)]); 6] = [
     (Who::Ragna, &[(Crowbar, 1), (Pistol, 1), (PistolAmmo, 60), (RifleAmmo, 20), (Grenade, 4), (Shotgun, 1), (Shells, 20), (Machete, 1), (Sledge, 1), (Helmet, 1), (ArmourPlate, 1), (Steel, 20), (Screws, 15), (Copper, 10), (Adhesive, 8), (Circuitry, 5), (Krona, 400)]),
-    (Who::Disa, &[(Rations, 6), (CannedFish, 8), (Steam, 3), (Berserk, 2), (Steroids, 2), (Lopapeysa, 2), (LeatherJacket, 1), (Beanie, 2), (Sneakers, 1), (Backpack, 1), (Krona, 200)]),
-    (Who::Stella, &[(CannedFish, 12), (PistolAmmo, 30), (RifleAmmo, 30), (Oil, 10), (Cloth, 6), (Knife, 1), (Parka, 1), (WorkBoots, 1), (Shells, 10), (Krona, 200)]),
-    (Who::Bjarki, &[(MedKit, 5), (RadFlush, 5), (Iodine, 3), (Morphine, 3), (Chemicals, 8), (GasMask, 1), (RadSuit, 1), (Krona, 200)]),
+    (Who::Disa, &[(Water, 6), (Rations, 6), (CannedFish, 8), (Steam, 3), (Berserk, 2), (Steroids, 2), (Lopapeysa, 2), (LeatherJacket, 1), (Beanie, 2), (Sneakers, 1), (Backpack, 1), (Krona, 200)]),
+    (Who::Stella, &[(Water, 6), (CannedFish, 12), (PistolAmmo, 30), (RifleAmmo, 30), (Oil, 10), (Cloth, 6), (Knife, 1), (Parka, 1), (WorkBoots, 1), (Shells, 10), (Krona, 200)]),
+    (Who::Bjarki, &[(Bandages, 6), (Antibiotics, 3), (MedKit, 5), (RadFlush, 5), (Iodine, 3), (Morphine, 3), (Chemicals, 8), (GasMask, 1), (RadSuit, 1), (Krona, 200)]),
     (Who::Thordis, &[(Steel, 40), (Screws, 30), (Copper, 20), (Circuitry, 15), (Oil, 10), (Adhesive, 8), (Plastic, 15), (Glass, 8), (HardHat, 1), (ArmourPlate, 2), (Krona, 600)]),
     (Who::Lulli, &[(Cocaine, 4), (Morphine, 4), (Berserk, 3), (Steroids, 3), (Steam, 4), (Krona, 300)]),
 ];
@@ -30,12 +30,12 @@ impl Item {
             Glass | Copper | Oil | Screws | PistolAmmo => 2,
             Adhesive => 3,
             Chemicals | RifleAmmo => 4,
-            Circuitry => 5,
+            Circuitry | Water | Bandages => 5,
             CannedFish => 6,
             Rations => 10,
             Crowbar => 15,
             Iodine => 20,
-            RadFlush | Grenade => 30,
+            RadFlush | Grenade | Antibiotics => 30,
             Steam => 35,
             MedKit | Morphine => 40,
             Berserk | Steroids => 45,

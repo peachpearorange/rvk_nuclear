@@ -1,4 +1,4 @@
-//! What drugs and broken limbs do to you.
+//! What drugs, broken limbs, wounds, hunger, thirst and tiredness do to you.
 use crate::items::{Item, Use};
 use crate::perks::Perk;
 use crate::player::{Log, Player};
@@ -27,6 +27,66 @@ pub const LIMB: f32 = 40.0;
 /// Speed of everything else while `Item::Steam` works.
 pub const SLOW: f32 = 0.4;
 
+/// Hours you can go without food, drink and sleep before you feel it, and with an open wound before it goes bad.
+const FOOD: f32 = 36.0;
+const DRINK: f32 = 24.0;
+const SLEEP: f32 = 30.0;
+const CLEAN: f32 = 12.0;
+/// Share of blows that leave an open wound.
+const CUTS: f32 = 0.15;
+
+/// Hours since you last ate, drank and slept, and since you got an open wound.
+#[derive(Default, Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Needs {
+    pub food: f32,
+    pub drink: f32,
+    pub sleep: f32,
+    pub wound: Option<f32>,
+    pub infected: bool,
+}
+impl Needs {
+    pub fn hungry(&self) -> bool {
+        self.food >= FOOD
+    }
+    pub fn thirsty(&self) -> bool {
+        self.drink >= DRINK
+    }
+    pub fn tired(&self) -> bool {
+        self.sleep >= SLEEP
+    }
+    /// Let hours pass.
+    pub fn pass(&mut self, h: f32, log: &mut Log) {
+        let was = *self;
+        self.food += h;
+        self.drink += h;
+        self.sleep += h;
+        if let Some(w) = &mut self.wound {
+            *w += h;
+            if *w >= CLEAN {
+                (self.wound, self.infected) = (None, true);
+            }
+        }
+        for (now, before, text) in [
+            (self.hungry(), was.hungry(), "Hungrið sverfur að. Þú þolir minna."),
+            (self.thirsty(), was.thirsty(), "Þorstinn sækir á. Þú ert lengur að ná andanum."),
+            (self.tired(), was.tired(), "Þreytan sækir á. Höndin skelfur."),
+            (self.infected, was.infected, "Sárið er sýkt. Þú þarft sýklalyf."),
+        ] {
+            if now && !before {
+                log.say(text);
+            }
+        }
+    }
+    /// Close a wound. Does nothing for one that has gone bad.
+    pub fn bind(&mut self) -> bool {
+        self.wound.take().is_some()
+    }
+    /// Share of your health that hunger and infection leave you.
+    pub fn vigour(&self) -> f32 {
+        (if self.hungry() { 0.75 } else { 1.0 }) * if self.infected { 0.7 } else { 1.0 }
+    }
+}
+
 impl Player {
     pub fn lame(&self, l: Limb) -> bool {
         self.limbs[l as usize] >= LIMB
@@ -45,6 +105,11 @@ impl Player {
         let l = if luck < 0.15 { Limb::Head } else if luck < 0.4 { Limb::Arm } else if luck < 0.65 { Limb::Leg } else { Limb::Body };
         self.wound(l, dmg, log);
         self.hurt(dmg);
+        // Other digits of the same dice.
+        if (luck * 97.0).fract() < CUTS && self.needs.wound.is_none() && !self.needs.infected {
+            self.needs.wound = Some(0.0);
+            log.say("Þú ert með opið sár. Það þarf að binda um það.");
+        }
     }
 
     /// Is this drug working?
@@ -87,7 +152,9 @@ impl Player {
         let on = self.drugs.iter().map(|(i, t)| format!("{} {:.0} s", i.def().name, t.ceil()));
         let off = self.hooked.iter().filter(|i| self.craves(**i)).map(|i| format!("FRÁHVARF: {}", i.def().name));
         let lame = Limb::ALL.into_iter().filter(|l| self.lame(*l)).map(|l| format!("LAMAÐ: {}", l.name()));
-        on.chain(off).chain(lame).collect::<Vec<_>>().join("   ").to_uppercase()
+        let n = &self.needs;
+        let needs = [(n.hungry(), "HUNGUR"), (n.thirsty(), "ÞORSTI"), (n.tired(), "ÞREYTA"), (n.wound.is_some(), "OPIÐ SÁR"), (n.infected, "SÝKING")];
+        on.chain(off).chain(lame).chain(needs.into_iter().filter(|s| s.0).map(|s| s.1.to_string())).collect::<Vec<_>>().join("   ").to_uppercase()
     }
 }
 /// What it does, for the inventory.
@@ -124,6 +191,26 @@ mod tests {
         pl.sober(1000.0);
         assert_eq!(all(&pl), [1.0, 1.25, 18.0, 100.0, 55.0]);
         assert!(!pl.hooked.contains(&Item::Iodine));
+    }
+    #[test]
+    fn needs_come_and_go() {
+        let (mut pl, mut log) = (Player::new(&crate::world::make().0), Log::default());
+        pl.needs.pass(23.0, &mut log);
+        assert!(log.0.is_empty() && pl.state().is_empty());
+        pl.needs.pass(14.0, &mut log);
+        assert!(log.0.len() == 3 && pl.max_hp() == 75.0);
+        assert_eq!(pl.state(), "HUNGUR   ÞORSTI   ÞREYTA");
+        pl.needs = Needs::default();
+        // A wound that is seen to is harmless, one that isn't goes bad.
+        (0..200).for_each(|i| pl.struck(0.0, i as f32 / 200.0, &mut log));
+        assert_eq!(pl.state(), "OPIÐ SÁR");
+        assert!(pl.needs.bind() && !pl.needs.bind());
+        pl.needs.wound = Some(0.0);
+        pl.needs.pass(12.0, &mut log);
+        assert!(pl.needs.infected && !pl.needs.bind() && pl.max_hp() == 70.0);
+        // Nor does all of it together kill.
+        pl.needs.pass(1000.0, &mut log);
+        assert!(pl.max_hp() > 50.0);
     }
     #[test]
     fn limbs_give_way() {

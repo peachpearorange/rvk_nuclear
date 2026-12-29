@@ -288,8 +288,11 @@ fn rows(mode: Mode, tab: usize, pl: &Player, talk: (Quest, Machine), shop: &Bag)
                     Use::Weapon(_) => format!("SKAÐI {:.0}{}{}", pl.damage(&pl.arm(*i)), if pl.weapon == *i { "  [Í HENDI]" } else { "" }, pl.mods.iter().filter(|f| f.0 == *i).map(|f| format!("  +{}", f.1.name())).collect::<String>()),
                     Use::Wear(w) => w.text() + if pl.wears(*i) { "  [Á ÞÉR]" } else { "" },
                     Use::Aid(..) if r < 0.0 => format!("{r:.0} RAD{}", if h > 0.0 { format!("  +{h:.0} LÍF") } else { String::new() }),
-                    Use::Aid(..) => format!("+{h:.0} LÍF{}", if r > 0.0 { format!("  +{r:.0} RAD") } else { String::new() }),
+                    Use::Aid(..) => format!("+{h:.0} LÍF  LOKAR SÁRI{}", if r > 0.0 { format!("  +{r:.0} RAD") } else { String::new() }),
                     Use::Food(..) => format!("+{h:.0} LÍF HÆGT  +{r:.0} RAD"),
+                    Use::Drink => "SLEKKUR ÞORSTA".into(),
+                    Use::Bandage => "LOKAR SÁRI".into(),
+                    Use::Antibiotic => "EYÐIR SÝKINGU".into(),
                     Use::Drug(..) => body::effect(*i).to_string() + &pl.drugs.get(i).map_or(String::new(), |t| format!("  [{:.0} s]", t.ceil())),
                     Use::Thrown(_) => format!("SKAÐI {:.0}  [G] KASTA", pl.blast().0),
                     _ if *i == Item::ArmourPlate => format!("VÖRN {:.0}%{}", pl.plate() * 100.0 * (*n).min(3) as f32, if pl.worn { "  [Á ÞÉR]" } else { "" }),
@@ -515,6 +518,7 @@ pub fn menus(g: &mut Game) {
                         pl.hp = (pl.hp + h).min(pl.max_hp());
                         if h > 0.0 {
                             pl.limbs = [0.0; 3];
+                            pl.needs.bind();
                         }
                         snd.play(Sound::Pick, 0.4);
                     }
@@ -522,6 +526,21 @@ pub fn menus(g: &mut Game) {
                         let (h, r) = pl.dose(i);
                         pl.bag.take(i, 1);
                         pl.meal = (pl.meal.0 + h, pl.meal.1 + r);
+                        pl.needs.food = 0.0;
+                        snd.play(Sound::Pick, 0.4);
+                    }
+                    Use::Drink => {
+                        pl.bag.take(i, 1);
+                        pl.needs.drink = 0.0;
+                        snd.play(Sound::Pick, 0.4);
+                    }
+                    Use::Bandage if pl.needs.bind() => {
+                        pl.bag.take(i, 1);
+                        snd.play(Sound::Pick, 0.4);
+                    }
+                    Use::Antibiotic if pl.needs.infected => {
+                        pl.bag.take(i, 1);
+                        pl.needs.infected = false;
                         snd.play(Sound::Pick, 0.4);
                     }
                     Use::Drug(..) => {

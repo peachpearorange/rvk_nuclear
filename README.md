@@ -64,6 +64,19 @@ Morphine, berserk, steroids, steam and iodine tablets work for a while: less pai
 
 One hit in twenty does double damage. Head, arms and legs can be crippled, theirs and yours. A crippled leg slows you down and stops you running, an arm spoils your aim and weakens your blows, and with a crippled head the compass no longer shows enemies. Enemies walk slower, hit less and see less. A med kit, a bed, Bjarki or Dísa puts you right.
 
+## Food, drink, sleep and wounds
+
+None of these kills you, and the bottom left corner says when something is wrong. A day is 24 hours, or 48 minutes.
+
+| | Comes after | What it does | What helps |
+|---|---|---|---|
+| Hunger | 36 hours | a quarter less health at most | any food |
+| Thirst | 24 hours | breath comes back half as fast | a bottle of water, or a lake (E, with some radiation); not the sea |
+| Tiredness | 30 hours | shots stray twice as far | a bed |
+| Infection | a wound left open for 12 hours | 30 % less health at most | antibiotics, Bjarki or Dísa |
+
+About one blow in seven leaves an open wound. A bandage or a med kit closes it. Bandages and antibiotics can be made at any workbench. Time asleep counts too. The numbers are at the top of `src/body.rs`.
+
 ## Shops
 
 Ragna and Dísa in Skrot, Stella on Grandi, Bjarki, Lúlli on Laugavegur and Þórdís at Verkstæðið buy and sell for krónur, which lie in containers and in raiders' pockets. They have new stock after you have slept.

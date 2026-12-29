@@ -26,6 +26,8 @@ pub enum Item {
     Knife, Bat, Machete, Axe, Spear, Sledge, Smg, Shotgun, Shells,
     // to wear
     Lopapeysa, Parka, LeatherJacket, Fatigues, RadSuit, Beanie, HardHat, Helmet, GasMask, SignArmour, TyreArmour, Vest, Sneakers, WorkBoots, Backpack,
+    // to stay on your feet
+    Water, Bandages, Antibiotics,
 }
 use Item::*;
 
@@ -37,6 +39,11 @@ pub enum Use {
     Aid(f32, f32),
     /// The same, but it takes a while to go down.
     Food(f32, f32),
+    Drink,
+    /// Closes a wound.
+    Bandage,
+    /// Cures an infection.
+    Antibiotic,
     /// Seconds it works, and the risk of getting hooked.
     Drug(f32, f32),
     Money,
@@ -168,6 +175,9 @@ impl Item {
             Sneakers => d("Strigaskór", 0.6, "sneakers", 1.0, 0.0, Wear(self::Wear { speed: 1.06, ..self::Wear::new(Slot::Feet, 0.0) })),
             WorkBoots => d("Stáltárskór", 1.8, "work_boots", 1.0, 0.0, Wear(self::Wear::new(Slot::Feet, 0.04))),
             Backpack => d("Bakpoki", 1.0, "backpack", 0.8, 0.0, Wear(self::Wear { carry: 25.0, ..self::Wear::new(Slot::Back, 0.0) })),
+            Water => d("Vatnsflaska", 0.5, "water_bottle", 1.0, 0.0, Drink),
+            Bandages => d("Sárabindi", 0.1, "bandage", 1.0, 0.0, Bandage),
+            Antibiotics => d("Sýklalyf", 0.1, "pills_brown", 1.0, 0.0, Antibiotic),
             Krona => d("Krónur", 0.0, "coins", 1.0, 0.0, Money),
         }
     }
@@ -185,7 +195,7 @@ impl Item {
     pub fn section(self) -> usize {
         match self.def().usage {
             Use::Weapon(_) | Use::Thrown(_) | Use::Ammo => 0,
-            Use::Aid(..) | Use::Food(..) | Use::Drug(..) => 1,
+            Use::Aid(..) | Use::Food(..) | Use::Drink | Use::Bandage | Use::Antibiotic | Use::Drug(..) => 1,
             Use::Wear(_) => 2,
             _ if self == Item::ArmourPlate => 2,
             _ => 3,
@@ -244,6 +254,8 @@ pub fn recipes(tab: usize) -> impl Iterator<Item = &'static Recipe> {
 }
 pub const RECIPES: &[Recipe] = &[
     Recipe { makes: (MedKit, 1), needs: &[(Cloth, 1), (Adhesive, 1), (Plastic, 1)], perk: None },
+    Recipe { makes: (Bandages, 1), needs: &[(Cloth, 1)], perk: None },
+    Recipe { makes: (Antibiotics, 1), needs: &[(Chemicals, 2), (Glass, 1)], perk: None },
     Recipe { makes: (RadFlush, 1), needs: &[(Plastic, 2), (Glass, 2), (Oil, 1)], perk: None },
     Recipe { makes: (Iodine, 1), needs: &[(Chemicals, 2), (Plastic, 1)], perk: None },
     Recipe { makes: (Morphine, 1), needs: &[(Chemicals, 3), (Glass, 1)], perk: Some(Perk::Chemist) },
@@ -304,6 +316,16 @@ pub fn stack(i: Item, r: &mut Rng) -> u32 {
         _ => 1,
     }
 }
+/// Water, bandages and antibiotics in containers of this kind, each now and then.
+fn supplies(usage: &str) -> [(Item, f32); 3] {
+    let (w, b, a) = match usage {
+        "medical" => (0.1, 0.35, 0.25),
+        "food" | "bar" | "shop" | "hotel" => (0.35, 0.05, 0.0),
+        "workshop" | "office" | "school" | "police" => (0.12, 0.1, 0.0),
+        _ => (0.15, 0.08, 0.03),
+    };
+    [(Water, w), (Bandages, b), (Antibiotics, a)]
+}
 pub fn loot_bag(usage: &str, r: &mut Rng) -> Bag {
     let mut b = Bag::default();
     for _ in 0..r.u() % 4 {
@@ -320,6 +342,11 @@ pub fn loot_bag(usage: &str, r: &mut Rng) -> Bag {
     let mut q = Rng::new(r.0 ^ 0x6EA2);
     if let Some(i) = crate::gear::find(usage, &mut q) {
         b.add(i, stack(i, &mut q));
+    }
+    for (i, p) in supplies(usage) {
+        if q.chance(p) {
+            b.add(i, 1);
+        }
     }
     b
 }
@@ -341,7 +368,7 @@ mod tests {
     #[test]
     fn everything_has_a_model() {
         let made = RECIPES.iter().flat_map(|r| r.needs.iter().map(|n| n.0).chain([r.makes.0]));
-        for i in ["medical", "food", "bar", "workshop", "police", "office", "school", "hotel", "shop", ""].iter().flat_map(|u| table(u).to_vec()).chain(made).chain([Crowbar, PumpController, AtomClock, RadioTube, MagnetCoil, Record, Ticket, Krona, Cocaine]) {
+        for i in ["medical", "food", "bar", "workshop", "police", "office", "school", "hotel", "shop", ""].iter().flat_map(|u| table(u).to_vec()).chain(made).chain([Crowbar, PumpController, AtomClock, RadioTube, MagnetCoil, Record, Ticket, Krona, Cocaine, Water]) {
             assert!(crate::models::build(i.def().model, 2.2).iter().any(|m| !m.geo.is_empty()), "{i:?}");
         }
     }

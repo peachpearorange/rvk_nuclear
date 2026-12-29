@@ -377,6 +377,48 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
     } else if i.mat == 13u { // skin
         let h = pores(p, px, i.uv);
         n = tilt(n, next, pores(p + next.px, px, i.uv).x - h.x, pores(p + next.py, px, i.uv).x - h.x);
+        if i.uv.x >= 11.5 {
+            let q = p - vec3(0.0, 1.652, 0.008);
+            let age = i.uv.y;
+            let freckles = clamp(floor((i.uv.x - 12.0) * 0.5) / 7.0, 0.0, 1.0);
+            let seed = vec3(1.31, 3.77, 0.57) * (freckles + age * 2.3);
+            let weather = cloud(q * 43.0 + seed);
+            let flush = cloud(q * 87.0 + 2.0 * seed);
+            let small = fine(p + seed, px);
+            col *= 0.953 + 0.094 * weather + 0.105 * small;
+            col *= vec3(1.0, 0.988, 0.98) + vec3(0.045, -0.055, -0.06) * (flush - 0.5);
+            // Ochre freckles favour the cheeks and the bridge. Filter
+            // them out before they turn into crawling black pixels.
+            let near = 1.0 - smoothstep(0.0009, 0.0028, px);
+            let cheek = (1.0 - smoothstep(0.012, 0.039, abs(q.y + 0.022)))
+                * smoothstep(0.034, 0.069, q.z);
+            let cluster = smoothstep(0.38, 0.77, cloud(q * 50.0 + seed + 4.1));
+            let spots = smoothstep(0.785, 0.915, cloud(q * 315.0 + seed * 3.0));
+            let pigment = near * spots * cluster * (0.06 + 0.82 * freckles)
+                * (0.12 + 0.88 * cheek);
+            col *= vec3(1.0) - vec3(0.35, 0.53, 0.62) * pigment;
+            let age_spot = smoothstep(0.79, 0.91, cloud(q * 155.0 + 2.5 * seed))
+                * smoothstep(0.49, 0.78, weather) * age * age;
+            col *= 1.0 - 0.17 * age_spot;
+            col *= 1.0 - h.y;
+            let oil = smoothstep(0.06, 0.098, q.z) * (1.0 - smoothstep(0.009, 0.036, abs(q.x)));
+            rough = 0.665 + 0.09 * age + 0.09 * (weather - 0.5) - 0.105 * oil;
+            let sky = open_sky(i.world, flat_n);
+            let result = light(i.world, flat_n, n, col, rough, 0.0, sky, 1.0);
+            // Broad cool light above, a little warm reflected light below.
+            // The colour already includes the short-range occlusion of
+            // the lids, nostrils, mouth and other small concavities.
+            let plane = 0.985 + 0.235 * n.y;
+            let bounce = col * vec3(0.023, 0.009, 0.006)
+                * max(-n.y, 0.0) * mix(0.2 * indoors(), F.air.light, sky);
+            let view = normalize(F.eye.xyz - i.world);
+            let edge = pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 4.0);
+            let pigment_guard = mix(vec3(1.0), clamp(col * 4.4, vec3(0.16), vec3(1.0)), 0.64 * edge);
+            // A grazing specular highlight must not turn the cavity of
+            // the mouth, a nostril or the lash line into a white thread.
+            let cavity = 0.48 + 0.52 * smoothstep(0.014, 0.085, max(col.r, max(col.g, col.b)));
+            return finish(result * plane * pigment_guard * cavity + bounce, i.world);
+        }
         col *= (0.85 + 0.25 * cloud(p * 26.0)) * (1.0 + 0.35 * fine(p, px)) * (1.0 - h.y);
         // Moles and freckles.
         col *= 1.0 - 0.4 * smoothstep(0.80, 0.83, cloud(p * 210.0)) * smoothstep(0.45, 0.7, cloud(p * 15.0 + 3.0));
@@ -411,6 +453,54 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
         let kind = floor((i.uv.x + 4.0) / 8.0);
         let q = vec2(i.uv.x - 8.0 * kind, i.uv.y);
         let r = length(q);
+        if kind == 0.0 {
+            // The geometry ends exactly at the lid margins. The tangent
+            // length carries the local shadow of the overhanging lid.
+            let lid = clamp(length(i.tan), 0.35, 1.0);
+            let aa = clamp(0.47 * max(fw.x, fw.y), 0.005, 0.17);
+            let way = q / max(r, 0.001);
+            let fibre = cloud(vec3(way * 10.0, r * 5.0))
+                + 0.5 * cloud(vec3(way * 24.0, r * 3.0 + 5.0));
+            let detail = 1.0 - smoothstep(0.036, 0.13, aa);
+            let grain_iris = mix(0.76, fibre, detail);
+            let inner = 1.0 - smoothstep(0.2, 0.38, r);
+            let limbal = smoothstep(0.365, 0.452, r);
+            var iris = i.col * (0.58 + 0.72 * grain_iris);
+            iris = mix(iris, iris * vec3(1.5, 1.11, 0.66), 0.42 * inner);
+            iris *= 1.0 - 0.74 * limbal;
+            // The iris is behind a clear cornea: the lower half catches
+            // a little more light than the top, even on grey days.
+            iris *= 1.0 - 0.41 * smoothstep(-0.2, 0.33, q.y);
+            let pupil = vec3(0.0034, 0.0027, 0.0024);
+            let pupil_radius = 0.205 + 0.014 * (grain_iris - 0.75) * detail;
+            let disc = mix(pupil, iris, smoothstep(pupil_radius - aa, pupil_radius + aa, r));
+            let ends = smoothstep(0.53, 1.13, abs(q.x));
+            let veins = (1.0 - smoothstep(0.01, 0.065, abs(cloud(vec3(q * 8.0, 6.0)) - 0.5)))
+                * detail * smoothstep(0.51, 0.92, r);
+            let white = mix(vec3(0.405, 0.369, 0.32), vec3(0.285, 0.146, 0.118),
+                clamp(0.88 * ends + 0.25 * veins, 0.0, 1.0));
+            col = mix(disc, white, smoothstep(0.458 - aa, 0.458 + aa, r));
+            col *= lid * (1.0 - 0.21 * ends);
+            let sky = open_sky(i.world, n);
+            let view = normalize(F.eye.xyz - i.world);
+            let eye_light = light(i.world, n, n, col, 0.36, 0.0, sky, 1.0);
+            // A small reflected patch of bright sky. Using the reflection
+            // vector makes it travel over the cornea as the viewer moves.
+            let reflected = reflect(-view, n);
+            // The visible cornea is only a few millimetres high.
+            // Reflect a low patch of the sky, not the hidden zenith.
+            let half_vec = normalize(view + normalize(vec3(-0.31, 0.285, 0.91)));
+            let glint_d = length(n - half_vec);
+            let glint_size = 0.054 + aa * 0.47;
+            let glint = (1.0 - smoothstep(glint_size * 0.32, glint_size + aa, glint_d))
+                * (0.06 / max(glint_size, 0.06));
+            let reflection = smoothstep(0.13, 0.68, reflected.y) * 0.024;
+            let environment = mix(0.19 * indoors(), F.air.light, smoothstep(0.0, 0.65, sky));
+            let shine = vec3(0.88, 0.945, 1.0) * (0.48 * glint + reflection)
+                * environment * lid;
+            let contact = 0.79 + 0.21 * lid;
+            return finish(eye_light * contact + shine, i.world);
+        }
         let e = max(fw.y, 0.004);
         let way = q / max(r, 0.001);
         let ray = cloud(vec3(way * 9.0, r * 7.0)) * 0.7 + cloud(vec3(way * 23.0, r * 3.0)) * 0.5;
@@ -518,23 +608,99 @@ fn grade(c0: vec3<f32>) -> vec4<f32> {
 /// Hair: strands side by side on a strip, each with its own width, colour and end.
 @fragment fn fs_hair(i: Out) -> @location(0) vec4<f32> {
     let e = fwidth(i.uv.x);
+    let along_px = fwidth(i.uv.y);
+    if i.uv.x < 0.0 {
+        // Portrait hair. Negative u encodes a lock number and a
+        // continuous coordinate across the full width of the card.
+        let id = floor((-i.uv.x - 1.0) * 0.5);
+        let across = clamp(-i.uv.x - 1.5 - 2.0 * id, 0.0, 1.0);
+        let count = max(floor(i.uv.y * 0.5), 1.0);
+        let along = clamp(i.uv.y - count * 2.0 - 0.5, 0.0, 1.0);
+        let own_lock = hash2(vec2(id, 18.0));
+        let phase = own_lock.x * 6.28319;
+        let bundle = across * count;
+        let curve = 0.19 * sin(phase + along * 5.1)
+            + 0.075 * sin(phase * 3.0 + along * 11.0);
+        let fibre_u = bundle + curve;
+        let own_fibre = hash2(vec2(floor(fibre_u) + id * 19.0, 5.0));
+        let fibre_px = max(e * count, 0.001);
+        let resolved = 1.0 - smoothstep(0.38, 1.28, fibre_px);
+
+        // An irregular, tapered boundary rather than a set of small
+        // rectangles ending at the same height. In the dense middle
+        // of a lock, do not dither pixels which are effectively opaque.
+        let root = 0.55 + 0.45 * smoothstep(0.0, 0.17, along);
+        let fine_end = mix(0.89, 0.74 + 0.26 * own_fibre.x, resolved);
+        let tips = 1.0 - smoothstep(0.61, 1.02, along);
+        let fray = 0.065 * sin(phase + along * 12.0)
+            + 0.035 * sin(phase * 1.7 + along * 23.0);
+        let half_width = root * (0.24 + 0.26 * tips);
+        let edge_d = half_width - abs(across - 0.5 + fray * (0.38 + 0.62 * along));
+        let edge_aa = clamp(e * 0.58, 0.012, 0.19);
+        let border = smoothstep(-edge_aa, edge_aa + 0.023, edge_d);
+        let end_aa = clamp(along_px, 0.008, 0.12);
+        let end_fade = 1.0 - smoothstep(fine_end - 0.09 - end_aa, fine_end + end_aa, along);
+        let gap = abs(fract(fibre_u) - 0.5);
+        let cuts = smoothstep(0.36, 0.49, gap) * resolved;
+        let fringe = 1.0 - smoothstep(0.015, 0.17, edge_d);
+        let split = cuts * (0.12 + 0.74 * max(fringe, 1.0 - tips));
+        var coverage = border * end_fade * (1.0 - split);
+        if edge_d > 0.1 && along < 0.63 {
+            coverage = 1.0;
+        }
+        if coverage < 0.025 { discard; }
+
+        // Longitudinal streaks within a lock. Broad shifts in colour
+        // live in model space, so neighbouring cards agree about them.
+        let q = i.own - vec3(0.0, 1.652, 0.008);
+        let mass = cloud(q * 37.0);
+        let grain_hair = cloud(q * 89.0 + 3.1);
+        let fibre = mix(1.0, 0.82 + 0.36 * own_fibre.y, resolved);
+        let ridge = 1.0 + resolved * 0.055 * cos(6.28319 * fibre_u);
+        let depth = 0.89 + 0.155 * mass + 0.065 * grain_hair;
+        let hair_col = i.col * depth * fibre * ridge;
+
+        let v = normalize(F.eye.xyz - i.world);
+        let t = normalize(i.tan);
+        let up = normalize(i.nor);
+        let base_n = normalize(up + v * 0.42);
+        let strand_n = normalize(base_n - 0.38 * t * dot(base_n, t)
+            + t * (own_fibre.y - 0.5) * 0.105 * resolved);
+        let sky = open_sky(i.world, up);
+        let lit = light(i.world, up, strand_n, hair_col, 0.65, 0.0, sky, 1.0);
+        // Cut the broad white grazing rim on dark hair, while keeping
+        // the fine changes of value which describe the comb direction.
+        let grazing = 1.0 - clamp(dot(strand_n, v), 0.0, 1.0);
+        let dark_hair = 1.0 - smoothstep(0.025, 0.2, hair_col.r);
+        let rim_guard = 1.0 - 0.48 * dark_hair * grazing * grazing;
+        let broad = 0.955 + 0.105 * up.y;
+        return vec4(finish(lit * broad * rim_guard, i.world).rgb, coverage);
+    }
     let own = hash2(vec2(floor(i.uv.x), 3.0));
     let more = hash2(vec2(floor(i.uv.x), 11.0));
-    let end = 0.6 + 0.42 * own.x;
-    let left = 1.0 - smoothstep(0.35 * end, end, i.uv.y);
-    let wide = (0.2 + 0.3 * own.y) * (0.25 + 0.75 * left) * step(i.uv.y, end);
-    let off = abs(fract(i.uv.x) - 0.5 - 0.16 * sin(i.uv.y * 8.0 + own.x * 40.0));
-    // Thinner than a pixel, only their share of it counts. A little extra, as nobody is see-through.
+    let end = 0.72 + 0.31 * own.x;
+    let left = 1.0 - smoothstep(0.52 * end, end, i.uv.y);
+    let wide = (0.29 + 0.21 * own.y) * (0.15 + 0.85 * left) * step(i.uv.y, end);
+    let off = abs(fract(i.uv.x) - 0.5 - 0.115 * sin(i.uv.y * 7.0 + own.x * 40.0));
     let sharp = clamp((wide - off) / max(e, 0.001) + 0.5, 0.0, 1.0);
-    let cover = mix(sharp, min(wide * 2.7, 1.0), smoothstep(0.5, 1.1, e)) * smoothstep(0.0, 0.04, i.uv.y + 0.02);
+    // Once several strands fit in one pixel, use the coverage of a
+    // whole lock instead of selecting one random strand from that pixel.
+    let average = 0.94 * (1.0 - smoothstep(0.56, 1.0, i.uv.y));
+    let cover = mix(sharp, average, smoothstep(0.45, 1.45, e))
+        * smoothstep(0.0, 0.035, i.uv.y + 0.025);
     if cover <= 0.03 { discard; }
     // Light runs along the strand: tilt the normal round it, and shift the shine from one to the next.
     let t = normalize(i.tan);
     let v = normalize(F.eye.xyz - i.world);
     let up = normalize(i.nor);
-    let n = normalize(up * 0.8 + 0.35 * v + t * 0.5 * (more.x - 0.5));
-    let col = i.col * mix(1.0, 0.45 + 1.0 * more.y, 1.0 - smoothstep(0.7, 1.4, e));
-    return vec4(finish(light(i.world, up, normalize(n - 0.6 * t * dot(n, t)), col, 0.45, 0.0, open_sky(i.world, up), 1.0), i.world).rgb, cover);
+    let resolved = 1.0 - smoothstep(0.55, 1.35, e);
+    let n = normalize(up * 0.9 + 0.29 * v + t * 0.32 * (more.x - 0.5) * resolved);
+    let col = i.col * mix(1.0, 0.7 + 0.58 * more.y, resolved);
+    let strand_n = normalize(n - 0.7 * t * dot(n, t));
+    let sky = open_sky(i.world, up);
+    let lit = light(i.world, up, strand_n, col, 0.57, 0.0, sky, 1.0);
+    let broad = 0.91 + 0.15 * up.y;
+    return vec4(finish(lit * broad, i.world).rgb, cover);
 }
 
 /// Steps to the next pixel, in the world and on the model.
@@ -603,6 +769,50 @@ fn pores(p: vec3<f32>, px: f32, uv: vec2<f32>) -> vec2<f32> {
         let pit = smoothstep(0.62, 0.8, cloud(p * 820.0)) * near;
         h -= 0.00014 * pit;
         dark += 0.12 * pit;
+    }
+    if uv.x >= 11.5 {
+        let q = p - vec3(0.0, 1.652, 0.008);
+        let x = abs(q.x);
+        let age = uv.y;
+        let visible = 1.0 - smoothstep(0.0015, 0.0045, px);
+        let forehead = smoothstep(0.021, 0.031, q.y)
+            * (1.0 - smoothstep(0.052, 0.072, q.y))
+            * (1.0 - smoothstep(0.027, 0.054, x)) * smoothstep(0.038, 0.067, q.z);
+        let warp = cloud(vec3(q.x * 60.0, q.y * 32.0, 7.0 + age * 4.0));
+        let level = q.y + 0.003 * warp + 0.0035 * sin(q.x * 46.0 + age)
+            + 0.0012 * sin(q.x * 119.0 + 2.0 * age);
+        let wrinkle = 1.0 - smoothstep(0.025, 0.16, abs(fract(level * 113.0) - 0.5));
+        let crow = vec2(x - 0.043, q.y + 0.002);
+        let fan = smoothstep(0.003, 0.009, crow.x)
+            * (1.0 - smoothstep(0.015, 0.026, length(crow)))
+            * (1.0 - smoothstep(0.006, 0.015, abs(crow.y)))
+            * smoothstep(0.025, 0.05, q.z);
+        let ray = atan2(crow.y, max(crow.x, 0.0001)) * 2.48 + 0.23 * warp;
+        let creased = 1.0 - smoothstep(0.04, 0.23, abs(fract(ray) - 0.5));
+        let worry = (1.0 - smoothstep(0.0004, 0.0017,
+            abs(x - 0.0047 - 0.0018 * warp - 0.12 * (q.y - 0.02))))
+            * smoothstep(0.008, 0.019, q.y)
+            * (1.0 - smoothstep(0.026, 0.042, q.y))
+            * smoothstep(0.06, 0.08, q.z);
+        let folds = clamp(wrinkle * forehead * (0.43 + 0.57 * warp)
+            + fan * creased + 0.8 * worry, 0.0, 1.0)
+            * age * visible;
+        h -= 0.00046 * folds;
+        dark += 0.26 * folds;
+        // Local density was calculated on the actual jaw and upper lip
+        // when the mesh was built. It therefore follows long and short
+        // faces, the mouth corners and the shape of the beard.
+        // The .375 guard interval is intentional. Never decode zero
+        // stubble with fract at an integer interpolation boundary.
+        let band = floor((uv.x - 12.0) * 0.5);
+        let density = clamp(uv.x - 12.375 - 2.0 * band, 0.0, 1.0);
+        let stubble = max(density - 0.002, 0.0);
+        let resolved = 1.0 - smoothstep(0.00055, 0.0018, px);
+        let whisker = smoothstep(0.62, 0.81, cloud(q * vec3(1020.0, 670.0, 1020.0)));
+        let patchy = 0.73 + 0.44 * cloud(q * 105.0);
+        dark += stubble * patchy * (0.145 + 0.45 * mix(0.22, whisker, resolved));
+        h += stubble * whisker * 0.000085 * resolved;
+        return vec2(h, min(dark, 0.77));
     }
     if uv.x >= 10.0 {
         let q = p - vec3(0.0, 1.652, 0.008);

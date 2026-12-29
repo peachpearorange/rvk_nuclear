@@ -156,37 +156,193 @@ impl Chunks {
 pub const HUSH: f32 = 25.0;
 pub const SAID: f32 = 240.0;
 /// Something to say to you as you walk by. `dice` from 0 to 1.
-pub fn remark(pl: &Player, sky: &Weather, lamp: bool, dice: f32) -> &'static str {
+pub fn remark(who: Who, pl: &Player, sky: &Weather, lamp: bool, dice: f32) -> &'static str {
+    use crate::quest::Mark;
     let night = !(6.0..19.0).contains(&sky.hour);
     let has = |w: fn(&Who) -> bool| pl.friends.iter().any(|f| f.follows && w(&f.who));
+    let marked = |m| pl.marks.contains(&m);
     let gun = pl.weapon.weapon().is_some_and(|w| w.ammo.is_some());
-    // What there is to see, before the small talk.
+    let pick = |l: &[&'static str], k: f32| l[(k * l.len() as f32) as usize % l.len()];
+
+    // These two have particular reasons not to call out to strangers.
+    match who {
+        Who::Halldor => return pick(&[
+            "Það var gott að fá að standa aðeins.",
+            "Ég var alveg búinn að gleyma hvað gólfið brakar.",
+            "Þú mátt alveg sofa lengur mín vegna.",
+        ], dice),
+        Who::Geiri => return if marked(Mark::Teacher) {
+            "Átta. Hún mundi meira að segja eftir einkunninni."
+        } else if has(|w| *w == Who::Hekla) {
+            "Hekla? Ekki veifa. Ég sé þig alveg."
+        } else {
+            pick(&["Ekki líta í áttina að Hlemmi.", "Ég sá þig ekki. Haltu áfram.", "Lágt, ef þú ætlar að segja eitthvað."], dice)
+        },
+        _ => {}
+    }
+
+    if sky.sky == Sky::RadStorm {
+        return pick(&[
+            "Komdu þér undir þak! Heyrirðu ekki í mælinum?",
+            "Inn með þig! Það er að skella á.",
+            "Ekki bíða eftir að þetta gangi yfir. Farðu inn!",
+        ], dice);
+    }
+
     let seen = [
-        (sky.sky == Sky::RadStorm, "Inn með þig! Stormurinn er skollinn á."),
-        (pl.hp < pl.max_hp() * 0.4, "Þér blæðir. Láttu líta á þetta."),
-        (!pl.away && gun, "Settu byssuna niður. Hér skýtur enginn neinn."),
-        (!pl.away && !gun, "Hvað ætlarðu að gera við þetta?"),
-        (pl.lame(Limb::Leg), "Þú haltrar. Er fóturinn brotinn?"),
-        (pl.rads > 300.0, "Þú lyktar eins og gígurinn. Ekki koma nær."),
-        (pl.wear.contains(&Item::GasMask), "Taktu grímuna af þér svo ég sjái framan í þig."),
-        (has(|w| w.is_bot()), "Er þetta vélmenni með þér? Haltu því frá mér."),
-        (has(|w| *w == Who::Hekla), "Er þetta ekki ein af Tollurunum?"),
-        (lamp && !night, "Þú gleymdir að slökkva ljósið."),
-        (lamp && night, "Ekki lýsa beint í augun á mér."),
-        (pl.sneak, "Ég sé þig alveg."),
+        (pl.hp < pl.max_hp() * 0.4, "Bíddu við. Þér blæðir í gegnum fötin."),
+        (!pl.away && gun, "Viltu beina hlaupinu eitthvað annað?"),
+        (!pl.away && !gun, "Það er óþarfi að hafa þetta á lofti hérna."),
+        (pl.lame(Limb::Leg), "Þú stígur varla í fótinn. Má ekki líta á hann?"),
+        (pl.rads > 300.0, "Það fer allt að tifa þegar þú kemur nálægt."),
+        (pl.wear.contains(&Item::GasMask), "Ég heyri illa í þér í gegnum grímuna."),
+        (has(|w| w.is_bot()), "Ég vona að vélin þín viti að við erum vinir."),
+        (has(|w| *w == Who::Hekla), "Er þetta hún Hekla? Ég hélt hún væri enn hjá Tollurunum."),
+        (lamp && !night, "Það er dagur. Þú getur sparað ljósið."),
+        (lamp && night, "Æ, ekki beint í augun á mér."),
+        (pl.sneak, "Það brakar í öllu hérna. Ég heyrði í þér."),
     ];
     let seen: Vec<&str> = seen.into_iter().filter(|s| s.0).map(|s| s.1).collect();
-    let small: &[&str] = match sky.sky {
-        _ if night && sky.sky == Sky::Clear => &["Norðurljósin eru falleg í kvöld.", "Komdu að eldinum. Það er kalt í kvöld."],
-        _ if night => &["Það er ekki óhætt að vera á ferli í myrkrinu.", "Komdu að eldinum. Það er kalt í kvöld."],
-        Sky::Rain => &["Enn rignir. Ekkert þak í þessari borg er þétt.", "Farðu inn úr rigningunni."],
-        Sky::Snow => &["Sporin þín sjást í snjónum. Mundu það.", "Það snjóar. Þá heyrist minna í öllu."],
-        Sky::Fog => &["Í svona þoku heyrir maður í þeim áður en maður sér þá.", "Farðu varlega í þokunni."],
-        _ => &["Ég heyrði skot í nótt.", "Fylgstu með hröfnunum. Þeir finna alltaf þá dauðu.", "Það er gott veður í dag. Það endist ekki.", "Refirnir eru farnir að koma nær á nóttunni."],
+    if !seen.is_empty() && dice < 0.45 {
+        return pick(&seen, dice / 0.45);
+    }
+
+    // Let the same people sound like themselves outside a conversation.
+    let own: &[&str] = match who {
+        Who::Sigrun if marked(Mark::Laundry) => &[
+            "Ég fann aftur lykt af sápu í morgun.",
+            "Ég á hreint lak handa þér ef þig vantar.",
+        ],
+        Who::Sigrun if marked(Mark::NoSigrun) => &[
+            "Ég þarf að minna Bjarka á fimmtudaginn.",
+            "Það má alveg vekja mig ef það er eitthvað.",
+        ],
+        Who::Sigrun => &[
+            "Heyrðu, má ég... Æ, ég ætlaði ekki að trufla þig.",
+            "Það er alltaf pláss fyrir einn í viðbót.",
+            "Láttu mig vita ef þig vantar að vera í friði.",
+        ],
+        Who::Bjarki if pl.hp < pl.max_hp() * 0.75 => &[
+            "Komdu aðeins hingað. Ég vil sjá þetta sár.",
+            "Þetta hefði nú mátt sýna mér fyrr.",
+        ],
+        Who::Bjarki => &[
+            "Mundu að bursta. Já, mér er alvara.",
+            "Ég á ennþá nokkra græna plástra.",
+            "Ef Sigrún spyr þá er ég í mat.",
+        ],
+        Who::Una => &[
+            "Nú sé ég bara annað skipið.",
+            "Stundum er bjartara undir sjónum en yfir honum.",
+            "Sestu ef þú vilt. Ég þarf ekkert að tala.",
+        ],
+        Who::Stella => &[
+            "Stígðu ekki í lykkjuna á kaðlinum.",
+            "Það er komið líf í sjóinn aftur.",
+            "Ég læt eitt ljós loga fram á morgun.",
+        ],
+        Who::Gunnar => &[
+            "Þetta er ágætis mold. Ég hef séð hana verri.",
+            "Nú er refurinn aftur farinn að raða rófunum.",
+            "Það er óþarfi að standa í beðinu.",
+        ],
+        Who::Kari => &[
+            "Þú manst reglurnar. Eða það segjum við.",
+            "Það á víst að fara að endurskoða hliðið.",
+            "Hafðu augun hjá þér ef þú ferð að Hlemmi.",
+        ],
+        Who::Ragna => &[
+            "Ég er að hugsa um að boða til fundar.",
+            "Mig vantar eina sæmilega löm ef þú rekst á slíka.",
+            "Það er enginn búinn að sækja um starfið enn.",
+        ],
+        Who::Otto if marked(Mark::Third) => &[
+            "Nú heyri ég alla þrjá tónana.",
+            "Það er þessi þögn á eftir sem ég skil ekki.",
+        ],
+        Who::Otto => &[
+            "Uss. Nú kemur það aftur.",
+            "Hún er volg ennþá.",
+            "Ég er ekkert að gera við hana. Bara að hlusta.",
+        ],
+        Who::Disa => &[
+            "Þú mátt alveg sitja hérna án þess að kaupa neitt.",
+            "Ef einhver spyr þá er þetta kaffihús.",
+            "Ég myndi nú ekki segja nei við einum kaffibolla.",
+        ],
+        Who::Isleifur => &[
+            "Hvað er klukkan hjá þér? Svona upp á sekúndu.",
+            "Ég ætla að prófa einu sinni enn að reikna þetta.",
+            "Klukkan sjö. Ekki mínútu seinna.",
+        ],
+        Who::Marteinn if marked(Mark::Played) => &[
+            "Hlustaðu. Nú fer hann að tala um veðrið.",
+            "Það er dálítið suð í lokin. Það á að vera þarna.",
+        ],
+        Who::Marteinn if marked(Mark::Dance) => &[
+            "Og til hliðar. Og saman.",
+            "Þú ert að ganga í takt. Tókstu eftir því?",
+        ],
+        Who::Marteinn => &[
+            "Ég held að nálin eigi eftir að endast okkur.",
+            "Einn, tveir, þrír. Einn, tveir, þrír.",
+        ],
+        Who::Hekla => &[
+            "Ef þú ætlar langt máttu láta mig vita.",
+            "Kári sér um hliðið. Ég stend bara hérna.",
+        ],
+        Who::Thordis => &[
+            "Við gerum við flest. Það má alltaf semja um greiðslurnar.",
+            "Ég tek við kvörtunum hérna.",
+        ],
+        Who::Lulli => &[
+            "Bíddu aðeins. Ég er að telja.",
+            "Það er opið. Það er alltaf opið.",
+            "Ef þetta er út af reikningi getum við talað saman.",
+        ],
+        w if w == crate::stories::HELGI.0 => &[
+            "Ekki líta niður. Það er betra að horfa beint fram.",
+            "Ég sé alveg niður á götu héðan.",
+        ],
+        _ => &[],
     };
-    let pick = |l: &[&'static str], k: f32| l[(k * l.len() as f32) as usize % l.len()];
-    // Mostly about you, if there is anything about you.
-    if !seen.is_empty() && dice < 0.7 { pick(&seen, dice / 0.7) } else { pick(small, dice.fract() * 7.3 % 1.0) }
+    if !own.is_empty() && (seen.is_empty() && dice < 0.7 || !seen.is_empty() && dice < 0.85) {
+        return pick(own, (dice * 7.3).fract());
+    }
+
+    let small: &[&str] = match sky.sky {
+        Sky::Rain => &[
+            "Það lekur alltaf á nýjum stað.",
+            "Komdu inn úr rigningunni ef þú vilt.",
+            "Maður hefði átt að hengja út í gær.",
+        ],
+        Sky::Snow => &[
+            "Það er hægt að elta þig alla leið heim í þessu færi.",
+            "Það heyrist svo lítið í þeim þegar það snjóar.",
+            "Nú sést loksins hvað fer hér um á nóttunni.",
+        ],
+        Sky::Fog => &[
+            "Í svona þoku treysti ég frekar eyrunum.",
+            "Það er stutt í næstu vörðu. Þótt hún sjáist ekki.",
+        ],
+        _ if night && sky.sky == Sky::Clear => &[
+            "Sástu norðurljósin áðan?",
+            "Komdu nær eldinum. Það er farið að kólna.",
+            "Það er skrýtið hvað maður sér langt á svona kvöldum.",
+        ],
+        _ if night => &[
+            "Þú mátt alveg bíða hérna eftir að birti.",
+            "Ég hélt allir væru komnir heim.",
+            "Það er einhver á ferli hérna. Fyrir utan þig, meina ég.",
+        ],
+        _ => &[
+            "Heyrðirðu líka skothríðina í nótt?",
+            "Krummarnir eru búnir að finna eitthvað.",
+            "Góðan daginn. Það er nú hægt að segja það í dag.",
+            "Ég sá ref á leiðinni hingað. Sá mig líka.",
+        ],
+    };
+    pick(small, (dice * 7.3).fract())
 }
 
 #[cfg(test)]

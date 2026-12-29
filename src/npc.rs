@@ -815,7 +815,7 @@ pub fn think(g: &mut Game) {
                 (n.nap, n.up) = (false, 45.0);
             } else if flat < 4.5 && !n.nap && pl.hush == 0.0 && n.said == 0.0 && *mode == Mode::Play && !guard && pl.dead == 0.0 && solids.sees(city, n.pos + Vec3::Y * 0.9, eye) {
                 (pl.hush, n.said) = (routine::HUSH, routine::SAID);
-                log.say(format!("{}: {}", who.name(), routine::remark(pl, sky, *lamp_on, fastrand(n.dice(now)))));
+                log.say(format!("{}: {}", who.name(), routine::remark(who, pl, sky, *lamp_on, fastrand(n.dice(now)))));
             }
             if talk || guard {
                 n.act(Act::Idle);

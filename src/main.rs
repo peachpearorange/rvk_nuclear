@@ -40,6 +40,7 @@ mod player;
 mod quest;
 mod ravens;
 mod relief;
+mod rest;
 mod robots;
 mod routine;
 mod save;
@@ -127,6 +128,7 @@ pub struct Game {
     pub fx: effects::Effects,
     pub flock: ravens::Flock,
     pub sky: weather::Weather,
+    pub rest: rest::Rest,
     /// Where dying takes you back to.
     pub save: Option<save::Save>,
     pub snd: sound::Sounds,
@@ -168,7 +170,7 @@ impl Game {
         let save = save::last();
         Game {
             input: default(), city, blast, cover, shade, church, sites, scenes, solids: default(), chunks, pop, npcs: vec![], pl, quest: default(), machine: default(), rig: default(), film: default(), boxes: default(), found: default(),
-            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, looting: None, search: None, route: None, eaten: default(), sell: false, tab: 0, branch: 0, bench: 0, hold: 0.0, target: default(), map: default(), holo: default(), pad: default(), desk: default(), log, fx: effects::Effects::new(), flock: default(), sky: weather::Weather::new(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
+            mode: if save.is_some() { Mode::Start } else { Mode::Play }, save, last_mode: default(), cur: 0, looting: None, search: None, route: None, eaten: default(), sell: false, tab: 0, branch: 0, bench: 0, hold: 0.0, target: default(), map: default(), holo: default(), pad: default(), desk: default(), log, fx: effects::Effects::new(), flock: default(), sky: weather::Weather::new(), rest: default(), snd: sound::Sounds::new(), hurt: (0.0, 0.0),
             lamp_on: false, placed: false, ready: false, busy: false, tick: 0.0, t: 0.0, dt: 0.0,
         }
     }
@@ -204,7 +206,7 @@ impl Game {
         ravens::step(self);
         let ears = self.pl.eye();
         self.snd.hear(ears, self.pl.turn() * Vec3::X, |p| self.solids.sees(&self.city, ears, p));
-        if let Some((lo, size)) = self.shade.step(weather::sun(self.sky.hour), &mut self.cover.img) {
+        if let Some((lo, size)) = self.shade.step(weather::sun(self.sky.hour), self.mode == Mode::Rest, &mut self.cover.img) {
             gfx.patch(&self.cover.img, lo, size);
         }
     }
@@ -239,6 +241,7 @@ impl Game {
         let mut near: Vec<_> = self.chunks.lights().filter(|l| l.at.distance(s.eye) < 80.0).copied().collect();
         near.sort_by(|a, b| a.at.distance_squared(s.eye).total_cmp(&b.at.distance_squared(s.eye)));
         s.lights.extend(near.into_iter().take(MAX_LIGHTS - s.lights.len()));
+        s.blur = self.mode == Mode::Rest;
         let ui = if bare { vec![] } else { ui::draw(self, atlas, w, h, s.fov) };
         gfx.render(&mut s, &ui, atlas);
     }

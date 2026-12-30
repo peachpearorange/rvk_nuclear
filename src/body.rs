@@ -77,6 +77,10 @@ impl Needs {
             }
         }
     }
+    /// Sleep this long, before the hours pass: eight are enough for anyone.
+    pub fn rest(&mut self, h: f32) {
+        self.sleep = (self.sleep.min(SLEEP) - h * SLEEP / 8.0).max(0.0) - h;
+    }
     /// Close a wound. Does nothing for one that has gone bad.
     pub fn bind(&mut self) -> bool {
         self.wound.take().is_some()
@@ -200,6 +204,12 @@ mod tests {
         pl.needs.pass(14.0, &mut log);
         assert!(log.0.len() == 3 && pl.max_hp() == 75.0);
         assert_eq!(pl.state(), "HUNGUR   ÞORSTI   ÞREYTA");
+        for left in [22.5, 0.0] {
+            let h = if left > 0.0 { 2.0 } else { 6.0 };
+            pl.needs.rest(h);
+            pl.needs.pass(h, &mut log);
+            assert!(pl.needs.sleep == left && !pl.needs.tired());
+        }
         pl.needs = Needs::default();
         // A wound that is seen to is harmless, one that isn't goes bad.
         (0..200).for_each(|i| pl.struck(0.0, i as f32 / 200.0, &mut log));

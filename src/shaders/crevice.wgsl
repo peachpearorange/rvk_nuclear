@@ -58,3 +58,15 @@ fn shorter(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
     let ao = mix(s.x / s.y, 1.0, smoothstep(FAR * 0.4, FAR, z));
     return vec4(vec3(ao), 1.0);
 }
+/// The whole picture out of focus, while you wait. Here the third binding is the picture itself.
+@fragment fn blur(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    let top = vec2<i32>(textureDimensions(half_ao)) - 1;
+    let r = f32(top.y) * 0.012;
+    var s = vec3(0.0);
+    for (var i = 0; i < 48; i++) {
+        let a = f32(i) * 2.39996;
+        let o = vec2(cos(a), sin(a)) * r * sqrt((f32(i) + 0.5) / 48.0);
+        s += textureLoad(half_ao, clamp(vec2<i32>(at.xy + o), vec2(0), top), 0).rgb;
+    }
+    return vec4(s / 48.0, 1.0);
+}

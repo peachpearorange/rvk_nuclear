@@ -623,13 +623,14 @@ impl Shade {
         });
         Shade { top, size: UVec2::new(img.w, img.h), px, sun: Vec3::ZERO, next: 0, line: vec![] }
     }
-    /// Carry on, and say which part of the mask is new: its corner and size.
-    pub fn step(&mut self, sun: Vec3, img: &mut Pixels) -> Option<(UVec2, UVec2)> {
+    /// Carry on, and say which part of the mask is new: its corner and size. While the sun races, as when you
+    /// wait, it follows as well as it can: starting over all the time would stop the game again and again.
+    pub fn step(&mut self, sun: Vec3, race: bool, img: &mut Pixels) -> Option<(UVec2, UVec2)> {
         if sun.y <= 0.0 {
             return None;
         }
         // After you sleep all of it is wrong. At sunrise too, but then there is time before the sun is bright enough to tell.
-        let jump = sun.y > 0.05 && sun.dot(self.sun) < 0.99;
+        let jump = !race && sun.y > 0.05 && sun.dot(self.sun) < 0.99;
         if jump {
             self.next = 0;
         }
@@ -644,7 +645,7 @@ impl Shade {
             self.line = vec![0.0; size.y as usize];
         }
         let h = self.size.y as usize;
-        let (first, end) = (self.next, if jump { size.x } else { (self.next + LINES).min(size.x) });
+        let (first, end) = (self.next, if jump { size.x } else { (self.next + if race { 2 * LINES } else { LINES }).min(size.x) });
         let at = |u: u32| if to.x < 0.0 { u } else { size.x - 1 - u };
         for u in first..end {
             let cell = |u: u32, v: usize| if across { (at(u) as usize, v) } else { (v, at(u) as usize) };
@@ -681,7 +682,7 @@ mod tests {
         let mut img = Pixels { w: 40, h: 30, rgba: vec![0; w * h * 4] };
         for hour in [8.0, 9.5, 12.0, 14.0, 16.5] {
             let sun = crate::weather::sun(hour);
-            assert_eq!(s.step(sun, &mut img), Some((UVec2::ZERO, UVec2::new(40, 30))));
+            assert_eq!(s.step(sun, false, &mut img), Some((UVec2::ZERO, UVec2::new(40, 30))));
             let dark = |d: Vec2| { let p = Vec2::new(20.0, 15.0) + d; img.rgba[(p.y.round() as usize * w + p.x.round() as usize) * 4 + 3] };
             let away = -sun.xz().normalize() * 7.0;
             assert!(dark(away) > 0 && dark(-away) == 0, "{hour}: {} {}", dark(away), dark(-away));

@@ -396,6 +396,12 @@ pub fn menus(g: &mut Game) {
         }
         return;
     }
+    if g.mode == Mode::Rest {
+        return crate::rest::step(g);
+    }
+    if g.mode == Mode::Play && g.input.just_pressed(Key::KeyT) {
+        return crate::rest::wait(g);
+    }
     let me = g.pl.pos.xz() + crate::stories::drift(g);
     let Game { input: keys, mode, cur, tab, branch, bench, hold, pl, quest, machine, rig, log, snd, chunks, last_mode: last, map, city, dt, boxes, sell, t, npcs, .. } = g;
     if *mode != Mode::Start && keys.just_pressed(Key::Tab) || keys.just_pressed(Key::Escape) && !matches!(*mode, Mode::Play | Mode::Start) {
@@ -693,6 +699,7 @@ pub fn draw(g: &mut Game, atlas: &mut Atlas, w: u32, h: u32, fov: f32) -> Vec<Ui
                 u.text(w - 40.0, h - 50.0, 18.0, 1.0, "BIL: sleppa");
             }
         }
+        Mode::Rest => rest(g, &mut u),
         m => panel(g, &mut u, m),
     }
     let mut all = u.v;
@@ -895,6 +902,24 @@ fn talk(g: &Game, u: &mut Ui, who: Who, node: u32) {
     }
 }
 
+/// The time, and how many hours to let go by or how many are left.
+fn rest(g: &Game, u: &mut Ui) {
+    let (r, w, h) = (&g.rest, 480.0, 178.0);
+    let (x, y) = ((u.w - w) / 2.0, (u.h - h) / 2.0);
+    let mid = u.w / 2.0;
+    u.rect(x, y, w, h, [0, 8, 4, 205]);
+    let m = (g.sky.hour * 60.0) as u32;
+    u.text(mid, y + 12.0, 26.0, 0.5, &format!("KL. {:02}:{:02}", m / 60, m % 60));
+    let run = r.left > 0.0;
+    let n = if run { r.left.ceil() as u32 } else { r.hours };
+    u.text(mid, y + 58.0, 23.0, 0.5, &format!("{} {n} KLST.", if run { "EFTIR:" } else if r.bed.is_some() { "SOFA Í" } else { "BÍÐA Í" }));
+    let share = if run { r.left } else { r.hours as f32 } / crate::rest::MOST as f32;
+    u.rect(x + 30.0, y + 98.0, w - 60.0, 13.0, DIM);
+    u.rect(x + 32.0, y + 100.0, (w - 64.0) * share, 9.0, GREEN);
+    let help = if run { "TAB: hætta" } else if r.bed.is_some() { "A/D eða hjól: velja   E: sofa   TAB: hætta við" } else { "A/D eða hjól: velja   E: bíða   TAB: hætta við" };
+    u.text(mid, y + 138.0, 18.0, 0.5, help);
+}
+
 /// The little menu over a body.
 fn choice(g: &Game, u: &mut Ui, id: u64) {
     let (w, size) = (330.0, 21.0);
@@ -979,7 +1004,7 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
         Mode::Computer(n, _) => format!("TÖLVA: {}", PAGES[n].title),
         Mode::Disk(n) => format!("DISKLINGUR: {}", DISKS[n].title),
         Mode::Start => "REYKJAVÍK NUCLEAR".into(),
-        Mode::Play | Mode::Talk(..) | Mode::Corpse(_) | Mode::Intro => String::new(),
+        Mode::Play | Mode::Talk(..) | Mode::Corpse(_) | Mode::Intro | Mode::Rest => String::new(),
     };
     u.text(x, y + 14.0, 26.0, 0.0, &title);
     let help = match mode {
@@ -996,7 +1021,7 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
         Mode::Disk(_) => "E: til baka   TAB: loka",
         Mode::Start => "W/S eða hjól: velja   E: byrja",
         Mode::Play | Mode::Talk(..) | Mode::Intro => "",
-        Mode::Corpse(_) => "",
+        Mode::Corpse(_) | Mode::Rest => "",
     };
     u.text(x, y + h - 32.0, 18.0, 0.0, help);
     if mode == Mode::Map {

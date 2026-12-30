@@ -22,6 +22,7 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 | G | throw a grenade |
 | C | sneak, and stand up again |
 | F | light |
+| T | wait, up to a day (not near enemies or in radiation) |
 | Tab, M, P | items, map, perks (Q switches between them and the quests), on a console that runs on plutonium |
 | In lists | W/S or wheel to select (hold to keep going), A/D for the sections of items, perks and the workbench |
 | On the map | drag or WASD to move, wheel to zoom, Space to find yourself |
@@ -29,7 +30,7 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 
 A new game opens with a short film (`src/intro.rs`). Space, E, Enter or Esc skips it.
 
-A day takes 48 minutes, as in Fallout 3. Sleeping takes eight hours of it. The sun is up from six to eighteen, and nights are dark.
+A day takes 48 minutes, as in Fallout 3. You choose how long to sleep or wait, up to 24 hours. Eight hours in a bed are a full night's sleep. Waiting shows an hour a second go by (`src/rest.rs`). The sun is up from six to eighteen, and nights are dark.
 
 People live by the clock: they are about by day, sit by the fire in the evening, sleep at night and get under a roof in rain and radiation storms. Wake someone with E if you need to talk. Raiders sleep too, but always leave some on watch.
 

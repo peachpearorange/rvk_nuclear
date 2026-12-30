@@ -117,6 +117,8 @@ pub struct Scene {
     pub mats: Vec<Mat4>,
     pub sprites: Vec<Sprite>,
     pub air: Air,
+    /// Out of focus.
+    pub blur: bool,
 }
 impl Scene {
     /// Draw a model with one matrix per bone.
@@ -163,6 +165,7 @@ struct Pipes {
     ui: RenderPipeline,
     gather: RenderPipeline,
     lay: RenderPipeline,
+    blur: RenderPipeline,
 }
 pub struct Pixels {
     pub w: u32,
@@ -180,6 +183,8 @@ pub struct Gfx {
     depth: TextureView,
     /// Darkness in the crevices at half size, what it is made from, and how it is laid on.
     crevice: (TextureView, [BindGroup; 2]),
+    /// The picture before it is blurred, and for reading it.
+    sharp: (TextureView, BindGroup),
     crevice_layouts: [BindGroupLayout; 2],
     view: Buffer,
     /// Stand-in for the window when there is none.
@@ -366,6 +371,7 @@ impl Gfx {
         let pipes = Pipes {
             gather: whole("gather", &crevice_layouts[0], TextureFormat::Rg16Float, None),
             lay: whole("lay", &crevice_layouts[1], format, Some(BlendState { color: times, alpha: times })),
+            blur: whole("blur", &crevice_layouts[1], format, None),
             world: make("vs_world", "fs_world", w1, true, true),
             world_open: make("vs_world", "fs_world", w1, false, true),
             ground: make("vs_world", "fs_ground", w1, true, true),
@@ -395,7 +401,8 @@ impl Gfx {
         let sprites = buf(512 * size_of::<Sprite>() as u64, BufferUsages::VERTEX);
         let (colour, depth) = targets(&device, &config, samples);
         let crevice = crevices(&device, &config, &crevice_layouts, &view, &depth);
-        let mut g = Gfx { device, queue, surface, config, samples, colour, depth, crevice, crevice_layouts, view, offscreen: None, pipes, frame, frame_bind, insts, insts_bind, insts_layout, shadow_layers, cascades, cascade_bind, cut_bind, ui_bind, ui_size, font, mask, ui_verts, sprites, sun_at: [None; 3], roof_at: None, statics: vec![], models: vec![], drawn: [0; 3] };
+        let sharp = sharps(&device, &config, &crevice_layouts[1], &view, &depth);
+        let mut g = Gfx { sharp, device, queue, surface, config, samples, colour, depth, crevice, crevice_layouts, view, offscreen: None, pipes, frame, frame_bind, insts, insts_bind, insts_layout, shadow_layers, cascades, cascade_bind, cut_bind, ui_bind, ui_size, font, mask, ui_verts, sprites, sun_at: [None; 3], roof_at: None, statics: vec![], models: vec![], drawn: [0; 3] };
         g.resize(w, h);
         g
     }
@@ -408,6 +415,7 @@ impl Gfx {
         }
         (self.colour, self.depth) = targets(&self.device, &self.config, self.samples);
         self.crevice = crevices(&self.device, &self.config, &self.crevice_layouts, &self.view, &self.depth);
+        self.sharp = sharps(&self.device, &self.config, &self.crevice_layouts[1], &self.view, &self.depth);
     }
 
     fn buffers(&self, parts: [&Geo; 4]) -> Buffers {
@@ -620,6 +628,7 @@ impl Gfx {
             None => None,
         };
         let target = shown.as_ref().map_or_else(|| self.offscreen.as_ref().unwrap(), |t| &t.texture).create_view(&Default::default());
+        let scene = if s.blur { &self.sharp.0 } else { &target };
         let mut enc = self.device.create_command_encoder(&Default::default());
         for (k, layer) in self.shadow_layers.iter().enumerate() {
             if if k == 3 { roof_old } else { sun_old[k] } {
@@ -655,7 +664,7 @@ impl Gfx {
         }
         {
             let mut p = enc.begin_render_pass(&RenderPassDescriptor {
-                color_attachments: &[Some(RenderPassColorAttachment { view: &self.colour, depth_slice: None, resolve_target: Some(&target), ops: Operations { load: LoadOp::Clear(Color::BLACK), store: StoreOp::Discard } })],
+                color_attachments: &[Some(RenderPassColorAttachment { view: &self.colour, depth_slice: None, resolve_target: Some(scene), ops: Operations { load: LoadOp::Clear(Color::BLACK), store: StoreOp::Discard } })],
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment { view: &self.depth, depth_ops: Some(Operations { load: LoadOp::Clear(0.0), store: StoreOp::Store }), stencil_ops: None }),
                 ..Default::default()
             });
@@ -702,7 +711,7 @@ impl Gfx {
             p.set_vertex_buffer(0, self.sprites.slice(..));
             p.draw(0..6, 0..s.sprites.len() as u32);
         }
-        for (view, load, pipe, bind) in [(&self.crevice.0, LoadOp::Clear(Color::WHITE), &self.pipes.gather, &self.crevice.1[0]), (&target, LoadOp::Load, &self.pipes.lay, &self.crevice.1[1])] {
+        for (view, load, pipe, bind) in [(&self.crevice.0, LoadOp::Clear(Color::WHITE), &self.pipes.gather, &self.crevice.1[0]), (scene, LoadOp::Load, &self.pipes.lay, &self.crevice.1[1]), (&target, LoadOp::Clear(Color::BLACK), &self.pipes.blur, &self.sharp.1)].into_iter().take(if s.blur { 3 } else { 2 }) {
             let mut p = enc.begin_render_pass(&RenderPassDescriptor { color_attachments: &[Some(RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: Operations { load, store: StoreOp::Store } })], ..Default::default() });
             p.set_pipeline(pipe);
             p.set_bind_group(0, bind, &[]);
@@ -774,6 +783,13 @@ fn crevices(device: &Device, c: &SurfaceConfiguration, layouts: &[BindGroupLayou
     let t = device.create_texture(&TextureDescriptor { label: None, size, mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format: TextureFormat::Rg16Float, usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING, view_formats: &[] }).create_view(&Default::default());
     let all = [BindGroupEntry { binding: 0, resource: view.as_entire_binding() }, BindGroupEntry { binding: 1, resource: BindingResource::TextureView(depth) }, BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&t) }];
     let bind = [0, 1].map(|i| device.create_bind_group(&BindGroupDescriptor { label: None, layout: &layouts[i], entries: &all[..2 + i] }));
+    (t, bind)
+}
+/// Laid out like the crevices are for laying on.
+fn sharps(device: &Device, c: &SurfaceConfiguration, layout: &BindGroupLayout, view: &Buffer, depth: &TextureView) -> (TextureView, BindGroup) {
+    let size = Extent3d { width: c.width, height: c.height, depth_or_array_layers: 1 };
+    let t = device.create_texture(&TextureDescriptor { label: None, size, mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format: c.format, usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING, view_formats: &[] }).create_view(&Default::default());
+    let bind = device.create_bind_group(&BindGroupDescriptor { label: None, layout, entries: &[BindGroupEntry { binding: 0, resource: view.as_entire_binding() }, BindGroupEntry { binding: 1, resource: BindingResource::TextureView(depth) }, BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&t) }] });
     (t, bind)
 }
 

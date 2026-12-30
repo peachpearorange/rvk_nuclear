@@ -53,8 +53,6 @@ impl Air {
 pub const NIGHT: f32 = 0.05;
 /// When a new game starts.
 pub const START: f32 = 14.654;
-/// How long you sleep.
-pub const SLEEP: f32 = 8.0;
 /// Seconds an hour takes: a day is 48 minutes, as in Fallout 3.
 pub const HOUR: f32 = 120.0;
 /// The way to the sun: up in the east at six, highest in the south at noon, down in the west at eighteen.
@@ -111,7 +109,7 @@ pub struct Weather {
     from: Air,
     /// Seconds since it began to change, and until the next change.
     since: f32,
-    left: f32,
+    pub left: f32,
     /// Until the next lightning, and until its thunder arrives.
     bolt: f32,
     thunder: f32,

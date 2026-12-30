@@ -100,7 +100,7 @@ pub struct Player {
     pub climb: Option<Climb>,
     /// Where recent attacks came from, and how long to show it.
     pub hits: Vec<(Vec2, f32)>,
-    /// What is left of closing the eyes and opening them again, seconds.
+    /// What is left of having the eyes shut and opening them, seconds.
     pub blink: f32,
 }
 /// On the way up something: over the edge, then down to where you will stand.
@@ -114,11 +114,11 @@ pub struct Climb {
 }
 /// The last part of a blink; the eyes stay shut for a while before it.
 pub const OPENING: f32 = 0.5;
-const BLINK: f32 = 1.3;
+pub const BLINK: f32 = 1.3;
 impl Player {
     /// How far the eyelids are down, 0 to 1.
     pub fn shut(&self) -> f32 {
-        let s = ((BLINK - self.blink) / 0.3).min(self.blink / OPENING).max(1.0 - self.dead / 0.4 - if self.dead == 0.0 { 1.0 } else { 0.0 }).clamp(0.0, 1.0);
+        let s = (self.blink / OPENING).max(1.0 - self.dead / 0.4 - if self.dead == 0.0 { 1.0 } else { 0.0 }).clamp(0.0, 1.0);
         s * s * (3.0 - 2.0 * s)
     }
     /// Maximum health without radiation, hunger or infection.
@@ -144,6 +144,18 @@ impl Player {
     }
     pub fn turn(&self) -> Quat {
         Quat::from_euler(EulerRot::YXZ, self.yaw, (self.pitch + self.kick).min(1.55), 0.0)
+    }
+    /// What time does to food, drugs and needs.
+    pub fn live(&mut self, dt: f32, log: &mut Log) {
+        if self.meal.0 > 0.0 {
+            let part = (DIGEST * dt / self.meal.0).min(1.0);
+            let (h, r) = (self.meal.0 * part, self.meal.1 * part);
+            self.hp = (self.hp + h).min(self.max_hp());
+            self.rads = (self.rads + r).min(1000.0);
+            self.meal = (self.meal.0 - h, self.meal.1 - r);
+        }
+        self.sober(dt);
+        self.needs.pass(dt / crate::weather::HOUR, log);
     }
     pub fn hurt(&mut self, dmg: f32) {
         self.hp -= dmg * self.soft();
@@ -184,6 +196,8 @@ pub enum Mode {
     Computer(usize, Option<(usize, u64)>),
     Disk(usize),
     Intro,
+    /// How long to wait or sleep, and the waiting itself.
+    Rest,
     /// Continue or start again, when there is a saved game.
     Start,
 }
@@ -489,18 +503,8 @@ pub fn health(g: &mut Game) {
         }
         return;
     }
-    if mode.live() && pl.meal.0 > 0.0 {
-        let part = (DIGEST * dt / pl.meal.0).min(1.0);
-        let (h, r) = (pl.meal.0 * part, pl.meal.1 * part);
-        pl.hp += h;
-        pl.rads = (pl.rads + r).min(1000.0);
-        pl.meal = (pl.meal.0 - h, pl.meal.1 - r);
-    }
-    if mode.live() {
-        pl.sober(dt);
-        if *mode != Mode::Intro {
-            pl.needs.pass(dt / crate::weather::HOUR, log);
-        }
+    if mode.live() && *mode != Mode::Intro {
+        pl.live(dt, log);
     }
     pl.hp = pl.hp.min(pl.max_hp());
     if pl.hp <= 0.0 {
@@ -630,20 +634,7 @@ pub fn feast(g: &mut Game, id: u64) {
 
 pub fn interact(g: &mut Game) {
     if g.mode == Mode::Play && g.input.just_pressed(Key::KeyE) && let Some(Hovered::Prop(bed)) = g.target.what.clone() && bed.kind == PropKind::Bed {
-        if g.pl.perk(Perk::Beauty) > 0 {
-            g.pl.rads = 0.0;
-        }
-        g.pl.limbs = [0.0; 3];
-        g.pl.needs.pass(crate::weather::SLEEP, &mut g.log);
-        g.pl.needs.sleep = 0.0;
-        crate::trade::SHOPS.iter().for_each(|s| _ = g.boxes.remove(&crate::trade::till(s.0)));
-        g.sky.hour = (g.sky.hour + crate::weather::SLEEP) % 24.0;
-        g.npcs.iter_mut().for_each(|n| n.fresh = true);
-        let ok = crate::save::save(g);
-        g.pl.blink = BLINK;
-        g.log.say(if ok { "Þú sefur. Leikurinn er vistaður." } else { "Þú sefur, en ekki tókst að vista leikinn." });
-        crate::stories::wake(&mut g.pop, &mut g.npcs, &bed, g.pl.pos, bed.pos.y);
-        return;
+        return crate::rest::sleep(g, bed);
     }
     let Game { input: keys, pl, mode, target, boxes, chunks, solids, log, snd, cur, looting, busy, npcs, search, desk, .. } = g;
     if *mode == Mode::Play && *search != target.loot {

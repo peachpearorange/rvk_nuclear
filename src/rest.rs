@@ -119,7 +119,6 @@ fn wake(g: &mut Game, bed: Prop) {
     let h = g.rest.hours as f32;
     let soft = bed.model == "bed";
     let rested = g.pl.needs.rest(h, soft);
-    g.pl.calm(g.rest.hours);
     pass(g, h);
     if g.pl.perk(Perk::Beauty) > 0 {
         g.pl.rads = 0.0;

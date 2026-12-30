@@ -1,4 +1,4 @@
-//! What drugs, broken limbs, wounds, hunger, thirst, tiredness and killing do to you.
+//! What drugs, broken limbs, wounds, hunger, thirst and tiredness do to you.
 use crate::items::{Item, Use};
 use crate::perks::Perk;
 use crate::player::{Log, Player};
@@ -35,10 +35,6 @@ const CLEAN: f32 = 12.0;
 /// Hours of sleep that make a full night, in a bed and on a mattress.
 const BED: f32 = 8.0;
 pub const MATTRESS: f32 = 12.0;
-/// Kills for each step of adrenaline, how many steps there are, and what each adds to the damage you do.
-const KILLS: u32 = 5;
-const STEPS: u32 = 10;
-const STEP: f32 = 0.05;
 /// Share of blows that leave an open wound.
 const CUTS: f32 = 0.15;
 
@@ -135,23 +131,6 @@ impl Player {
         }
     }
 
-    /// Steps of adrenaline.
-    fn steps(&self) -> u32 {
-        self.rush / KILLS
-    }
-    /// Times the damage you do.
-    pub fn surge(&self) -> f32 {
-        1.0 + STEP * self.steps() as f32
-    }
-    /// One more kill.
-    pub fn stir(&mut self) {
-        self.rush = (self.rush + 1).min(KILLS * STEPS);
-    }
-    /// Sleep takes a step for every hour, and two at least.
-    pub fn calm(&mut self, h: u32) {
-        self.rush = self.rush.saturating_sub(KILLS * h.max(2));
-    }
-
     /// Is this drug working?
     pub fn on(&self, i: Item) -> bool {
         self.drugs.contains_key(&i)
@@ -194,8 +173,7 @@ impl Player {
         let lame = Limb::ALL.into_iter().filter(|l| self.lame(*l)).map(|l| format!("LAMAÐ: {}", l.name()));
         let n = &self.needs;
         let needs = [(n.hungry(), "HUNGUR"), (n.thirsty(), "ÞORSTI"), (n.tired(), "ÞREYTA"), (n.wound.is_some(), "OPIÐ SÁR"), (n.infected, "SÝKING")];
-        let rush = (self.steps() > 0).then(|| format!("ADRENALÍN +{:.0} %", (self.surge() - 1.0) * 100.0));
-        rush.into_iter().chain(on).chain(off).chain(lame).chain(needs.into_iter().filter(|s| s.0).map(|s| s.1.to_string())).collect::<Vec<_>>().join("   ").to_uppercase()
+        on.chain(off).chain(lame).chain(needs.into_iter().filter(|s| s.0).map(|s| s.1.to_string())).collect::<Vec<_>>().join("   ").to_uppercase()
     }
 }
 /// What it does, for the inventory.
@@ -269,20 +247,6 @@ mod tests {
         // Nor does all of it together kill.
         pl.needs.pass(1000.0, &mut log);
         assert!(pl.max_hp() > 50.0);
-    }
-    #[test]
-    fn killing_stirs_and_sleep_calms() {
-        let mut pl = Player::new(&crate::world::make().0);
-        (0..4).for_each(|_| pl.stir());
-        assert!(pl.surge() == 1.0 && pl.state().is_empty());
-        pl.stir();
-        assert_eq!(pl.state(), "ADRENALÍN +5 %");
-        (0..100).for_each(|_| pl.stir());
-        assert_eq!(pl.surge(), 1.5);
-        pl.calm(1);
-        assert_eq!(pl.surge(), 1.4);
-        pl.calm(8);
-        assert_eq!(pl.surge(), 1.0);
     }
     #[test]
     fn a_med_kit_takes_its_time() {

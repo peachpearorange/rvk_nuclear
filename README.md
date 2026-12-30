@@ -84,8 +84,6 @@ Foxes carry meat. Raw it is worth little and full of radiation, so cook it over 
 
 A full night is 8 hours in a bed, or 12 on a mattress. Naps add up. Both save the game, but only a bed mends limbs, once you have slept enough.
 
-Every five kills give 5 % more damage, up to 50 %. Sleep takes 5 % away for every hour, and at least 10 %.
-
 The numbers are at the top of `src/body.rs`.
 
 ## Shops

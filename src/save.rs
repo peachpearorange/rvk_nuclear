@@ -48,8 +48,6 @@ pub struct Save {
     #[serde(default)]
     needs: crate::body::Needs,
     #[serde(default)]
-    rush: u32,
-    #[serde(default)]
     friends: Vec<crate::friends::Friend>,
     #[serde(default = "start")]
     hour: f32,
@@ -76,7 +74,7 @@ pub fn save(g: &mut Game) -> bool {
     let s = Save {
         bodies: pop.bodies, stains: g.fx.stains.clone(),
         pos: pl.pos.into(), yaw: pl.yaw, hp: pl.hp, rads: pl.rads, bag: pl.bag.clone(), weapon: pl.weapon, worn: pl.worn, wear: pl.wear.clone(), mods: pl.mods.clone(), clip: pl.clip.clone(), quest: g.quest, machine: g.machine,
-        boxes: g.boxes.clone(), found: g.found.clone(), taken: g.chunks.taken.clone(), disks: pl.disks.clone(), marks: pl.marks.clone(), xp: pl.xp, perks: pl.perks.clone(), drugs: pl.drugs.clone(), hooked: pl.hooked.clone(), limbs: pl.limbs, needs: pl.needs, rush: pl.rush, friends: pl.friends.clone(), hour: g.sky.hour,
+        boxes: g.boxes.clone(), found: g.found.clone(), taken: g.chunks.taken.clone(), disks: pl.disks.clone(), marks: pl.marks.clone(), xp: pl.xp, perks: pl.perks.clone(), drugs: pl.drugs.clone(), hooked: pl.hooked.clone(), limbs: pl.limbs, needs: pl.needs, friends: pl.friends.clone(), hour: g.sky.hour,
         dead: g.pop.dead.iter().copied().chain(g.npcs.iter().filter(|n| n.hp <= 0.0).map(|n| n.id)).collect(),
     };
     let ok = serde_json::to_string(&s).is_ok_and(|t| disk::write(&t));
@@ -95,7 +93,7 @@ pub fn load(g: &mut Game, s: Save) {
     g.sky.hour = s.hour;
     (g.machine, g.rig) = (s.machine, Default::default());
     (pl.drugs, pl.hooked, pl.limbs, pl.needs) = (s.drugs, s.hooked, s.limbs, s.needs);
-    (pl.friends, pl.trail, pl.rush) = (s.friends, vec![], s.rush);
+    (pl.friends, pl.trail) = (s.friends, vec![]);
     pl.burst = s.hp <= ANOMALY;
     g.hurt = (s.hp, 0.0);
     // Everyone else comes back to where they live, except the dead.

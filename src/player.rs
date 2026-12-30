@@ -78,8 +78,6 @@ pub struct Player {
     pub meal: (f32, f32),
     /// Health a med kit has yet to give.
     pub mend: f32,
-    /// Kills that still keep you going.
-    pub rush: u32,
     pub safe: Vec3,
     pub dead: f32,
     /// How far the last shot has thrown the gun up, radians.
@@ -182,7 +180,7 @@ impl Player {
     }
         Player {
             pos, vy: 0.0, grounded: true, sneak: false, burst: false, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(), xp: 0, perks: default(), drugs: default(), friends: vec![], trail: vec![], plan: crate::robots::Bot::PLAIN, hooked: default(), limbs: [0.0; 3], needs: default(),
-            weapon: Item::Pistol, worn: false, wear: default(), mods: default(), clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), mend: 0.0, rush: 0, safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, lit: 1.0, trod: None, left: false, hush: 5.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
+            weapon: Item::Pistol, worn: false, wear: default(), mods: default(), clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), mend: 0.0, safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, lit: 1.0, trod: None, left: false, hush: 5.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
         }
     }
 }
@@ -513,7 +511,6 @@ pub fn health(g: &mut Game) {
             pl.pos = pl.safe;
             pl.rads = pl.rads.min(300.0);
             pl.needs = default();
-            pl.rush = 0;
             pl.hp = pl.max_hp() * 0.6;
             pl.limbs = [0.0; 3];
             log.say("Þú rankar við þér á kunnuglegum stað.");

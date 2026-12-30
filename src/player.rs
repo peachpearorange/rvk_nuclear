@@ -76,6 +76,10 @@ pub struct Player {
     held: Option<f32>,
     /// What you ate that still has to do its work: health and rads.
     pub meal: (f32, f32),
+    /// Health a med kit has yet to give.
+    pub mend: f32,
+    /// Kills that still keep you going.
+    pub rush: u32,
     pub safe: Vec3,
     pub dead: f32,
     /// How far the last shot has thrown the gun up, radians.
@@ -145,7 +149,7 @@ impl Player {
     pub fn turn(&self) -> Quat {
         Quat::from_euler(EulerRot::YXZ, self.yaw, (self.pitch + self.kick).min(1.55), 0.0)
     }
-    /// What time does to food, drugs and needs.
+    /// What time does to med kits, food, drugs and needs.
     pub fn live(&mut self, dt: f32, log: &mut Log) {
         if self.meal.0 > 0.0 {
             let part = (DIGEST * dt / self.meal.0).min(1.0);
@@ -154,8 +158,15 @@ impl Player {
             self.rads = (self.rads + r).min(1000.0);
             self.meal = (self.meal.0 - h, self.meal.1 - r);
         }
+        let h = (MEND * dt).min(self.mend);
+        self.mend -= h;
+        self.hp = (self.hp + h).min(self.max_hp());
         self.sober(dt);
         self.needs.pass(dt / crate::weather::HOUR, log);
+    }
+    pub fn drink(&mut self, rads: f32) {
+        self.needs.drink = 0.0;
+        self.rads = (self.rads + rads).min(1000.0);
     }
     pub fn hurt(&mut self, dmg: f32) {
         self.hp -= dmg * self.soft();
@@ -171,7 +182,7 @@ impl Player {
     }
         Player {
             pos, vy: 0.0, grounded: true, sneak: false, burst: false, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(), xp: 0, perks: default(), drugs: default(), friends: vec![], trail: vec![], plan: crate::robots::Bot::PLAIN, hooked: default(), limbs: [0.0; 3], needs: default(),
-            weapon: Item::Pistol, worn: false, wear: default(), mods: default(), clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, lit: 1.0, trod: None, left: false, hush: 5.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
+            weapon: Item::Pistol, worn: false, wear: default(), mods: default(), clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), mend: 0.0, rush: 0, safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, lit: 1.0, trod: None, left: false, hush: 5.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
         }
     }
 }
@@ -209,6 +220,8 @@ impl Mode {
 }
 /// Health a second from food.
 pub const DIGEST: f32 = 1.0;
+/// And from a med kit.
+pub const MEND: f32 = 6.0;
 
 /// Thing under the crosshair.
 #[derive(Default, Clone)]
@@ -229,6 +242,8 @@ pub enum Hovered {
     /// A body you could also eat.
     Meal(u64),
     Person(Who),
+    /// A companion who can't get up alone.
+    Fallen(u64),
     /// One that you know how to switch off.
     Robot(u64),
 }
@@ -416,7 +431,7 @@ pub fn walk(g: &mut Game) {
 /// Rads a second from wading.
 const WATER: f32 = 4.0;
 /// Rads from drinking out of a lake.
-const LAKE: f32 = 25.0;
+pub const LAKE: f32 = 25.0;
 /// Radiation at a point, including shelter from being indoors.
 pub fn rads_at(pos: Vec3, city: &City, blast: &Blast, solids: &Solids) -> f32 {
     let mut r = blast.rads(pos.xz());
@@ -497,6 +512,7 @@ pub fn health(g: &mut Game) {
             pl.pos = pl.safe;
             pl.rads = pl.rads.min(300.0);
             pl.needs = default();
+            pl.rush = 0;
             pl.hp = pl.max_hp() * 0.6;
             pl.limbs = [0.0; 3];
             log.say("Þú rankar við þér á kunnuglegum stað.");
@@ -510,7 +526,7 @@ pub fn health(g: &mut Game) {
     if pl.hp <= 0.0 {
         pl.hp = 0.0;
         pl.dead = 4.0;
-        pl.meal = (0.0, 0.0);
+        (pl.meal, pl.mend) = ((0.0, 0.0), 0.0);
         pl.climb = None;
         pl.sneak = false;
         *mode = Mode::Play;
@@ -575,6 +591,10 @@ pub fn target(g: &mut Game) {
             target.prompt = n.kind.name().into();
             target.loot = Some(n.id);
             target.what = Some(Hovered::Corpse(n.kind));
+        } else if n.down && test(n.pos + Vec3::Y * 0.3, 0.8, 3.0) {
+            target.prompt = format!("E) HJÁLPA Á FÆTUR\n{}", n.kind.name());
+            target.loot = None;
+            target.what = Some(Hovered::Fallen(n.id));
         } else if let Kind::Survivor(w) = n.kind
             && !n.down
             && !n.foe()
@@ -593,7 +613,7 @@ pub fn target(g: &mut Game) {
     if target.what.is_none() && let Some(w) = city.lake(o.xz() + d.xz()).and(city.water(o.xz() + d.xz())) {
         let t = (w - o.y) / d.y;
         if t > 0.0 && t < 3.0 && city.water((o + d * t).xz()) == Some(w) && solids.ray(city, o, d, t - 0.05).is_none() {
-            target.prompt = format!("E) DREKKA\nVatn  +{LAKE:.0} RAD");
+            target.prompt = if pl.bag.count(Item::EmptyBottle) > 0 { "E) FYLLA FLÖSKUR\nVatn".into() } else { format!("E) DREKKA\nVatn  +{LAKE:.0} RAD") };
             target.what = Some(Hovered::Lake);
         }
     }
@@ -717,9 +737,20 @@ pub fn interact(g: &mut Game) {
         },
         Some(Hovered::Person(w)) => *mode = Mode::Talk(*w, pl.greeting(*w)),
         Some(Hovered::Lake) => {
-            pl.needs.drink = 0.0;
-            pl.rads = (pl.rads + LAKE).min(1000.0);
+            let n = pl.bag.count(Item::EmptyBottle);
+            if n > 0 {
+                pl.bag.take(Item::EmptyBottle, n);
+                pl.bag.add(Item::DirtyWater, n);
+                log.say(format!("Bætt við: {} ({n})", Item::DirtyWater.def().name));
+            } else {
+                pl.drink(LAKE);
+            }
             snd.play(Sound::Pick, 0.4);
+        }
+        Some(Hovered::Fallen(id)) => {
+            if let Some(n) = npcs.iter_mut().find(|n| n.id == *id) {
+                n.rise();
+            }
         }
         Some(Hovered::Meal(id)) => *mode = Mode::Corpse(*id),
         Some(Hovered::Robot(id)) => {

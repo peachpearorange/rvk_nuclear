@@ -15,7 +15,7 @@ pub enum Perk {
     // survival
     RadResist, Seal, Glow, Stomach, Medic, Animals, Beauty, Anatomy, Cannibal, Chemist,
     // cunning
-    Scrapper, Ammo, Gunsmith, Armourer, Robots, Builder, Finder, Explorer, Quiet, Learner, Haggle,
+    Scrapper, Ammo, Gunsmith, Armourer, Robots, Builder, Finder, Explorer, Quiet, Learner, Haggle, Watch,
 }
 use Perk::*;
 
@@ -83,6 +83,7 @@ pub const BRANCHES: [(&str, &[Def]); 4] = [
         d(Explorer, "Landkönnuður", &[(Finder, 1)], &["Kortið sýnir merka staði sem þú hefur ekki fundið."]),
         d(Haggle, "Prútt", &[], &["Þú borgar minna og færð meira fyrir það sem þú selur.", "Þú borgar enn minna og færð enn meira."]),
         d(Learner, "Námfýsi", &[], &["10 % meiri reynsla.", "20 % meiri reynsla.", "30 % meiri reynsla."]),
+        d(Watch, "Á verði", &[], &["Áttavitinn sýnir óvini í kring."]),
         d(Quiet, "Létt skref", &[], &["Þegar þú læðist sjá óvinir þig á fjórðungi styttra færi.", "Þegar þú læðist sjá óvinir þig á helmingi styttra færi og sofandi vakna ekki við þig.", "Þú læðist jafn hratt og þú gengur."]),
     ]),
 ];
@@ -160,6 +161,7 @@ impl Player {
             (self.ap, self.spent) = (100.0, false);
         }
         self.learn(k.xp(), log);
+        self.stir();
         if k == Kind::Survivor(Who::Lulli) {
             self.marks.insert(Mark::LulliDead);
         }
@@ -170,7 +172,7 @@ impl Player {
         self.perk(Berserk) > 0 && self.hp < self.max_hp() / 3.0
     }
     pub fn damage(&self, w: &Weapon) -> f32 {
-        w.damage * self.high(Item::Berserk, 1.25, 0.75) * if w.ammo.is_some() { 1.0 + 0.2 * self.perk(Guns) as f32 } else { (1.0 + 0.25 * self.perk(Melee) as f32) * if self.frenzy() { 2.0 } else { 1.0 } * if self.lame(Limb::Arm) { 0.5 } else { 1.0 } }
+        w.damage * self.surge() * self.high(Item::Berserk, 1.25, 0.75) * if w.ammo.is_some() { 1.0 + 0.2 * self.perk(Guns) as f32 } else { (1.0 + 0.25 * self.perk(Melee) as f32) * if self.frenzy() { 2.0 } else { 1.0 } * if self.lame(Limb::Arm) { 0.5 } else { 1.0 } }
     }
     /// How often a hit does more than usual, and how many times as much.
     pub fn luck(&self) -> (f32, f32) {
@@ -212,7 +214,7 @@ impl Player {
     /// Damage at the centre of a grenade, and how far it reaches.
     pub fn blast(&self) -> (f32, f32) {
         let k = |on: bool| if on { 1.4 } else { 1.0 };
-        (crate::effects::BLAST_DAMAGE * k(self.perk(Explosives) > 0), crate::effects::BLAST * k(self.perk(Explosives) > 1))
+        (crate::effects::BLAST_DAMAGE * self.surge() * k(self.perk(Explosives) > 0), crate::effects::BLAST * k(self.perk(Explosives) > 1))
     }
     /// Share of a blow that gets through skin and armour.
     pub fn soft(&self) -> f32 {

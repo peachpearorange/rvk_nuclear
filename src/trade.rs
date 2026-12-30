@@ -26,7 +26,7 @@ impl Item {
     /// Krónur, before anyone haggles.
     pub fn value(self) -> u32 {
         match self {
-            Steel | Wood | Plastic | Cloth | Krona => 1,
+            Steel | Wood | Plastic | Cloth | Krona | DirtyWater | EmptyBottle => 1,
             Glass | Copper | Oil | Screws | PistolAmmo => 2,
             Adhesive => 3,
             Chemicals | RifleAmmo => 4,

@@ -1,5 +1,6 @@
 //! Letting hours go by: waiting with T, where you see them pass, and sleeping in a bed, where you don't.
 use crate::Game;
+use crate::body::MATTRESS;
 use crate::buildings::Prop;
 use crate::input::Key;
 use crate::perks::Perk;
@@ -17,6 +18,12 @@ pub struct Rest {
     /// How long A or D has been held.
     hold: f32,
 }
+impl Rest {
+    /// On a mattress, not in a bed.
+    pub fn rough(&self) -> bool {
+        self.bed.as_ref().is_some_and(|b| b.model != "bed")
+    }
+}
 /// The most at a time.
 pub const MOST: u32 = 24;
 /// Hours a second while you wait.
@@ -24,6 +31,9 @@ const PACE: f32 = 1.0;
 
 pub fn sleep(g: &mut Game, bed: Prop) {
     g.rest = Rest { hours: 8, bed: Some(bed), ..Default::default() };
+    if g.rest.rough() {
+        g.rest.hours = MATTRESS as u32;
+    }
     g.mode = Mode::Rest;
 }
 pub fn wait(g: &mut Game) {
@@ -31,7 +41,7 @@ pub fn wait(g: &mut Game) {
     if pl.dead > 0.0 || !pl.grounded || pl.climb.is_some() || !g.ready {
         return;
     }
-    // Those the compass shows.
+    // Those the compass can show.
     if g.npcs.iter().any(|n| n.hp > 0.0 && n.act != crate::npc::Act::Sleep && n.foe() && !pl.friends(n.kind) && n.pos.distance(pl.pos) < 50.0) {
         return g.log.say("Þú getur ekki beðið með óvini nálægt.");
     }
@@ -49,6 +59,16 @@ fn pass(g: &mut Game, h: f32) {
     g.pl.live(h * HOUR, &mut g.log);
 }
 
+/// Where everyone is after hours have gone by. No one lies knocked out that long.
+fn settle(g: &mut Game) {
+    for n in &mut g.npcs {
+        n.fresh = true;
+        if n.down {
+            n.rise();
+        }
+    }
+}
+
 pub fn step(g: &mut Game) {
     // The key that opened the menu must not also begin.
     if g.last_mode != Mode::Rest {
@@ -62,7 +82,7 @@ pub fn step(g: &mut Game) {
         g.rest.left -= h;
         pass(g, h);
         if stop || g.rest.left <= 0.0 {
-            g.npcs.iter_mut().for_each(|n| n.fresh = true);
+            settle(g);
             g.mode = Mode::Play;
         }
         return;
@@ -97,14 +117,18 @@ pub fn step(g: &mut Game) {
 /// Sleep, and what a night in a bed puts right.
 fn wake(g: &mut Game, bed: Prop) {
     let h = g.rest.hours as f32;
-    g.pl.needs.rest(h);
+    let soft = bed.model == "bed";
+    let rested = g.pl.needs.rest(h, soft);
+    g.pl.calm(g.rest.hours);
     pass(g, h);
     if g.pl.perk(Perk::Beauty) > 0 {
         g.pl.rads = 0.0;
     }
-    g.pl.limbs = [0.0; 3];
+    if soft && rested {
+        g.pl.limbs = [0.0; 3];
+    }
     crate::trade::SHOPS.iter().for_each(|s| _ = g.boxes.remove(&crate::trade::till(s.0)));
-    g.npcs.iter_mut().for_each(|n| n.fresh = true);
+    settle(g);
     g.mode = Mode::Play;
     let ok = crate::save::save(g);
     g.pl.blink = BLINK;

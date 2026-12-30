@@ -296,6 +296,9 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
         }
         "talk" => *mode = npcs.iter().find_map(|n| if let Kind::Survivor(w) = n.kind && format!("{w:?}") == a[1] { Some(Mode::Talk(w, pl.greeting(w))) } else { None }).expect("person"),
         "needs" => pl.needs.pass(f(1), &mut g.log),
+        "rush" => (0..f(1) as u32).for_each(|_| pl.stir()),
+        "friend" => pl.call(crate::npc::Who::Hekla, true),
+        "down" => npcs.iter_mut().filter(|n| matches!(n.kind, Kind::Survivor(w) if pl.friend(w).is_some())).for_each(|n| (n.down, n.hp) = (true, 1.0)),
         "cut" => pl.needs.wound = Some(0.0),
         "break" => pl.limbs[f(1) as usize] = crate::body::LIMB,
         "learn" => pl.learn(f(1) as u32, &mut g.log),

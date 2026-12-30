@@ -95,9 +95,9 @@ pub fn act(n: &mut Npc, k: usize, pl: &mut Player, foes: &[(u64, Vec3, f32)], ot
     let st = n.kind.stats();
     if n.down {
         n.act(Act::Die);
-        if foes.is_empty() && n.clock > 5.0 {
-            (n.down, n.hp) = (false, st.hp / 2.0);
-            n.act(Act::Idle);
+        if n.pos.distance(pl.pos) > LEFT {
+            n.rise();
+            pl.send_home(pl.friends[k].who);
         }
         return None;
     }
@@ -180,6 +180,8 @@ pub fn act(n: &mut Npc, k: usize, pl: &mut Player, foes: &[(u64, Vec3, f32)], ot
 }
 /// What makes you nervous would hardly scratch a draugur, so on your side it counts for more.
 pub const FORCE: f32 = 2.0;
+/// How far you can go from someone who is down before they get up by themselves and go home.
+const LEFT: f32 = 50.0;
 /// Metres a second when they have to keep up.
 const FOLLOW: f32 = 6.5;
 
@@ -227,5 +229,16 @@ mod tests {
         let foe = (7, n.pos + Vec3::new(0.3, 0.0, 0.3), 1.8);
         let dealt: f32 = (0..600).filter_map(|i| act(&mut n, 0, &mut pl, &[foe], &[], &city, &solids, &mut fx, &mut snd, i as f32 / 60.0, 1.0 / 60.0)).map(|b| b.damage).sum();
         assert!(dealt > 30.0, "{dealt}");
+        // Down until someone helps, or leaves.
+        let mut lie = |n: &mut Npc, pl: &mut Player| (0..600).for_each(|i| _ = act(n, 0, pl, &[], &[], &city, &solids, &mut fx, &mut snd, i as f32 / 60.0, 1.0 / 60.0));
+        (n.down, n.hp) = (true, 1.0);
+        lie(&mut n, &mut pl);
+        assert!(n.down && pl.friends[0].follows);
+        n.rise();
+        assert!(!n.down && n.hp > 1.0);
+        n.down = true;
+        pl.pos.x += 60.0;
+        lie(&mut n, &mut pl);
+        assert!(!n.down && !pl.friends[0].follows);
     }
 }

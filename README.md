@@ -30,7 +30,7 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 
 A new game opens with a short film (`src/intro.rs`). Space, E, Enter or Esc skips it.
 
-A day takes 48 minutes, as in Fallout 3. You choose how long to sleep or wait, up to 24 hours. Eight hours in a bed are a full night's sleep. Waiting shows an hour a second go by (`src/rest.rs`). The sun is up from six to eighteen, and nights are dark.
+A day takes 48 minutes, as in Fallout 3. You choose how long to sleep or wait, up to 24 hours. Waiting shows an hour a second go by (`src/rest.rs`). The sun is up from six to eighteen, and nights are dark.
 
 People live by the clock: they are about by day, sit by the fire in the evening, sleep at night and get under a roof in rain and radiation storms. Wake someone with E if you need to talk. Raiders sleep too, but always leave some on watch.
 
@@ -55,7 +55,7 @@ You are slower, and seen at half the distance, or an eighth from behind. The fir
 
 Killing things, finding named places and finishing quests give experience. Every level gives one perk to choose, on the P page. There are no skills or attributes besides.
 You can do most things from the start, but making grenades, rifles and armour plates takes a perk. Perks make you better at it or let you do more: climb higher, take junk apart anywhere, switch off robots, walk past foxes.
-Some have several levels and some need others first. All 45 are in one table in `src/perks.rs`, with what they do to numbers right below it.
+Some have several levels and some need others first. All 46 are in one table in `src/perks.rs`, with what they do to numbers right below it.
 
 Eating the dead is one of them: sneak up to the body of a person and press E, and you choose between searching it and eating it.
 
@@ -63,7 +63,7 @@ Eating the dead is one of them: sneak up to the body of a person and press E, an
 
 Morphine, berserk, steroids, steam and iodine tablets work for a while: less pain, more damage, more health and strength, everyone else slowed down, half the radiation. All but the iodine can hook you, and then you are worse off whenever you go without. Cocaine makes you a fifth faster and gives your breath back twice as fast for a minute, hooks you more easily than the others, and can't be made. Bjarki in Hallgrímskirkja gets you off them. Iodine can be made at any workbench, the rest takes the perk Lyfjagerð.
 
-One hit in twenty does double damage. Head, arms and legs can be crippled, theirs and yours. A crippled leg slows you down and stops you running, an arm spoils your aim and weakens your blows, and with a crippled head the compass no longer shows enemies. Enemies walk slower, hit less and see less. A med kit, a bed, Bjarki or Dísa puts you right.
+One hit in twenty does double damage. Head, arms and legs can be crippled, theirs and yours. A crippled leg slows you down and stops you running, an arm spoils your aim and weakens your blows, and with a crippled head you have no compass. The compass shows enemies only with the perk Á verði. Enemies walk slower, hit less and see less. A med kit, enough sleep in a real bed, Bjarki or Dísa puts you right. A med kit gives its health back over ten seconds or so, not at once.
 
 ## Food, drink, sleep and wounds
 
@@ -72,11 +72,19 @@ None of these kills you, and the bottom left corner says when something is wrong
 | | Comes after | What it does | What helps |
 |---|---|---|---|
 | Hunger | 36 hours | a quarter less health at most | any food |
-| Thirst | 24 hours | breath comes back half as fast | a bottle of water, or a lake (E, with some radiation); not the sea |
-| Tiredness | 30 hours | shots stray twice as far | a bed |
+| Thirst | 24 hours | breath comes back half as fast | water: from a bottle, or a lake (E, with some radiation); not the sea |
+| Tiredness | 30 hours | shots stray twice as far | sleep |
 | Infection | a wound left open for 12 hours | 30 % less health at most | antibiotics, Bjarki or Dísa |
 
-About one blow in seven leaves an open wound. A bandage or a med kit closes it. Bandages and antibiotics can be made at any workbench. Time asleep counts too. The numbers are at the top of `src/body.rs`.
+About one blow in seven leaves an open wound. A bandage or a med kit closes it. Bandages and antibiotics can be made at any workbench. Time asleep counts too.
+
+RadFlush takes away radiation and makes you thirsty. Water leaves an empty bottle, and E at a lake fills every empty one you carry. That water is radioactive too, until you filter it through cloth at a workbench.
+
+A full night is 8 hours in a bed, or 12 on a mattress. Naps add up. Both save the game, but only a bed mends limbs, once you have slept enough.
+
+Every five kills give 5 % more damage, up to 50 %. Sleep takes 5 % away for every hour, and at least 10 %.
+
+The numbers are at the top of `src/body.rs`.
 
 ## Shops
 
@@ -84,7 +92,7 @@ Ragna and Dísa in Skrot, Stella on Grandi, Bjarki, Lúlli on Laugavegur and Þ�
 
 ## Companions and robots
 
-Hekla, who used to be a Tollman, stands outside the gate of Skrot and comes along if you ask. So does a robot you build. One person and one robot can follow you at a time. They fight what is after you, are knocked out rather than killed, and wait or go home when told.
+Hekla, who used to be a Tollman, stands outside the gate of Skrot and comes along if you ask. So does a robot you build. One person and one robot can follow you at a time. They fight what is after you, and wait or go home when told. They can't be killed, but stay down until you help them up with E. Go more than 50 metres away and they get up by themselves and go home.
 
 Three houses have a cellar where someone once built robots: Hreinn's in the centre, Addý's in Vesturbær and Sturla's in Hlíðar. A dead robot stands in front of each. On the robot workbench inside you choose undercarriage, body, head and arms, each of three kinds, made from the same components as everything else. The better parts take the perk Vélmennasmíð. You have one robot, and can change its parts at any of the benches.
 

@@ -287,10 +287,11 @@ fn rows(mode: Mode, tab: usize, pl: &Player, talk: (Quest, Machine), shop: &Bag)
                 let info = match d.usage {
                     Use::Weapon(_) => format!("SKAÐI {:.0}{}{}", pl.damage(&pl.arm(*i)), if pl.weapon == *i { "  [Í HENDI]" } else { "" }, pl.mods.iter().filter(|f| f.0 == *i).map(|f| format!("  +{}", f.1.name())).collect::<String>()),
                     Use::Wear(w) => w.text() + if pl.wears(*i) { "  [Á ÞÉR]" } else { "" },
-                    Use::Aid(..) if r < 0.0 => format!("{r:.0} RAD{}", if h > 0.0 { format!("  +{h:.0} LÍF") } else { String::new() }),
+                    Use::Aid(..) if r < 0.0 => format!("{r:.0} RAD{}  VELDUR ÞORSTA", if h > 0.0 { format!("  +{h:.0} LÍF") } else { String::new() }),
                     Use::Aid(..) => format!("+{h:.0} LÍF  LOKAR SÁRI{}", if r > 0.0 { format!("  +{r:.0} RAD") } else { String::new() }),
                     Use::Food(..) => format!("+{h:.0} LÍF HÆGT  +{r:.0} RAD"),
-                    Use::Drink => "SLEKKUR ÞORSTA".into(),
+                    Use::Drink(r) => format!("SLEKKUR ÞORSTA{}", if r > 0.0 { format!("  +{r:.0} RAD") } else { String::new() }),
+                    Use::Bottle => "FYLLIST Í TJÖRN".into(),
                     Use::Bandage => "LOKAR SÁRI".into(),
                     Use::Antibiotic => "EYÐIR SÝKINGU".into(),
                     Use::Drug(..) => body::effect(*i).to_string() + &pl.drugs.get(i).map_or(String::new(), |t| format!("  [{:.0} s]", t.ceil())),
@@ -521,7 +522,10 @@ pub fn menus(g: &mut Game) {
                         let (h, r) = pl.dose(i);
                         pl.bag.take(i, 1);
                         pl.rads = (pl.rads + r).clamp(0.0, 1000.0);
-                        pl.hp = (pl.hp + h).min(pl.max_hp());
+                        pl.mend += h;
+                        if r < 0.0 {
+                            pl.needs.dry(log);
+                        }
                         if h > 0.0 {
                             pl.limbs = [0.0; 3];
                             pl.needs.bind();
@@ -535,9 +539,10 @@ pub fn menus(g: &mut Game) {
                         pl.needs.food = 0.0;
                         snd.play(Sound::Pick, 0.4);
                     }
-                    Use::Drink => {
+                    Use::Drink(r) => {
                         pl.bag.take(i, 1);
-                        pl.needs.drink = 0.0;
+                        pl.bag.add(Item::EmptyBottle, 1);
+                        pl.drink(r);
                         snd.play(Sound::Pick, 0.4);
                     }
                     Use::Bandage if pl.needs.bind() => {
@@ -816,14 +821,19 @@ fn hud(g: &Game, u: &mut Ui) {
         u.rect(x + 2.0, h - 48.0, 246.0 * v.clamp(0.0, 100.0) / 100.0, 9.0, GREEN);
     }
     let goals = goals(g.quest, g.machine, &pl.marks, &pl.bag);
-    let fed = if pl.meal.0 > 0.0 { format!(" +{DIGEST:.0}/s") } else { String::new() };
+    let gain = if pl.meal.0 > 0.0 { DIGEST } else { 0.0 } + if pl.mend > 0.0 { MEND } else { 0.0 };
+    let fed = if gain > 0.0 { format!(" +{gain:.0}/s") } else { String::new() };
     let rate = if pl.rad_rate > 0.05 { format!("  +{:.1}/s", pl.rad_rate).replace('.', ",") } else { String::new() };
     u.text(40.0, h - 78.0, 20.0, 0.0, &format!("LÍF {:.0}/{:.0}{fed}   RAD {:.0}{rate}", pl.hp.max(0.0), pl.max_hp(), pl.rads));
-    u.text(40.0, h - 104.0, 20.0, 0.0, &compass(pl, &g.city, &g.found, &goals));
+    // No compass with a cracked head.
+    let clear = !pl.lame(body::Limb::Head);
+    if clear {
+        u.text(40.0, h - 104.0, 20.0, 0.0, &compass(pl, &g.city, &g.found, &goals));
+    }
     u.text(40.0, h - 130.0, 20.0, 0.0, &pl.state());
-    // Enemies nearby, in red along the compass. Not with a cracked head.
+    // Enemies nearby, in red along the compass, for those who have learnt to look.
     let cell = u.cell(20.0);
-    for n in g.npcs.iter().filter(|n| !pl.lame(body::Limb::Head) && n.hp > 0.0 && n.act != crate::npc::Act::Sleep && n.foe() && n.pos.distance(pl.pos) < 50.0) {
+    for n in g.npcs.iter().filter(|n| clear && pl.perk(Perk::Watch) > 0 && n.hp > 0.0 && n.act != crate::npc::Act::Sleep && n.foe() && n.pos.distance(pl.pos) < 50.0) {
         let d = off(pl, n.pos.xz()) / 1.7;
         if d.abs() < 1.0 {
             u.rect(40.0 + cell * (17.5 + d * 16.5) - 3.5, h - 97.0, 7.0, 7.0, RED);
@@ -912,7 +922,7 @@ fn rest(g: &Game, u: &mut Ui) {
     u.text(mid, y + 12.0, 26.0, 0.5, &format!("KL. {:02}:{:02}", m / 60, m % 60));
     let run = r.left > 0.0;
     let n = if run { r.left.ceil() as u32 } else { r.hours };
-    u.text(mid, y + 58.0, 23.0, 0.5, &format!("{} {n} KLST.", if run { "EFTIR:" } else if r.bed.is_some() { "SOFA Í" } else { "BÍÐA Í" }));
+    u.text(mid, y + 58.0, 23.0, 0.5, &format!("{} {n} KLST.{}", if run { "EFTIR:" } else if r.bed.is_some() { "SOFA Í" } else { "BÍÐA Í" }, if r.rough() { format!("  (FULLUR SVEFN {:.0})", body::MATTRESS) } else { String::new() }));
     let share = if run { r.left } else { r.hours as f32 } / crate::rest::MOST as f32;
     u.rect(x + 30.0, y + 98.0, w - 60.0, 13.0, DIM);
     u.rect(x + 32.0, y + 100.0, (w - 64.0) * share, 9.0, GREEN);

@@ -1,4 +1,4 @@
-//! What drugs, broken limbs, wounds, hunger, thirst and tiredness do to you.
+//! What drugs, broken limbs, wounds, hunger, thirst, tiredness and killing do to you.
 use crate::items::{Item, Use};
 use crate::perks::Perk;
 use crate::player::{Log, Player};
@@ -32,8 +32,17 @@ const FOOD: f32 = 36.0;
 const DRINK: f32 = 24.0;
 const SLEEP: f32 = 30.0;
 const CLEAN: f32 = 12.0;
+/// Hours of sleep that make a full night, in a bed and on a mattress.
+const BED: f32 = 8.0;
+pub const MATTRESS: f32 = 12.0;
+/// Kills for each step of adrenaline, how many steps there are, and what each adds to the damage you do.
+const KILLS: u32 = 5;
+const STEPS: u32 = 10;
+const STEP: f32 = 0.05;
 /// Share of blows that leave an open wound.
 const CUTS: f32 = 0.15;
+
+const THIRST: &str = "Þorstinn sækir á. Þú ert lengur að ná andanum.";
 
 /// Hours since you last ate, drank and slept, and since you got an open wound.
 #[derive(Default, Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
@@ -68,7 +77,7 @@ impl Needs {
         }
         for (now, before, text) in [
             (self.hungry(), was.hungry(), "Hungrið sverfur að. Þú þolir minna."),
-            (self.thirsty(), was.thirsty(), "Þorstinn sækir á. Þú ert lengur að ná andanum."),
+            (self.thirsty(), was.thirsty(), THIRST),
             (self.tired(), was.tired(), "Þreytan sækir á. Höndin skelfur."),
             (self.infected, was.infected, "Sárið er sýkt. Þú þarft sýklalyf."),
         ] {
@@ -77,9 +86,19 @@ impl Needs {
             }
         }
     }
-    /// Sleep this long, before the hours pass: eight are enough for anyone.
-    pub fn rest(&mut self, h: f32) {
-        self.sleep = (self.sleep.min(SLEEP) - h * SLEEP / 8.0).max(0.0) - h;
+    /// Sleep this long, before the hours pass. Naps add up. True once you have slept enough.
+    pub fn rest(&mut self, h: f32, bed: bool) -> bool {
+        let left = (self.sleep.min(SLEEP) - h * SLEEP / if bed { BED } else { MATTRESS }).max(0.0);
+        self.sleep = left - h;
+        left == 0.0
+    }
+    /// What clears the radiation out of you takes the water with it.
+    pub fn dry(&mut self, log: &mut Log) {
+        let h = (DRINK - self.drink).max(0.0);
+        self.drink += h;
+        if h > 0.0 {
+            log.say(THIRST);
+        }
     }
     /// Close a wound. Does nothing for one that has gone bad.
     pub fn bind(&mut self) -> bool {
@@ -114,6 +133,23 @@ impl Player {
             self.needs.wound = Some(0.0);
             log.say("Þú ert með opið sár. Það þarf að binda um það.");
         }
+    }
+
+    /// Steps of adrenaline.
+    fn steps(&self) -> u32 {
+        self.rush / KILLS
+    }
+    /// Times the damage you do.
+    pub fn surge(&self) -> f32 {
+        1.0 + STEP * self.steps() as f32
+    }
+    /// One more kill.
+    pub fn stir(&mut self) {
+        self.rush = (self.rush + 1).min(KILLS * STEPS);
+    }
+    /// Sleep takes a step for every hour, and two at least.
+    pub fn calm(&mut self, h: u32) {
+        self.rush = self.rush.saturating_sub(KILLS * h.max(2));
     }
 
     /// Is this drug working?
@@ -158,7 +194,8 @@ impl Player {
         let lame = Limb::ALL.into_iter().filter(|l| self.lame(*l)).map(|l| format!("LAMAÐ: {}", l.name()));
         let n = &self.needs;
         let needs = [(n.hungry(), "HUNGUR"), (n.thirsty(), "ÞORSTI"), (n.tired(), "ÞREYTA"), (n.wound.is_some(), "OPIÐ SÁR"), (n.infected, "SÝKING")];
-        on.chain(off).chain(lame).chain(needs.into_iter().filter(|s| s.0).map(|s| s.1.to_string())).collect::<Vec<_>>().join("   ").to_uppercase()
+        let rush = (self.steps() > 0).then(|| format!("ADRENALÍN +{:.0} %", (self.surge() - 1.0) * 100.0));
+        rush.into_iter().chain(on).chain(off).chain(lame).chain(needs.into_iter().filter(|s| s.0).map(|s| s.1.to_string())).collect::<Vec<_>>().join("   ").to_uppercase()
     }
 }
 /// What it does, for the inventory.
@@ -206,10 +243,21 @@ mod tests {
         assert_eq!(pl.state(), "HUNGUR   ÞORSTI   ÞREYTA");
         for left in [22.5, 0.0] {
             let h = if left > 0.0 { 2.0 } else { 6.0 };
-            pl.needs.rest(h);
+            assert_eq!(pl.needs.rest(h, true), left == 0.0);
             pl.needs.pass(h, &mut log);
             assert!(pl.needs.sleep == left && !pl.needs.tired());
         }
+        // Twelve naps on a mattress are as good as a night in a bed.
+        pl.needs.sleep = 30.0;
+        let done: Vec<bool> = (0..12).map(|_| {
+            let done = pl.needs.rest(1.0, false);
+            pl.needs.pass(1.0, &mut log);
+            done
+        }).collect();
+        assert!(done[11] && !done[10], "{done:?}");
+        pl.needs = Needs::default();
+        pl.needs.dry(&mut log);
+        assert!(pl.needs.thirsty());
         pl.needs = Needs::default();
         // A wound that is seen to is harmless, one that isn't goes bad.
         (0..200).for_each(|i| pl.struck(0.0, i as f32 / 200.0, &mut log));
@@ -221,6 +269,29 @@ mod tests {
         // Nor does all of it together kill.
         pl.needs.pass(1000.0, &mut log);
         assert!(pl.max_hp() > 50.0);
+    }
+    #[test]
+    fn killing_stirs_and_sleep_calms() {
+        let mut pl = Player::new(&crate::world::make().0);
+        (0..4).for_each(|_| pl.stir());
+        assert!(pl.surge() == 1.0 && pl.state().is_empty());
+        pl.stir();
+        assert_eq!(pl.state(), "ADRENALÍN +5 %");
+        (0..100).for_each(|_| pl.stir());
+        assert_eq!(pl.surge(), 1.5);
+        pl.calm(1);
+        assert_eq!(pl.surge(), 1.4);
+        pl.calm(8);
+        assert_eq!(pl.surge(), 1.0);
+    }
+    #[test]
+    fn a_med_kit_takes_its_time() {
+        let (mut pl, mut log) = (Player::new(&crate::world::make().0), Log::default());
+        (pl.hp, pl.mend) = (20.0, 60.0);
+        pl.live(1.0, &mut log);
+        assert_eq!((pl.hp, pl.mend), (20.0 + crate::player::MEND, 60.0 - crate::player::MEND));
+        pl.live(60.0, &mut log);
+        assert_eq!((pl.hp, pl.mend), (80.0, 0.0));
     }
     #[test]
     fn limbs_give_way() {

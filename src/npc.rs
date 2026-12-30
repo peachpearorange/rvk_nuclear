@@ -332,6 +332,11 @@ impl Npc {
     pub fn foe(&self) -> bool {
         !matches!(self.kind, Kind::Survivor(_)) || self.kind.mortal() && self.alert > 0.0
     }
+    /// Get up after a knock on the head.
+    pub fn rise(&mut self) {
+        (self.down, self.hp) = (false, self.kind.stats().hp / 2.0);
+        self.act(Act::Idle);
+    }
     pub fn hurt(&mut self, d: f32) {
         if !self.kind.mortal() {
             return;
@@ -806,7 +811,11 @@ pub fn think(g: &mut Game) {
             }
             let talk = matches!(*mode, Mode::Talk(x, _) if x == who);
             if !talk && let Some(k) = pl.friends.iter().position(|f| f.who == who) {
+                let with = pl.friends[k].follows;
                 blows.extend(friends::act(n, k, pl, &foes, &others, city, solids, fx, snd, now, dt));
+                if with && !pl.friends[k].follows {
+                    log.say(format!("{} fer heim.", who.name()));
+                }
                 continue;
             }
             let guard = matches!(who, Who::Suit(_));
@@ -980,7 +989,7 @@ pub fn think(g: &mut Game) {
             n.hp -= b.damage;
             if n.hp <= 0.0 {
                 (n.hp, n.down, n.windup) = (1.0, true, 0.0);
-                log.say(format!("{} liggur í roti.", n.kind.name()));
+                log.say(format!("{} liggur og kemst ekki á fætur.", n.kind.name()));
             }
         } else {
             let alert = n.alert;

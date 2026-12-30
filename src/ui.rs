@@ -314,7 +314,7 @@ fn rows(mode: Mode, tab: usize, pl: &Player, talk: (Quest, Machine), shop: &Bag)
                 format!("{} {what}{:<25}{}", if ok { "+" } else { "-" }, m.text(&i.weapon().unwrap()), m.needs().iter().map(|(i, n)| format!("{} {}/{n}", i.def().name, pl.bag.count(*i))).collect::<Vec<_>>().join("  "))
             })
             .collect(),
-        Mode::Craft => (tab == 0)
+        Mode::Craft | Mode::Cook => (tab == 0)
             .then(|| "TAKA ALLT DRASL Í SUNDUR".to_string())
             .into_iter()
             .chain(recipes(tab).map(|r| {
@@ -444,6 +444,7 @@ pub fn menus(g: &mut Game) {
     let tab = match *mode {
         Mode::Perks => branch,
         Mode::Craft => bench,
+        Mode::Cook => &mut { FIRE },
         _ => tab,
     };
     let mut side = *sell as usize;
@@ -598,7 +599,7 @@ pub fn menus(g: &mut Game) {
                 snd.play(Sound::Beep, 0.3);
             }
         }
-        Mode::Craft if ok => {
+        Mode::Craft | Mode::Cook if ok => {
             let Some(r) = recipes(*tab).nth(*cur - (*tab == 0) as usize) else { return };
             if r.perk.is_none_or(|p| pl.perk(p) > 0) && r.needs.iter().all(|(i, n)| pl.bag.count(*i) >= *n) {
                 for (i, n) in r.needs {
@@ -606,7 +607,7 @@ pub fn menus(g: &mut Game) {
                 }
                 pl.bag.add(r.makes.0, pl.makes(r.makes));
                 log.say(format!("Búið til: {}", r.makes.0.def().name));
-                snd.play(Sound::Reload, 0.5);
+                snd.play(if *mode == Mode::Cook { Sound::Hiss } else { Sound::Reload }, 0.5);
             }
         }
         Mode::Robots if ok && *cur == 4 => {
@@ -1008,6 +1009,7 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
         Mode::Perks => " HLUTIR   KORT  [HÆFILEIKAR]  VERKEFNI".into(),
         Mode::Quests => " HLUTIR   KORT   HÆFILEIKAR  [VERKEFNI]".into(),
         Mode::Craft => format!("VINNUBEKKUR   {}", tabs(&BENCH, g.bench)),
+        Mode::Cook => "VARÐELDUR".into(),
         Mode::Robots => "VÉLMENNABEKKUR".into(),
         Mode::Trade(w) => format!("{}   ÞÚ: {} kr.   {}: {} kr.   ÞYNGD {:.0}/{:.0}", tabs(&["KAUPA", "SELJA"], g.sell as usize), pl.bag.count(Item::Krona), w.name().split([' ', ',']).next().unwrap().to_uppercase(), counter(mode, &g.boxes).count(Item::Krona), pl.load(), pl.carry()),
         Mode::Note(n) => NOTES[n].title.into(),
@@ -1023,6 +1025,7 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
         Mode::Quests => "Q: hlutir   TAB: loka",
         Mode::Map => "Draga eða WASD: færa   Hjól: stækka   BIL: finna mig   Q: hæfileikar   TAB: loka",
         Mode::Craft => "W/S eða hjól: velja   A/D: flokkur   E: búa til   TAB: loka",
+        Mode::Cook => "W/S eða hjól: velja   E: elda   TAB: loka",
         Mode::Robots => "W/S eða hjól: velja   A/D: skipta um hlut   E: smíða   TAB: loka",
         Mode::Trade(_) => "W/S eða hjól: velja   A/D: kaupa eða selja   E: eitt   R: allt   TAB: loka",
         Mode::Note(_) => "E: leggja frá sér",
@@ -1076,6 +1079,7 @@ fn panel(g: &Game, u: &mut Ui, mode: Mode) {
     let tab = match mode {
         Mode::Perks => g.branch,
         Mode::Craft => g.bench,
+        Mode::Cook => FIRE,
         Mode::Trade(_) => g.sell as usize,
         _ => g.tab,
     };

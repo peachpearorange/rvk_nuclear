@@ -28,6 +28,7 @@ pub enum Item {
     Lopapeysa, Parka, LeatherJacket, Fatigues, RadSuit, Beanie, HardHat, Helmet, GasMask, SignArmour, TyreArmour, Vest, Sneakers, WorkBoots, Backpack,
     // to stay on your feet
     Water, Bandages, Antibiotics, DirtyWater, EmptyBottle,
+    FoxMeat, CookedFox,
 }
 use Item::*;
 
@@ -133,6 +134,8 @@ impl Item {
             Bleach => d("Klórbrúsi", 1.0, "bleach", 1.0, 0.0, Junk(&[(Chemicals, 3), (Plastic, 1)])),
             Rations => d("Neyðarskammtur", 0.5, "rations", 1.0, 0.0, Food(25.0, 6.0)),
             CannedFish => d("Fiskur í dós", 0.3, "fish_can", 1.6, 0.0, Food(15.0, 12.0)),
+            FoxMeat => d("Hrátt refakjöt", 0.5, "raw_meat", 1.0, 0.0, Food(10.0, 40.0)),
+            CookedFox => d("Steikt refakjöt", 0.4, "cooked_meat", 1.0, 0.0, Food(35.0, 10.0)),
             MedKit => d("Sjúkrakassi", 1.0, "med_kit", 0.7, 0.0, Aid(60.0, 0.0)),
             RadFlush => d("Geislaskol", 0.2, "radflush", 1.0, 0.0, Aid(0.0, -300.0)),
             Iodine => d("Joðtöflur", 0.1, "pills_white", 1.0, 0.0, Drug(240.0, 0.0)),
@@ -248,15 +251,21 @@ pub struct Recipe {
 }
 /// The sections of the workbench. In the last one things are done to weapons, by gear.rs.
 pub const BENCH: [&str; 4] = ["HLUTIR", "VOPN", "FATNAÐUR", "BREYTINGAR"];
-/// Recipes in one section.
+/// Not a section: what you can do over a campfire.
+pub const FIRE: usize = BENCH.len();
+/// Recipes in one section, or for a campfire.
 pub fn recipes(tab: usize) -> impl Iterator<Item = &'static Recipe> {
-    RECIPES.iter().filter(move |r| tab == match r.makes.0.def().usage {
+    if tab == FIRE { COOKING } else { RECIPES }.iter().filter(move |r| tab == FIRE || tab == match r.makes.0.def().usage {
         Use::Weapon(_) | Use::Ammo | Use::Thrown(_) => 1,
         Use::Wear(_) => 2,
         _ if r.makes.0 == ArmourPlate => 2,
         _ => 0,
     })
 }
+const COOKING: &[Recipe] = &[
+    Recipe { makes: (CookedFox, 1), needs: &[(FoxMeat, 1)], perk: None },
+    Recipe { makes: (Water, 1), needs: &[(DirtyWater, 1)], perk: None },
+];
 pub const RECIPES: &[Recipe] = &[
     Recipe { makes: (MedKit, 1), needs: &[(Cloth, 1), (Adhesive, 1), (Plastic, 1)], perk: None },
     Recipe { makes: (Bandages, 1), needs: &[(Cloth, 1)], perk: None },
@@ -373,7 +382,7 @@ mod tests {
     }
     #[test]
     fn everything_has_a_model() {
-        let made = RECIPES.iter().flat_map(|r| r.needs.iter().map(|n| n.0).chain([r.makes.0]));
+        let made = RECIPES.iter().chain(COOKING).flat_map(|r| r.needs.iter().map(|n| n.0).chain([r.makes.0]));
         for i in ["medical", "food", "bar", "workshop", "police", "office", "school", "hotel", "shop", ""].iter().flat_map(|u| table(u).to_vec()).chain(made).chain([Crowbar, PumpController, AtomClock, RadioTube, MagnetCoil, Record, Ticket, Krona, Cocaine, Water, EmptyBottle]) {
             assert!(crate::models::build(i.def().model, 2.2).iter().any(|m| !m.geo.is_empty()), "{i:?}");
         }

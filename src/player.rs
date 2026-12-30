@@ -197,6 +197,7 @@ pub enum Mode {
     Perks,
     Quests,
     Craft,
+    Cook,
     Robots,
     Trade(Who),
     /// Loot this body, or eat it?
@@ -561,6 +562,7 @@ pub fn target(g: &mut Game) {
             PropKind::Computer(..) => (p.pos + Vec3::Y * 0.2, 0.35),
             PropKind::Container | PropKind::Bench | PropKind::RobotBench | PropKind::Bed => (p.pos + Vec3::Y * 0.4, 0.65),
             PropKind::Door(_) => (p.leaf(), 0.6),
+            PropKind::Scenery if p.model == "fire_pit" => (p.pos + Vec3::Y * 0.1, 0.6),
             _ => continue,
         };
         if p.pos.distance_squared(pl.pos) < 14.0 && test(c, r, 2.9) {
@@ -574,6 +576,7 @@ pub fn target(g: &mut Game) {
                 PropKind::Bench => "E) NOTA\nVinnubekkur".into(),
                 PropKind::RobotBench => "E) NOTA\nVélmennabekkur".into(),
                 PropKind::Bed => format!("E) SOFA OG VISTA\n{}", if p.model == "bed" { "Rúm" } else { "Dýna" }),
+                PropKind::Scenery => "E) ELDA\nVarðeldur".into(),
                 _ => container_name(p.model).into(),
             };
             target.loot = (p.kind == PropKind::Container).then_some(p.id);
@@ -729,6 +732,7 @@ pub fn interact(g: &mut Game) {
                 snd.play(Sound::Click, 0.4);
             }
             PropKind::Bench => *mode = Mode::Craft,
+            PropKind::Scenery => *mode = Mode::Cook,
             PropKind::RobotBench => {
                 pl.plan = pl.bot().map_or(pl.plan, |b| b.0);
                 *mode = Mode::Robots;

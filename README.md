@@ -15,7 +15,7 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 |---|---|
 | WASD, mouse, Space, Shift | move, look, jump, sprint |
 | Space while walking into something | climb it, or over it (up to about 2 m) |
-| E | take, talk, read a computer, use workbench, sleep in a bed or on a mattress (saves the game) |
+| E | take, talk, read a computer, use workbench, cook over a campfire, sleep in a bed or on a mattress (saves the game) |
 | Left / right mouse, R | attack, aim, reload (hold R to put the weapon away or take it out) |
 | Looking into a container or at a body | wheel to select, E to take, R to take everything |
 | 1 2 3 | something to strike with, a pistol or submachine gun, a rifle or shotgun (again for the next one you have) |
@@ -78,7 +78,9 @@ None of these kills you, and the bottom left corner says when something is wrong
 
 About one blow in seven leaves an open wound. A bandage or a med kit closes it. Bandages and antibiotics can be made at any workbench. Time asleep counts too.
 
-RadFlush takes away radiation and makes you thirsty. Water leaves an empty bottle, and E at a lake fills every empty one you carry. That water is radioactive too, until you filter it through cloth at a workbench.
+RadFlush takes away radiation and makes you thirsty. Water leaves an empty bottle, and E at a lake fills every empty one you carry. That water is radioactive too, until you boil it over a campfire, or filter it through cloth at a workbench.
+
+Foxes carry meat. Raw it is worth little and full of radiation, so cook it over any campfire (E).
 
 A full night is 8 hours in a bed, or 12 on a mattress. Naps add up. Both save the game, but only a bed mends limbs, once you have slept enough.
 

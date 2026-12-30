@@ -181,7 +181,10 @@ impl Kind {
             }
             Kind::Spider => b.add(Item::Adhesive, 1 + (r.u() % 2) as u32),
             Kind::Beetle => b.add(Item::Plastic, 1 + (r.u() % 2) as u32),
-            Kind::Fox => b.add(Item::Cloth, 1 + (r.u() % 2) as u32),
+            Kind::Fox => {
+                b.add(Item::Cloth, 1 + (r.u() % 2) as u32);
+                b.add(Item::FoxMeat, 2);
+            }
             Kind::Survivor(Who::Lulli) => b = crate::trade::stock(Who::Lulli),
             _ => {
                 b = loot_bag("home", r);

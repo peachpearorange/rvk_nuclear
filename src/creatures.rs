@@ -85,7 +85,7 @@ impl Pose {
 }
 
 /// Middle joint and end of a two-part limb from `a` towards `to`.
-fn bend(a: Vec3, to: Vec3, l1: f32, l2: f32, pole: Vec3) -> (Vec3, Vec3) {
+pub fn bend(a: Vec3, to: Vec3, l1: f32, l2: f32, pole: Vec3) -> (Vec3, Vec3) {
     let d = to - a;
     let len = d.length().clamp((l1 - l2).abs() + 0.01, (l1 + l2) * 0.999);
     let dir = d.normalize_or(Vec3::NEG_Y);
@@ -94,10 +94,10 @@ fn bend(a: Vec3, to: Vec3, l1: f32, l2: f32, pole: Vec3) -> (Vec3, Vec3) {
     (a + dir * x + out * (l1 * l1 - x * x).max(0.0).sqrt(), a + dir * len)
 }
 /// Bone turned by q, its joint moved from rest to p.
-fn joint(rest: Vec3, p: Vec3, q: Quat) -> Mat4 {
+pub fn joint(rest: Vec3, p: Vec3, q: Quat) -> Mat4 {
     Mat4::from_rotation_translation(q, p - q * rest)
 }
-fn arc(a: Vec3, b: Vec3) -> Quat {
+pub fn arc(a: Vec3, b: Vec3) -> Quat {
     Quat::from_rotation_arc(a.normalize(), b.normalize_or(Vec3::NEG_Y))
 }
 fn stand(f: &Frame, p: &Pose, out: &mut Vec<Mat4>) {
@@ -134,16 +134,16 @@ fn stand(f: &Frame, p: &Pose, out: &mut Vec<Mat4>) {
 
 // ---------------------------------------------------------------------------------- moving
 
-fn rx(a: f32) -> Quat {
+pub fn rx(a: f32) -> Quat {
     Quat::from_rotation_x(a)
 }
-fn ry(a: f32) -> Quat {
+pub fn ry(a: f32) -> Quat {
     Quat::from_rotation_y(a)
 }
-fn rz(a: f32) -> Quat {
+pub fn rz(a: f32) -> Quat {
     Quat::from_rotation_z(a)
 }
-fn ease(t: f32) -> f32 {
+pub fn ease(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -174,6 +174,9 @@ pub fn pose(kind: Kind, act: Act, clock: f32, was: (Act, f32), speed: f32, out: 
         let (b, name) = if kind == Kind::Spider { (&SPIDER, "spider") } else { (&BEETLE, "beetle") };
         bug_pose(b, act, clock, was, t, speed, out);
         return name;
+    }
+    if kind.grazes() {
+        return crate::beasts::pose(kind, act, clock, was, t, speed, out);
     }
     if kind == Kind::Fox {
         fox_pose(act, clock, was, t, speed, out);
@@ -2141,6 +2144,8 @@ fn beast(name: &str, detail: f32) -> Option<[Rigged; 2]> {
         "haugbui" => haugbui(detail),
         _ if name.starts_with("bot_") => bot(detail, name),
         "fox" => fox(detail),
+        "horse" => crate::beasts::horse(detail),
+        "sheep" => crate::beasts::sheep(detail),
         "raven" => crate::ravens::build(detail),
         "knight" => knight(detail),
         "spider" => spider(detail),
@@ -2148,7 +2153,7 @@ fn beast(name: &str, detail: f32) -> Option<[Rigged; 2]> {
         _ => return None,
     })
 }
-pub const ALL: [&str; 66] = ["raven", "lulli", "thordis", "marteinn", "halldor", "sigrun", "bjarki", "una", "stella", "gunnar", "ragna", "otto", "disa", "kari", "hekla", "isleifur", "settler_0", "settler_1", "settler_2", "settler_3", "settler_4", "settler_5", "settler_6", "settler_7", "settler_8", "settler_9", "settler_10", "settler_11", "settler_12", "settler_13", "settler_14", "settler_15", "settler_16", "settler_17", "settler_18", "settler_19", "wear_0", "wear_1", "wear_2", "wear_3", "wear_4", "wear_5", "wear_6", "wear_7", "raider", "raider_b", "raider_c", "draugur", "ember", "haugbui", "bot_feet", "bot_tracks", "bot_hover", "bot_light", "bot_body", "bot_heavy", "bot_dome", "bot_lens", "bot_lamp", "bot_laser", "bot_nails", "bot_saws", "fox", "knight", "spider", "beetle"];
+pub const ALL: [&str; 68] = ["horse", "sheep", "raven", "lulli", "thordis", "marteinn", "halldor", "sigrun", "bjarki", "una", "stella", "gunnar", "ragna", "otto", "disa", "kari", "hekla", "isleifur", "settler_0", "settler_1", "settler_2", "settler_3", "settler_4", "settler_5", "settler_6", "settler_7", "settler_8", "settler_9", "settler_10", "settler_11", "settler_12", "settler_13", "settler_14", "settler_15", "settler_16", "settler_17", "settler_18", "settler_19", "wear_0", "wear_1", "wear_2", "wear_3", "wear_4", "wear_5", "wear_6", "wear_7", "raider", "raider_b", "raider_c", "draugur", "ember", "haugbui", "bot_feet", "bot_tracks", "bot_hover", "bot_light", "bot_body", "bot_heavy", "bot_dome", "bot_lens", "bot_lamp", "bot_laser", "bot_nails", "bot_saws", "fox", "knight", "spider", "beetle"];
 
 #[cfg(test)]
 mod portrait_tests {

@@ -1,5 +1,6 @@
 #[macro_use]
 mod prelude;
+mod beasts;
 mod blast;
 mod body;
 mod buildings;
@@ -25,6 +26,7 @@ mod handheld;
 mod heads;
 mod input;
 mod intro;
+mod herd;
 mod homeware;
 mod homes;
 mod items;

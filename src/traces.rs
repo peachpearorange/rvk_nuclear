@@ -75,12 +75,13 @@ pub fn step(g: &mut Game) {
         let height = n.kind.stats().height;
         if cold && n.kind.bot().is_none() && away < 16.0 && fx.chance(dt * 0.4) && !covered(solids, n.pos) {
             let d = Quat::from_rotation_y(n.yaw) * Vec3::Z;
-            fx.breath(n.pos + Vec3::Y * height * 0.88 + d * height * 0.12, d);
+            fx.breath(n.pos + Vec3::Y * height * 0.88 + d * height * if n.kind.grazes() { 0.75 } else { 0.12 }, d);
         }
         let gone = n.pos.xz() - n.last.xz();
         n.last = n.pos;
         n.tread += gone.length();
-        let long = height * if n.act == Act::Run { 0.6 } else { 0.38 };
+        // Four hooves in a stride.
+        let long = if n.kind.grazes() { crate::beasts::stride(n.kind, n.act, n.pace) / 4.0 } else { height * if n.act == Act::Run { 0.6 } else { 0.38 } };
         if n.tread < long || !matches!(n.act, Act::Walk | Act::Run) {
             continue;
         }
@@ -93,6 +94,8 @@ pub fn step(g: &mut Game) {
             Kind::Robot(_) => (0.8, 0.6),
             Kind::Haugbui => (1.0, 0.5),
             Kind::Fox => (0.18, 1.5),
+            Kind::Horse => (if n.act == Act::Run { 0.6 } else { 0.4 }, 0.75),
+            Kind::Sheep => (0.15, 1.5),
             Kind::Spider | Kind::Beetle => (0.15, 1.8),
             _ if n.act == Act::Run => (0.6, 1.0),
             _ => (0.35, 1.0),

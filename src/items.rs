@@ -29,6 +29,7 @@ pub enum Item {
     // to stay on your feet
     Water, Bandages, Antibiotics, DirtyWater, EmptyBottle,
     FoxMeat, CookedFox,
+    SheepMeat, CookedSheep, HorseMeat, CookedHorse,
 }
 use Item::*;
 
@@ -136,6 +137,10 @@ impl Item {
             CannedFish => d("Fiskur í dós", 0.3, "fish_can", 1.6, 0.0, Food(15.0, 12.0)),
             FoxMeat => d("Hrátt refakjöt", 0.5, "raw_meat", 1.0, 0.0, Food(10.0, 40.0)),
             CookedFox => d("Steikt refakjöt", 0.4, "cooked_meat", 1.0, 0.0, Food(35.0, 10.0)),
+            SheepMeat => d("Hrátt kindakjöt", 0.5, "raw_meat", 1.0, 0.0, Food(15.0, 12.0)),
+            CookedSheep => d("Steikt kindakjöt", 0.4, "cooked_meat", 1.0, 0.0, Food(45.0, 3.0)),
+            HorseMeat => d("Hrátt hrossakjöt", 0.5, "raw_meat", 1.0, 0.0, Food(15.0, 12.0)),
+            CookedHorse => d("Steikt hrossakjöt", 0.4, "cooked_meat", 1.0, 0.0, Food(45.0, 3.0)),
             MedKit => d("Sjúkrakassi", 1.0, "med_kit", 0.7, 0.0, Aid(60.0, 0.0)),
             RadFlush => d("Geislaskol", 0.2, "radflush", 1.0, 0.0, Aid(0.0, -300.0)),
             Iodine => d("Joðtöflur", 0.1, "pills_white", 1.0, 0.0, Drug(240.0, 0.0)),
@@ -264,6 +269,8 @@ pub fn recipes(tab: usize) -> impl Iterator<Item = &'static Recipe> {
 }
 const COOKING: &[Recipe] = &[
     Recipe { makes: (CookedFox, 1), needs: &[(FoxMeat, 1)], perk: None },
+    Recipe { makes: (CookedSheep, 1), needs: &[(SheepMeat, 1)], perk: None },
+    Recipe { makes: (CookedHorse, 1), needs: &[(HorseMeat, 1)], perk: None },
     Recipe { makes: (Water, 1), needs: &[(DirtyWater, 1)], perk: None },
 ];
 pub const RECIPES: &[Recipe] = &[

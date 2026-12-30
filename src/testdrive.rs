@@ -97,6 +97,14 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             info!("TEST scene {} at {p:.0}", a[1]);
             s.wait = 3;
         }
+        "herd" => {
+            // herd KIND METRES: that far south of the nearest one that has its home outdoors
+            let p = g.pop.spawns.iter().filter(|s| format!("{:?}", s.kind).starts_with(a[1])).map(|s| s.at).min_by(|x, y| x.distance(pl.pos).total_cmp(&y.distance(pl.pos))).expect("herd");
+            pl.pos = up2(p.xz() + Vec2::Y * f(2), city.ground(p.xz() + Vec2::Y * f(2)) + 0.1);
+            aim(pl, p + Vec3::Y);
+            info!("TEST herd {} at {p:.0}", a[1]);
+            s.wait = 3;
+        }
         "tree" => {
             // tree KIND METRES: by the trunk of the nearest grown one, or Bare for a dead one
             let all = if a[1] == "Bare" { chunks.dead() } else { chunks.trees().into_iter().filter(|t| format!("{:?}", t.kind) == a[1] && t.h > 3.5).map(|t| t.p).collect() };
@@ -217,7 +225,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
             }
         }
         "gallery" => {
-            // gallery METRES NAME...: put models in a row, creatures as KIND:ACT:SECONDS:TURN
+            // gallery METRES NAME...: put models in a row, creatures as KIND:ACT:SECONDS:TURN:SPEED
             (chunks.props, *npcs) = (vec![], vec![]);
             let (f, r) = (pl.look().with_y(0.0).normalize(), Vec3::Y.cross(-pl.look()).normalize());
             let n = a.len() - 2;
@@ -226,14 +234,16 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
                 let p = p.with_y(city.ground(p.xz()));
                 let part: Vec<&str> = name.split(':').collect();
                 let g = |i: usize| part.get(i).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
-                let kinds = [Kind::Draugur, Kind::Fox, Kind::Raider, Kind::Robot(Bot::GUARD), Kind::Robot(Bot::ROAD), Kind::Robot(Bot::MAIL), Kind::Robot(Bot::FISH), Kind::Ember, Kind::Haugbui, Kind::Spider, Kind::Beetle, Kind::Survivor(Who::Sigrun), Kind::Survivor(Who::Bjarki), Kind::Survivor(Who::Una), Kind::Survivor(Who::Stella), Kind::Survivor(Who::Gunnar), Kind::Survivor(Who::Ragna), Kind::Survivor(Who::Otto), Kind::Survivor(Who::Disa), Kind::Survivor(Who::Kari), Kind::Survivor(Who::Isleifur), Kind::Survivor(Who::Hekla)];
+                let kinds = [Kind::Horse, Kind::Sheep, Kind::Draugur, Kind::Fox, Kind::Raider, Kind::Robot(Bot::GUARD), Kind::Robot(Bot::ROAD), Kind::Robot(Bot::MAIL), Kind::Robot(Bot::FISH), Kind::Ember, Kind::Haugbui, Kind::Spider, Kind::Beetle, Kind::Survivor(Who::Sigrun), Kind::Survivor(Who::Bjarki), Kind::Survivor(Who::Una), Kind::Survivor(Who::Stella), Kind::Survivor(Who::Gunnar), Kind::Survivor(Who::Ragna), Kind::Survivor(Who::Otto), Kind::Survivor(Who::Disa), Kind::Survivor(Who::Kari), Kind::Survivor(Who::Isleifur), Kind::Survivor(Who::Hekla)];
                 let yaw = (-f.x).atan2(-f.z);
                 if part[0] == "ravens" {
                     // TURN, SECONDS and whether it stands
                     flock.pose(p + Vec3::Y * if g(3) > 0.0 { 0.0 } else { 0.5 }, yaw + g(1).to_radians(), g(2), g(3) > 0.0);
                 } else if let Some(k) = kinds.into_iter().chain((0..20).map(|n| Kind::Survivor(Who::Settler(n)))).find(|k| (format!("{k:?}") + if let Kind::Robot(b) = k { b.name() } else { "" }).contains(part[0])) {
                     let act = [Act::Idle, Act::Walk, Act::Run, Act::Attack, Act::Die, Act::Sleep, Act::Sit].into_iter().find(|x| part.get(1).is_some_and(|p| format!("{x:?}") == *p)).unwrap_or(Act::Idle);
-                    npcs.push(Npc::posed(k, p, yaw + g(3).to_radians(), act, g(2)));
+                    let mut n = Npc::posed(k, p, yaw + g(3).to_radians(), act, g(2));
+                    n.pace = if g(4) > 0.0 { g(4) } else { n.pace };
+                    npcs.push(n);
                 } else {
                     let at = p + Vec3::Y * g(2);
                     chunks.props.push(crate::buildings::Prop { id: 1, model: Box::leak(part[0].to_string().into_boxed_str()), scale: 1.0, pos: at, yaw: yaw + g(1).to_radians(), kind: crate::buildings::PropKind::Scenery, usage: String::new() });
@@ -267,7 +277,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
         }
         "meet" => {
             // meet KIND KIND METRES: one of each, that far in front of you and six metres apart, and nobody else
-            let kinds = [Kind::Draugur, Kind::Fox, Kind::Raider, Kind::Robot(Bot::GUARD), Kind::Ember, Kind::Haugbui];
+            let kinds = [Kind::Horse, Kind::Sheep, Kind::Draugur, Kind::Fox, Kind::Raider, Kind::Robot(Bot::GUARD), Kind::Ember, Kind::Haugbui];
             let (ahead, side) = (pl.look().with_y(0.0).normalize(), pl.look().cross(Vec3::Y).normalize());
             npcs.clear();
             for i in 0..2 {
@@ -313,7 +323,7 @@ pub fn run(s: &mut Script, g: &mut Game) -> Do {
         "state" => {
             info!("TEST state t={:.1} pos {:.1} hp {:.1} rads {:.1} mode {:?} quest {:?} {:?} weapon {:?} clip {:?} xp {} {:?} target {:?} ground {:.1} bag {:?}", now, pl.pos, pl.hp, pl.rads, *mode, *quest, *machine, pl.weapon, pl.clip, pl.xp, pl.perks, target.prompt, city.ground(pl.pos.xz()), pl.bag.0);
             info!("TEST   lit {:.2}, bodies {} here and {} elsewhere, {} stains, {} ravens", pl.lit, npcs.iter().filter(|n| n.hp <= 0.0).count(), g.pop.bodies.len(), g.fx.stains.len(), flock.count());
-            for n in npcs.iter().filter(|n| n.id >> 53 == 1 || n.hunts || n.kind.human() && n.pos.distance(pl.pos) < 25.0 || matches!(n.kind, Kind::Survivor(w) if pl.friend(w).is_some())) {
+            for n in npcs.iter().filter(|n| n.id >> 53 == 1 || n.kind.grazes() || n.hunts || n.kind.human() && n.pos.distance(pl.pos) < 25.0 || matches!(n.kind, Kind::Survivor(w) if pl.friend(w).is_some())) {
                 info!("TEST   {} {:?} hp {:.0} at {:.1}, {:.1} m away, down {}", n.kind.name(), n.act, n.hp, n.pos, n.pos.distance(pl.pos), n.down);
             }
         }

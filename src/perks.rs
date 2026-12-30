@@ -105,7 +105,7 @@ impl Kind {
             Kind::Ember | Kind::Raider | Kind::Survivor(Who::Lulli) => 25,
             Kind::Robot(_) => 50,
             Kind::Haugbui => 100,
-            Kind::Survivor(_) => 0,
+            Kind::Survivor(_) | Kind::Horse | Kind::Sheep => 0,
         }
     }
 }
@@ -156,6 +156,9 @@ impl Player {
     }
     /// You have killed something, or switched it off.
     pub fn fell(&mut self, k: Kind, log: &mut Log) {
+        if k.grazes() {
+            return; // no feat
+        }
         log.say(format!("{} liggur í valnum. +{} reynsla", k.name(), self.worth(k.xp())));
         if self.perk(Reaper) > 0 {
             (self.ap, self.spent) = (100.0, false);

@@ -15,7 +15,7 @@ On Linux you need `libasound2-dev libwayland-dev libxkbcommon-dev`.
 |---|---|
 | WASD, mouse, Space, Shift | move, look, jump, sprint |
 | Space while walking into something | climb it, or over it (up to about 2 m) |
-| E | take, talk, read a computer, use workbench, cook over a campfire, sleep in a bed or on a mattress (saves the game) |
+| E | take, talk, get on a horse and off it, read a computer, use workbench, cook over a campfire, sleep in a bed or on a mattress (saves the game) |
 | Left / right mouse, R | attack, aim, reload (hold R to put the weapon away or take it out) |
 | Looking into a container or at a body | wheel to select, E to take, R to take everything |
 | 1 2 3 | something to strike with, a pistol or submachine gun, a rifle or shotgun (again for the next one you have) |
@@ -80,7 +80,9 @@ About one blow in seven leaves an open wound. A bandage or a med kit closes it. 
 
 RadFlush takes away radiation and makes you thirsty. Water leaves an empty bottle, and E at a lake fills every empty one you carry. That water is radioactive too, until you boil it over a campfire, or filter it through cloth at a workbench.
 
-Foxes carry meat. Raw it is worth little and full of radiation, so cook it over any campfire (E).
+Foxes, sheep and horses carry meat. Raw it is worth little and radioactive, a fox most of all, so cook it over any campfire (E).
+
+Herds of horses and sheep graze on the lawns. They run from people, gunfire and foxes, and foxes eat the sheep. Sneak (C) up to a horse and press E: from then on it is yours. It goes where you look, at a tölt, or at a gallop with Shift, and does not mind how much you carry. Half of the blows meant for you hit the horse, and then it bolts. It grazes where you leave it, marked H on the compass, and can die.
 
 A full night is 8 hours in a bed, or 12 on a mattress. Naps add up. Both save the game, but only a bed mends limbs, once you have slept enough.
 

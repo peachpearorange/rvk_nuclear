@@ -100,6 +100,8 @@ pub enum Kind {
     Haugbui,
     Spider,
     Beetle,
+    Horse,
+    Sheep,
     Survivor(Who),
 }
 pub struct Stats {
@@ -124,6 +126,8 @@ impl Kind {
             Kind::Haugbui => "Haugbúi",
             Kind::Spider => "Stökkbreytt könguló",
             Kind::Beetle => "Stökkbreyttur járnsmiður",
+            Kind::Horse => "Hestur",
+            Kind::Sheep => "Kind",
             Kind::Survivor(w) => w.name(),
         }
     }
@@ -138,6 +142,8 @@ impl Kind {
             Kind::Haugbui => s(320.0, 26.0, 3.5, 30.0, 0.0, 1.8, 0.6, 2.9),
             Kind::Spider => s(45.0, 10.0, 5.2, 20.0, 0.0, 1.1, 0.45, 0.85),
             Kind::Beetle => s(55.0, 9.0, 3.8, 18.0, 0.0, 1.2, 0.4, 0.6),
+            Kind::Horse => s(140.0, 0.0, 10.5, 0.0, 0.0, 1.0, 0.42, 1.6),
+            Kind::Sheep => s(40.0, 0.0, 5.5, 0.0, 0.0, 1.0, 0.3, 0.85),
             Kind::Survivor(Who::Bot(b)) => b.stats(),
             Kind::Survivor(Who::Hekla) => s(140.0, 9.0, 3.6, 40.0, 26.0, 0.9, 0.35, 1.8),
             Kind::Survivor(Who::Lulli) => s(100.0, 7.0, 3.6, 38.0, 22.0, 0.9, 0.35, 1.8),
@@ -185,6 +191,11 @@ impl Kind {
                 b.add(Item::Cloth, 1 + (r.u() % 2) as u32);
                 b.add(Item::FoxMeat, 2);
             }
+            Kind::Horse => b.add(Item::HorseMeat, 6),
+            Kind::Sheep => {
+                b.add(Item::Cloth, 2);
+                b.add(Item::SheepMeat, 3);
+            }
             Kind::Survivor(Who::Lulli) => b = crate::trade::stock(Who::Lulli),
             _ => {
                 b = loot_bag("home", r);
@@ -217,12 +228,12 @@ impl Kind {
             Kind::Fox => Some(2),
             Kind::Robot(_) => Some(3),
             Kind::Spider | Kind::Beetle => Some(4),
-            Kind::Survivor(_) => None,
+            Kind::Survivor(_) | Kind::Horse | Kind::Sheep => None,
         }
     }
     /// Would the two fight if you were not there?
     pub fn hates(self, o: Kind) -> bool {
-        self.side().zip(o.side()).is_some_and(|(a, b)| a != b)
+        self == Kind::Fox && o == Kind::Sheep || self.side().zip(o.side()).is_some_and(|(a, b)| a != b)
     }
     /// Ray against an upright cylinder. Returns distance and what it hit.
     pub fn ray(self, feet: Vec3, o: Vec3, d: Vec3, fat: f32) -> Option<(f32, Limb)> {
@@ -243,7 +254,7 @@ impl Kind {
         ((-b + disc.sqrt()) > a * t && y > -fat && y < s.height + fat).then_some((t, {
             // How far to the side of the middle it goes.
             let aside = p.perp_dot(v).abs() / a.sqrt();
-            let arms = !matches!(self, Kind::Fox | Kind::Spider | Kind::Beetle);
+            let arms = !matches!(self, Kind::Fox | Kind::Spider | Kind::Beetle | Kind::Horse | Kind::Sheep);
             if y > s.height * 0.82 { Limb::Head } else if y < s.height * 0.47 { Limb::Leg } else if arms && aside > s.radius * 0.55 { Limb::Arm } else { Limb::Body }
         }))
     }
@@ -262,7 +273,7 @@ pub struct Npc {
     /// Height of the floor there.
     base: f32,
     wander: Vec2,
-    wait: f32,
+    pub wait: f32,
     pub cooldown: f32,
     pub windup: f32,
     /// Where it reckons the player will be when it fires.
@@ -276,7 +287,7 @@ pub struct Npc {
     /// What it did before, to blend from.
     was: (Act, f32),
     /// Metres a second, when it goes anywhere.
-    pace: f32,
+    pub pace: f32,
     /// After you, or someone with you.
     pub hunts: bool,
     /// A friend knocked out, until the fight is over.
@@ -317,6 +328,21 @@ impl Npc {
     pub fn posed(kind: Kind, pos: Vec3, yaw: f32, act: Act, clock: f32) -> Npc {
         Npc { id: 0, kind, pos, hp: 100.0, limbs: [0.0; 3], alert: 0.0, home: Vec2::ZERO, wander: Vec2::ZERO, wait: 0.0, cooldown: 0.0, windup: 0.0, aim: Vec2::ZERO, dodge: 0.0, stuck: 0.0, yaw, act, clock, was: (act, clock), pace: kind.stats().speed, hunts: false, down: false, lost: 0.0, route: default(), ask: 0.0, base: pos.y, seen: pos, heed: 0.0, nap: false, up: 0.0, want: Want::Day, spot: None, trip: 0.0, fresh: false, said: 0.0, fling: Vec3::ZERO, last: pos, tread: 0.0, left: false }
     }
+    /// This one, which lives where it stands.
+    pub fn at_home(mut self, id: u64, hp: f32) -> Npc {
+        (self.id, self.hp) = (id, hp);
+        self.settle_here();
+        self
+    }
+    pub fn settle_here(&mut self) {
+        (self.home, self.wander, self.base, self.wait) = (self.pos.xz(), self.pos.xz(), self.pos.y, 3.0);
+    }
+    /// What a ray hits. A body on four long legs is two cylinders, one behind the other.
+    pub fn ray(&self, o: Vec3, d: Vec3, fat: f32) -> Option<(f32, Limb)> {
+        let half = match self.kind { Kind::Horse => 0.55, Kind::Sheep => 0.22, _ => return self.kind.ray(self.pos, o, d, fat) };
+        let way = Vec3::new(self.yaw.sin(), 0.0, self.yaw.cos()) * half;
+        [way, -way].into_iter().filter_map(|w| self.kind.ray(self.pos + w, o, d, fat)).min_by(|a, b| a.0.total_cmp(&b.0))
+    }
     pub fn home(&self) -> Vec3 {
         up(self.home, self.base)
     }
@@ -333,7 +359,7 @@ impl Npc {
     }
     /// Would it attack you? People only when you have hurt them, until they forget.
     pub fn foe(&self) -> bool {
-        !matches!(self.kind, Kind::Survivor(_)) || self.kind.mortal() && self.alert > 0.0
+        !self.kind.grazes() && !matches!(self.kind, Kind::Survivor(_)) || self.kind == Kind::Survivor(Who::Lulli) && self.alert > 0.0
     }
     /// Get up after a knock on the head.
     pub fn rise(&mut self) {
@@ -433,7 +459,7 @@ impl Npc {
     }
     /// Stand about, and now and then go somewhere else no further than this from home.
     #[allow(clippy::too_many_arguments)]
-    fn stroll(&mut self, far: f32, others: &[(u64, Vec2)], city: &City, solids: &Solids, now: f32, dt: f32) {
+    pub fn stroll(&mut self, far: f32, others: &[(u64, Vec2)], city: &City, solids: &Solids, now: f32, dt: f32) {
         if self.wait > 0.0 {
             self.wait -= dt;
             self.act(Act::Idle);
@@ -671,13 +697,14 @@ pub fn populate(city: &City, blast: &Blast, cover: &Cover, church: &Church, site
     }
     // Afterwards, so that the others keep their numbers in saved games.
     pop.spawns.retain(|s| matches!(s.kind, Kind::Survivor(_)) || s.at.xz().distance(sites.speaker) > 60.0 && s.at.xz().distance(sites.workshop.0) > 60.0);
+    crate::herd::place(city, blast, cover, &mut pop);
     info!("{} creatures and people", pop.spawns.len());
     pop
 }
 
 /// Bring in whoever lives near the player, and forget those left behind.
 pub fn spawn(g: &mut Game) {
-    let Game { pop, pl, chunks, city, solids, npcs, mode, .. } = g;
+    let Game { pop, pl, chunks, city, solids, npcs, mode, log, .. } = g;
     if !chunks.settled {
         return;
     }
@@ -692,6 +719,7 @@ pub fn spawn(g: &mut Game) {
         }
         near
     });
+    crate::herd::fetch(npcs, pl, log);
     let Population { bodies, live, .. } = pop;
     bodies.retain(|b| {
         let near = b.pos.distance(pl.pos) < 95.0;
@@ -744,7 +772,7 @@ pub fn think(g: &mut Game) {
     pl.hush = (pl.hush - dt).max(0.0);
     let mates: Vec<(u64, Vec3, f32)> = npcs.iter().filter(|n| !n.down && matches!(n.kind, Kind::Survivor(w) if pl.friend(w).is_some())).map(|n| (n.id, n.pos, 1.2)).collect();
     // Those who may be at each other's throats.
-    let wild: Vec<(u64, Vec3, Kind)> = npcs.iter().filter(|n| n.id != 0 && n.hp > 0.0 && n.act != Act::Sleep && n.kind.side().is_some()).map(|n| (n.id, n.pos, n.kind)).collect();
+    let wild: Vec<(u64, Vec3, Kind)> = npcs.iter().filter(|n| n.id != 0 && n.hp > 0.0 && n.act != Act::Sleep && (n.kind.side().is_some() || n.kind == Kind::Sheep)).map(|n| (n.id, n.pos, n.kind)).collect();
     let w = Surroundings { city, solids, chunks, hour: sky.hour, foul: routine::foul(sky), others: &others, taken: npcs.iter().filter_map(|n| Some((n.id, n.spot?.0))).collect(), now, dt };
     // Whoever has just seen you, and calls the others.
     let mut calls: Vec<(Vec3, Kind)> = vec![];
@@ -779,7 +807,10 @@ pub fn think(g: &mut Game) {
             // `alert` stays as it is, so that it calls out when it sees you.
             n.act(Act::Idle);
         }
-        n.clock += dt;
+        // Those in herds count strides.
+        if !n.kind.grazes() || n.hp <= 0.0 {
+            n.clock += dt;
+        }
         if *mode == Mode::Intro || n.was.0 == Act::Sleep && n.hp > 0.0 && n.act == Act::Idle && n.clock < creatures::WAKING {
             continue;
         }
@@ -805,6 +836,12 @@ pub fn think(g: &mut Game) {
                         n.fling = Vec3::ZERO;
                     }
                 }
+            }
+            continue;
+        }
+        if n.kind.grazes() {
+            if pl.mount() != Some(n.id) {
+                crate::herd::graze(n, pl, &wild, &others, city, solids, snd, now, dt);
             }
             continue;
         }
@@ -1033,7 +1070,8 @@ pub fn show(g: &Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, bool) -
         }
         let mid = n.pos + Vec3::Y * h / 2.0;
         let name = if n.kind == Kind::Raider { ["raider", "raider_b", "raider_c"][(n.id ^ n.id >> 7) as usize % 3] } else { name };
-        s.add(model(name, far), mid, h, &bones, Vec3::ONE);
+        let tint = if n.kind.grazes() { crate::beasts::coat(n.kind, n.id) } else { Vec3::ONE };
+        s.add(model(name, far), mid, h, &bones, tint);
         if let Kind::Survivor(who) = n.kind && !far {
             let speaking = n.said > 0.0 || matches!(g.mode, Mode::Talk(w, _) if w == who);
             let first = s.mats.len() - bones.len();

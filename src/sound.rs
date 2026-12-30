@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Sound {
-    Click, Shot, Rifle, Laser, Reload, Swing, Hit, Hurt, Clang, Boom, Thunder, Pick, Beep, Shout, Yap, Warp, Hiss, Radio, Theme, Caw,
+    Click, Shot, Rifle, Laser, Reload, Swing, Hit, Hurt, Clang, Boom, Thunder, Pick, Beep, Shout, Yap, Neigh, Bleat, Warp, Hiss, Radio, Theme, Caw,
     /// A foot on the ground.
     Step(Ground),
     /// One of three, so that a crowd of draugar doesn't chant.
@@ -189,6 +189,9 @@ fn synth() -> HashMap<Sound, Vec<f32>> {
     m.insert(Sound::Hurt, level(hurt, 0.9));
     m.insert(Sound::Shout, voice(6, 0.4, 0.05, 0.15, |x| (165.0 + 60.0 * (x * 3.1).sin(), [480.0 - 130.0 * x, 1750.0 + 350.0 * x, 2700.0]), |x| (x * 9.0).min(1.0) * (1.0 - x).sqrt()));
     m.insert(Sound::Yap, voice(7, 0.17, 0.2, 0.3, |x| (620.0 - 260.0 * x, [900.0, 1700.0, 3200.0]), |x| (x * 12.0).min(1.0) * (1.0 - x)));
+    // Down from a squeal, shaking all the way.
+    m.insert(Sound::Neigh, voice(8, 1.3, 0.3, 0.25, |x| ((950.0 - 560.0 * x) * (1.0 + 0.1 * (x * 95.0).sin() * (x * 4.0).min(1.0)), [850.0 - 250.0 * x, 1700.0 - 500.0 * x, 3000.0]), |x| (x * 12.0).min(1.0) * (1.0 - x).powf(0.8) * (0.72 + 0.28 * (x * 95.0).sin())));
+    m.insert(Sound::Bleat, voice(9, 0.75, 0.15, 0.3, |x| (330.0 - 50.0 * x + 14.0 * (x * 60.0).sin(), [720.0, 1500.0, 2600.0]), |x| (x * 14.0).min(1.0) * ((1.0 - x) * 4.0).min(1.0) * (0.7 + 0.3 * (x * 60.0).sin())));
     // Dry legs and a dry throat: clicks that come faster over a hiss.
     let (mut air, mut tick, mut at) = (band(3600.0, 1.5), band(2300.0, 6.0), 0.0f32);
     m.insert(Sound::Hiss, level(wav(0.8, |t| {

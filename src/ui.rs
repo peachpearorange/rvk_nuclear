@@ -674,6 +674,9 @@ fn compass(pl: &Player, city: &City, found: &BTreeSet<String>, quests: &[(String
     for (k, c) in ['N', 'A', 'S', 'V'].into_iter().enumerate() {
         put(k as f32 * q, c);
     }
+    if let Some(h) = pl.horse.filter(|_| !pl.riding) {
+        put(bearing(h.pos.xz()), 'H');
+    }
     for (_, n) in quests {
         put(bearing(city.place(n)), '!');
     }

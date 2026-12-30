@@ -104,6 +104,13 @@ pub struct Player {
     pub hits: Vec<(Vec2, f32)>,
     /// What is left of having the eyes shut and opening them, seconds.
     pub blink: f32,
+    /// Your horse, wherever it is, and whether you are on it.
+    pub horse: Option<crate::herd::Steed>,
+    pub riding: bool,
+    /// Height of your eyes on it, seconds it bolts for, and damage it has taken for you.
+    pub seat: f32,
+    pub bolt: f32,
+    pub spared: f32,
 }
 /// On the way up something: over the edge, then down to where you will stand.
 pub struct Climb {
@@ -131,15 +138,24 @@ impl Player {
         self.whole() * (1.0 - self.rads / 1000.0) * self.needs.vigour()
     }
     pub fn eye(&self) -> Vec3 {
+        if self.riding {
+            return self.pos + Vec3::Y * (self.seat + self.step);
+        }
         self.pos + Vec3::Y * (EYE * self.tall() + self.bob() + self.knees.x + self.step)
     }
     /// Share of your height that is up.
     pub fn tall(&self) -> f32 {
-        if self.sneak { 1.0 - CROUCH / EYE } else { 1.0 }
+        if self.riding { self.seat / EYE } else if self.sneak { 1.0 - CROUCH / EYE } else { 1.0 }
     }
     /// The head dips with every step: more, the faster you go.
     fn bob(&self) -> f32 {
         (self.stride * 2.0).cos() * 0.045 * (self.speed / 6.8).powi(2)
+    }
+    /// Look round with the mouse.
+    pub fn glance(&mut self, keys: &crate::input::Input) {
+        let zoom = if keys.button[1] { 0.5 } else { 1.0 };
+        self.yaw -= keys.mouse.x * 0.0022 * zoom;
+        self.pitch = (self.pitch - keys.mouse.y * 0.0022 * zoom).clamp(-1.54, 1.54);
     }
     pub fn look(&self) -> Vec3 {
         self.turn() * Vec3::NEG_Z
@@ -180,7 +196,7 @@ impl Player {
     }
         Player {
             pos, vy: 0.0, grounded: true, sneak: false, burst: false, yaw: -1.2, pitch: 0.0, hp: 100.0, rads: 0.0, rad_rate: 0.0, ap: 100.0, spent: false, bag, disks: default(), marks: default(), xp: 0, perks: default(), drugs: default(), friends: vec![], trail: vec![], plan: crate::robots::Bot::PLAIN, hooked: default(), limbs: [0.0; 3], needs: default(),
-            weapon: Item::Pistol, worn: false, wear: default(), mods: default(), clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), mend: 0.0, safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, lit: 1.0, trod: None, left: false, hush: 5.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0,
+            weapon: Item::Pistol, worn: false, wear: default(), mods: default(), clip: HashMap::from([(Item::Pistol, 12)]), cooldown: 0.0, reload: 0.0, away: false, low: 0.0, held: None, meal: (0.0, 0.0), mend: 0.0, safe: pos, dead: 0.0, kick: 0.0, speed: 0.0, lit: 1.0, trod: None, left: false, hush: 5.0, stride: 0.0, knees: Vec2::ZERO, vel: Vec2::ZERO, step: 0.0, climb: None, hits: vec![], blink: 0.0, horse: None, riding: false, seat: 0.0, bolt: 0.0, spared: 0.0,
         }
     }
 }
@@ -245,6 +261,7 @@ pub enum Hovered {
     Fallen(u64),
     /// One that you know how to switch off.
     Robot(u64),
+    Horse(u64),
 }
 
 /// Messages in the corner of the screen.
@@ -317,6 +334,9 @@ pub fn walk(g: &mut Game) {
     if pl.dead > 0.0 || !*ready || *mode == Mode::Intro {
         return;
     }
+    if pl.riding {
+        return crate::herd::ride(g);
+    }
     if let Some(c) = &mut pl.climb {
         // Up, then forward over the edge.
         c.t += dt / c.long;
@@ -333,9 +353,7 @@ pub fn walk(g: &mut Game) {
     let mut dir = Vec2::ZERO;
     let mut run = false;
     if *mode == Mode::Play {
-        let zoom = if keys.button[1] { 0.5 } else { 1.0 };
-        pl.yaw -= keys.mouse.x * 0.0022 * zoom;
-        pl.pitch = (pl.pitch - keys.mouse.y * 0.0022 * zoom).clamp(-1.54, 1.54);
+        pl.glance(keys);
         let (f, r) = (Vec2::new(-pl.yaw.sin(), -pl.yaw.cos()), Vec2::new(pl.yaw.cos(), -pl.yaw.sin()));
         for (k, d) in [(Key::KeyW, f), (Key::KeyS, -f), (Key::KeyD, r), (Key::KeyA, -r)] {
             if keys.pressed(k) {
@@ -527,6 +545,7 @@ pub fn health(g: &mut Game) {
         (pl.meal, pl.mend) = ((0.0, 0.0), 0.0);
         pl.climb = None;
         pl.sneak = false;
+        pl.riding = false;
         *mode = Mode::Play;
     }
 }
@@ -540,7 +559,7 @@ pub fn target(g: &mut Game) {
     }
     let (o, d) = (pl.eye(), pl.look());
     if pl.perk(Perk::Anatomy) > 0 {
-        let hit = npcs.iter().filter(|n| n.hp > 0.0 && n.act != Act::Sleep && n.kind.mortal()).filter_map(|n| Some((n.kind.ray(n.pos, o, d, 0.0)?.0, n))).min_by(|a, b| a.0.total_cmp(&b.0));
+        let hit = npcs.iter().filter(|n| n.hp > 0.0 && n.act != Act::Sleep && n.kind.mortal() && pl.mount() != Some(n.id)).filter_map(|n| Some((n.ray(o, d, 0.0)?.0, n))).min_by(|a, b| a.0.total_cmp(&b.0));
         target.health = hit.filter(|(t, _)| *t < 100.0 && solids.ray(city, o, d, *t).is_none()).map(|(_, n)| (n.hp, n.kind.stats().hp));
     }
     let mut best = f32::MAX;
@@ -607,6 +626,10 @@ pub fn target(g: &mut Game) {
             target.prompt = format!("E) SLÖKKVA\n{}", n.kind.name());
             target.loot = None;
             target.what = Some(Hovered::Robot(n.id));
+        } else if n.kind == Kind::Horse && n.hp > 0.0 && !pl.riding && test(n.pos + Vec3::Y * 1.2, 1.0, 3.0) {
+            target.prompt = "E) STÍGA Á BAK\nHestur".into();
+            target.loot = None;
+            target.what = Some(Hovered::Horse(n.id));
         }
     }
     // Fresh water within reach, not the sea.
@@ -655,6 +678,13 @@ pub fn feast(g: &mut Game, id: u64) {
 pub fn interact(g: &mut Game) {
     if g.mode == Mode::Play && g.input.just_pressed(Key::KeyE) && let Some(Hovered::Prop(bed)) = g.target.what.clone() && bed.kind == PropKind::Bed {
         return crate::rest::sleep(g, bed);
+    }
+    if g.mode == Mode::Play && g.input.just_pressed(Key::KeyE) {
+        match g.target.what {
+            Some(Hovered::Horse(id)) => return crate::herd::mount(g, id),
+            None if g.pl.riding => return crate::herd::dismount(g),
+            _ => {}
+        }
     }
     let Game { input: keys, pl, mode, target, boxes, chunks, solids, log, snd, cur, looting, busy, npcs, search, desk, .. } = g;
     if *mode == Mode::Play && *search != target.loot {
@@ -875,7 +905,7 @@ pub fn fight(g: &mut Game) {
         let mut reach = solids.ray(city, o, d, w.range).unwrap_or(w.range);
         let mut hit = None;
         for n in npcs.iter() {
-            if n.hp > 0.0 && let Some((t, limb)) = n.kind.ray(n.pos, o, d, if w.ammo.is_none() { 0.35 } else { 0.0 }) && t < reach && (n.act != Act::Sleep || (o + d * t).y < n.pos.y + 0.7) {
+            if n.hp > 0.0 && pl.mount() != Some(n.id) && let Some((t, limb)) = n.ray(o, d, if w.ammo.is_none() { 0.35 } else { 0.0 }) && t < reach && (n.act != Act::Sleep || (o + d * t).y < n.pos.y + 0.7) {
                 reach = t;
                 hit = Some((n.id, limb));
             }
@@ -982,10 +1012,11 @@ pub fn camera(g: &mut Game, s: &mut Scene, model: &mut dyn FnMut(&'static str, b
         }
         // Your own body is only ever seen as a shadow.
         let mut bones = vec![];
-        let act = if pl.dead > 0.0 { Act::Die } else if pl.speed > 1.0 { Act::Run } else { Act::Idle };
+        let act = if pl.dead > 0.0 { Act::Die } else if pl.riding { Act::Sit } else if pl.speed > 1.0 { Act::Run } else { Act::Idle };
         let clock = if pl.dead > 0.0 { 4.0 - pl.dead } else { *t };
         let name = crate::creatures::pose(Kind::Survivor(Who::Una), act, clock, (act, clock), pl.speed, &mut bones);
-        let at = Mat4::from_rotation_translation(Quat::from_rotation_y(pl.yaw + std::f32::consts::PI), pl.pos) * Mat4::from_scale(Vec3::new(1.0, pl.tall(), 1.0));
+        let (up, tall) = if pl.riding { (1.25, 1.0) } else { (0.0, pl.tall()) };
+        let at = Mat4::from_rotation_translation(Quat::from_rotation_y(pl.yaw + std::f32::consts::PI), pl.pos + Vec3::Y * up) * Mat4::from_scale(Vec3::new(1.0, tall, 1.0));
         bones.iter_mut().for_each(|b| *b = at * *b);
         s.add(model(name, true), pl.pos + Vec3::Y, 1.2, &bones, Vec3::ONE);
         s.items.last_mut().unwrap().ghost = true;

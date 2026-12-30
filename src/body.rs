@@ -121,6 +121,11 @@ impl Player {
     }
     /// A blow or a bullet, somewhere on you. `luck` 0 to 1 says where.
     pub fn struck(&mut self, dmg: f32, luck: f32, log: &mut Log) {
+        // Half of what is meant for a rider hits the horse.
+        if self.riding && (luck * 31.0).fract() < 0.5 {
+            self.spared += dmg;
+            return;
+        }
         let l = if luck < 0.15 { Limb::Head } else if luck < 0.4 { Limb::Arm } else if luck < 0.65 { Limb::Leg } else { Limb::Body };
         self.wound(l, dmg, log);
         self.hurt(dmg);
